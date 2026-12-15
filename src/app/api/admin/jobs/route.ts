@@ -12,6 +12,8 @@ import { getGeminiLimiterStatus } from "@/lib/pipeline/geminiLimiter";
 import {
   extractSafeHost,
   getExpectedPublicBaseUrl,
+  getExplicitEnvPublicBaseUrl,
+  isAutoSyncablePublicBaseUrl,
   reconcileWatchdogStateForHost,
   runWebhookWatchdog,
   sendWebhookTestForConnection,
@@ -23,6 +25,9 @@ import { flushPendingAssignmentsToSheet } from "@/lib/sheets/assign";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
+
+let lastWatchdogAutoSyncAt = 0;
+let watchdogAutoSyncInFlight: Promise<unknown> | null = null;
 
 export async function GET(req: NextRequest) {
   const authCheck = await requireMemberOrAdminApi(req);
@@ -238,9 +243,73 @@ export async function GET(req: NextRequest) {
   const isLocalConfigured = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(baseUrlRaw);
   const portMismatchWarning = Boolean(isLocalConfigured && configuredUrlPort && configuredUrlPort !== webPort);
 
-  const effectiveWatchdogStates = watchdogStates.map((st) =>
-    reconcileWatchdogStateForHost(st, currentExpectedHost)
-  );
+    let effectiveWatchdogStates = watchdogStates.map((st) =>
+      reconcileWatchdogStateForHost(st, currentExpectedHost)
+    );
+  let effectiveWatchdogLogs = watchdogLogs;
+
+  const explicitEnvBase = getExplicitEnvPublicBaseUrl();
+  const hasMismatchedHook = effectiveWatchdogStates.some((s) => s.hookExists && !s.hostMatches);
+  if (
+    hasMismatchedHook &&
+    explicitEnvBase &&
+    isAutoSyncablePublicBaseUrl(explicitEnvBase) &&
+    Date.now() - lastWatchdogAutoSyncAt > 60_000
+  ) {
+    lastWatchdogAutoSyncAt = Date.now();
+    try {
+      if (!watchdogAutoSyncInFlight) {
+        watchdogAutoSyncInFlight = runWebhookWatchdog({
+          triggerSource: "manual",
+          runCatchup: false,
+          fallbackBaseUrl: baseUrlRaw,
+        }).finally(() => {
+          watchdogAutoSyncInFlight = null;
+        });
+      }
+      await watchdogAutoSyncInFlight;
+      const [freshStates, freshLogs] = await Promise.all([
+        db
+          .select({
+            connectionId: schema.webhookWatchdogState.connectionId,
+            connectionName: schema.pagecrawlConnections.name,
+            checkedAt: schema.webhookWatchdogState.checkedAt,
+            hookId: schema.webhookWatchdogState.hookId,
+            hookExists: schema.webhookWatchdogState.hookExists,
+            hookActive: schema.webhookWatchdogState.hookActive,
+            hookHost: schema.webhookWatchdogState.hookHost,
+            expectedHost: schema.webhookWatchdogState.expectedHost,
+            hostMatches: schema.webhookWatchdogState.hostMatches,
+            eventsSubscribed: schema.webhookWatchdogState.eventsSubscribed,
+            lastPcStatus: schema.webhookWatchdogState.lastPcStatus,
+            lastAcceptedWebhookAt: schema.webhookWatchdogState.lastAcceptedWebhookAt,
+            lastTestAt: schema.webhookWatchdogState.lastTestAt,
+            lastTestOk: schema.webhookWatchdogState.lastTestOk,
+            lastTestError: schema.webhookWatchdogState.lastTestError,
+            selfHealAttemptedAt: schema.webhookWatchdogState.selfHealAttemptedAt,
+            selfHealResult: schema.webhookWatchdogState.selfHealResult,
+            alerts: schema.webhookWatchdogState.alerts,
+          })
+          .from(schema.webhookWatchdogState)
+          .leftJoin(
+            schema.pagecrawlConnections,
+            eq(schema.webhookWatchdogState.connectionId, schema.pagecrawlConnections.id)
+          )
+          .orderBy(schema.webhookWatchdogState.connectionId),
+        db
+          .select()
+          .from(schema.webhookWatchdogLogs)
+          .orderBy(desc(schema.webhookWatchdogLogs.createdAt))
+          .limit(30),
+      ]);
+      effectiveWatchdogStates = freshStates.map((st) =>
+        reconcileWatchdogStateForHost(st, currentExpectedHost)
+      );
+      effectiveWatchdogLogs = freshLogs;
+    } catch {
+      // Keep reconciled state if auto-sync check encounters a transient API error
+    }
+  }
 
   return NextResponse.json({
     recentWebhooks,
@@ -259,7 +328,7 @@ export async function GET(req: NextRequest) {
     limiterStatus,
     watchdog: {
       states: effectiveWatchdogStates,
-      logs: watchdogLogs,
+      logs: effectiveWatchdogLogs,
       anyAlerts: effectiveWatchdogStates.some((s) => (s.alerts ?? []).length > 0),
     },
     unreadableSchools,
@@ -300,60 +369,60 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
   }
 
-    try {
-      if (parsed.data.action === "replay") {
-        const result = await processWebhookEvent(parsed.data.webhookEventId);
-        return NextResponse.json({ ok: true, result });
-      }
-      if (parsed.data.action === "sheet_sync") {
-        const result = await runSheetSync();
-        return NextResponse.json({ ok: true, result });
-      }
-      if (parsed.data.action === "sync_now") {
-        const result = await runCatchupSync({ jobType: "catchup_sync" });
-        return NextResponse.json({ ok: true, result });
-      }
-      if (parsed.data.action === "process_pending") {
-        const recovered = await recoverStuckProcessingEvents(10, false);
-        const drain = await drainPendingWebhooks(20);
-        const sheetFlush = await flushPendingAssignmentsToSheet({ includeFailed: false }).catch(
-          (err) => ({
-            written: 0,
-            failed: 0,
-            skipped: false,
-            reason: err instanceof Error ? err.message : String(err),
-          })
-        );
-        return NextResponse.json({
-          ok: true,
-          result: { recoveredIds: recovered.recoveredIds, drain, sheetFlush },
-        });
-      }
-      if (parsed.data.action === "check_webhook") {
-        const result = await runWebhookWatchdog({
-          triggerSource: "manual",
-          fallbackBaseUrl: req.nextUrl.origin,
-        });
-        return NextResponse.json({ ok: true, result });
-      }
-      if (parsed.data.action === "send_webhook_test") {
-        const result = await sendWebhookTestForConnection(parsed.data.connectionId);
-        return NextResponse.json({ ok: result.ok, result });
-      }
-      if (parsed.data.action === "update_webhook_url") {
-        const result = await updateWebhookUrlToCurrentHost(
-          parsed.data.connectionId,
-          undefined,
-          req.nextUrl.origin
-        );
-        return NextResponse.json({ ok: result.ok, result });
-      }
-      const result = await runDailyReconciliation();
+  try {
+    if (parsed.data.action === "replay") {
+      const result = await processWebhookEvent(parsed.data.webhookEventId);
       return NextResponse.json({ ok: true, result });
-  } catch (err) {
-      return NextResponse.json(
-        { ok: false, error: err instanceof Error ? err.message : "Job action failed" },
-        { status: 500 }
-      );
     }
+    if (parsed.data.action === "sheet_sync") {
+      const result = await runSheetSync();
+      return NextResponse.json({ ok: true, result });
+    }
+    if (parsed.data.action === "sync_now") {
+      const result = await runCatchupSync({ jobType: "catchup_sync" });
+      return NextResponse.json({ ok: true, result });
+    }
+    if (parsed.data.action === "process_pending") {
+      const recovered = await recoverStuckProcessingEvents(10, false);
+      const drain = await drainPendingWebhooks(20);
+      const sheetFlush = await flushPendingAssignmentsToSheet({ includeFailed: false }).catch(
+        (err) => ({
+          written: 0,
+          failed: 0,
+          skipped: false,
+          reason: err instanceof Error ? err.message : String(err),
+        })
+      );
+      return NextResponse.json({
+        ok: true,
+        result: { recoveredIds: recovered.recoveredIds, drain, sheetFlush },
+      });
+    }
+    if (parsed.data.action === "check_webhook") {
+      const result = await runWebhookWatchdog({
+        triggerSource: "manual",
+        fallbackBaseUrl: req.nextUrl.origin,
+      });
+      return NextResponse.json({ ok: true, result });
+    }
+    if (parsed.data.action === "send_webhook_test") {
+      const result = await sendWebhookTestForConnection(parsed.data.connectionId);
+      return NextResponse.json({ ok: result.ok, result });
+    }
+    if (parsed.data.action === "update_webhook_url") {
+      const result = await updateWebhookUrlToCurrentHost(
+        parsed.data.connectionId,
+        undefined,
+        req.nextUrl.origin
+      );
+      return NextResponse.json({ ok: result.ok, result });
+    }
+    const result = await runDailyReconciliation();
+    return NextResponse.json({ ok: true, result });
+  } catch (err) {
+    return NextResponse.json(
+      { ok: false, error: err instanceof Error ? err.message : "Job action failed" },
+      { status: 500 }
+    );
   }
+}

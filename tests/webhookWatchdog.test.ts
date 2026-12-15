@@ -257,4 +257,44 @@ describe("PageCrawl Webhook Watchdog", () => {
       else process.env.APP_URL = prevApp;
     }
   });
+
+  it("auto-updates PageCrawl webhook URL when env has a non-local public domain and hook mismatches", async () => {
+    const prevPublic = process.env.PUBLIC_BASE_URL;
+    const prevApp = process.env.APP_URL;
+    try {
+      delete process.env.PUBLIC_BASE_URL;
+      process.env.APP_URL = "https://rfpautomationk12.vercel.app";
+
+      const client = makeFakeClient({
+        listHooks: vi.fn(async () => [
+          {
+            id: "hk_old",
+            target_url: "https://adriel-variative-compositely.ngrok-free.dev/api/webhooks/pagecrawl/tok_123",
+            is_active: true,
+            events: ["change_detected", "error"],
+            hook_state: "active",
+            failures_count: 0,
+            disabled_reason: "",
+          },
+        ]),
+      });
+
+      const res = await runWebhookWatchdog({ injectedClient: client, triggerSource: "manual" });
+      const conn = res.connections[0];
+      expect(client.updateHook).toHaveBeenCalledWith("hk_old", {
+        target_url: "https://rfpautomationk12.vercel.app/api/webhooks/pagecrawl/tok_123",
+        is_active: true,
+      });
+      expect(client.testHook).toHaveBeenCalledWith("hk_old");
+      expect(conn.hookHost).toBe("rfpautomationk12.vercel.app");
+      expect(conn.hostMatches).toBe(true);
+      expect(conn.alerts.some((a) => a.code === "host_mismatch")).toBe(false);
+      expect(mockDbState.watchdogLogs.some((l) => l.logKind === "url_update")).toBe(true);
+    } finally {
+      if (prevPublic === undefined) delete process.env.PUBLIC_BASE_URL;
+      else process.env.PUBLIC_BASE_URL = prevPublic;
+      if (prevApp === undefined) delete process.env.APP_URL;
+      else process.env.APP_URL = prevApp;
+    }
+  });
 });

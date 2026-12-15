@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { and, asc, desc, eq, gte, ilike, inArray, isNull, lte, or, sql, SQL } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import {
@@ -11,6 +11,13 @@ import { getTodayIstDateString, isDueDatePastIst } from "@/lib/dateUtils";
 import { loadActiveAssigneesCached, resolveAssigneeNameForUser } from "@/lib/sheets/resolveAssignee";
 import { DEFAULT_VISIBLE_CHANGE_TYPES, SHOWN_UPDATE_CHANGE_TYPES } from "@/config/classifier";
 import { formatUpdateSummaryLine, isShownUpdateType } from "@/lib/pipeline/updateLabels";
+import { drainPendingWebhooks, shouldProcessWebhookInline } from "@/lib/queue/serverlessWorker";
+import { recoverStuckProcessingEvents } from "@/lib/queue/recovery";
+import { flushPendingAssignmentsToSheet } from "@/lib/sheets/assign";
+
+export const maxDuration = 60;
+
+let lastChangesAutoDrainAt = 0;
 
 const RFP_VISIBLE_CHANGE_TYPES = [
   "new_rfp",
@@ -573,6 +580,27 @@ export async function GET(req: NextRequest) {
           changedLinesPreview: [],
         })),
       });
+    }
+  }
+
+  if (
+    pendingEvents.length > 0 &&
+    shouldProcessWebhookInline() &&
+    Date.now() - lastChangesAutoDrainAt > 30_000
+  ) {
+    lastChangesAutoDrainAt = Date.now();
+    try {
+      after(async () => {
+        try {
+          await recoverStuckProcessingEvents(10, false).catch(() => null);
+          await drainPendingWebhooks(5);
+          await flushPendingAssignmentsToSheet({ includeFailed: false }).catch(() => null);
+        } catch (err) {
+          console.error("[changes] Background pending drain failed:", err);
+        }
+      });
+    } catch {
+      // Outside Next.js request scope (e.g. unit tests)
     }
   }
 

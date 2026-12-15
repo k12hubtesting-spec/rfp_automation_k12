@@ -15,9 +15,38 @@ export function extractSafeHost(urlStr: string): string {
   }
 }
 
+export function getExplicitEnvPublicBaseUrl(): string {
+  return (process.env.PUBLIC_BASE_URL || process.env.APP_URL || "").trim().replace(/\/+$/, "");
+}
+
+export function isAutoSyncablePublicBaseUrl(urlStr: string): boolean {
+  const host = extractSafeHost(urlStr);
+  if (!host) return false;
+  const hostname = host.split(":")[0] ?? "";
+  if (
+    !hostname ||
+    hostname === "localhost" ||
+    hostname === "127.0.0.1" ||
+    hostname === "0.0.0.0" ||
+    hostname === "::1" ||
+    hostname === "[::1]"
+  ) {
+    return false;
+  }
+  if (
+    hostname.endsWith(".ngrok-free.dev") ||
+    hostname.endsWith(".ngrok-free.app") ||
+    hostname.endsWith(".ngrok.io") ||
+    hostname.endsWith(".ngrok.app")
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function getExpectedPublicBaseUrl(fallbackBaseUrl?: string): string {
-  const envUrl = (process.env.PUBLIC_BASE_URL || process.env.APP_URL || "").trim();
-  if (envUrl) return envUrl.replace(/\/+$/, "");
+  const envUrl = getExplicitEnvPublicBaseUrl();
+  if (envUrl) return envUrl;
   return (fallbackBaseUrl || "").trim().replace(/\/+$/, "");
 }
 
@@ -25,35 +54,35 @@ export function getExpectedPublicHost(fallbackBaseUrl?: string): string {
   return extractSafeHost(getExpectedPublicBaseUrl(fallbackBaseUrl));
 }
 
-  /**
-   * Reconciles a persisted watchdog state row against the current server's expected host
-   * so stale DB state from another environment (e.g. local worker) doesn't hide a host mismatch.
-   */
-  export function reconcileWatchdogStateForHost<
-    T extends {
-      hookExists: boolean;
-      hookHost: string;
-      expectedHost: string;
-      hostMatches: boolean;
-      alerts: WatchdogAlert[] | null;
-    },
-  >(state: T, currentExpectedHost: string): T {
-    const effectiveExpectedHost = currentExpectedHost || state.expectedHost;
-    const effectiveHostMatches = state.hookExists
-      ? Boolean(state.hookHost && effectiveExpectedHost && state.hookHost === effectiveExpectedHost)
-      : state.hostMatches;
-    const filteredAlerts = (state.alerts ?? []).filter((a) => a.code !== "host_mismatch");
-    const effectiveAlerts: WatchdogAlert[] =
-      state.hookExists && effectiveExpectedHost && state.hookHost && !effectiveHostMatches
-        ? [
-          {
-            code: "host_mismatch",
-            severity: "error",
-            message: `Webhook host (${state.hookHost}) does not match current app host (${effectiveExpectedHost}).`,
-          },
-          ...filteredAlerts,
-        ]
-        : filteredAlerts;
+/**
+ * Reconciles a persisted watchdog state row against the current server's expected host
+ * so stale DB state from another environment (e.g. local worker) doesn't hide a host mismatch.
+ */
+export function reconcileWatchdogStateForHost<
+  T extends {
+    hookExists: boolean;
+    hookHost: string;
+    expectedHost: string;
+    hostMatches: boolean;
+    alerts: WatchdogAlert[] | null;
+  },
+>(state: T, currentExpectedHost: string): T {
+  const effectiveExpectedHost = currentExpectedHost || state.expectedHost;
+  const effectiveHostMatches = state.hookExists
+    ? Boolean(state.hookHost && effectiveExpectedHost && state.hookHost === effectiveExpectedHost)
+    : state.hostMatches;
+  const filteredAlerts = (state.alerts ?? []).filter((a) => a.code !== "host_mismatch");
+  const effectiveAlerts: WatchdogAlert[] =
+    state.hookExists && effectiveExpectedHost && state.hookHost && !effectiveHostMatches
+      ? [
+        {
+          code: "host_mismatch",
+          severity: "error",
+          message: `Webhook host (${state.hookHost}) does not match current app host (${effectiveExpectedHost}).`,
+        },
+        ...filteredAlerts,
+      ]
+      : filteredAlerts;
 
   return {
     ...state,
@@ -172,6 +201,7 @@ export async function runWebhookWatchdog(options: {
     let hookId = "";
     let hookActive = false;
     let wasInactive = false;
+    let wasHostMismatched = false;
     let hookHost = "";
     let hostMatches = false;
     let eventsSubscribed: string[] = [];
@@ -208,10 +238,51 @@ export async function runWebhookWatchdog(options: {
           wasInactive = !hook.is_active;
           hookHost = extractSafeHost(hook.target_url);
           hostMatches = Boolean(hookHost && expectedHost && hookHost === expectedHost);
+          wasHostMismatched = Boolean(expectedHost && hookHost && !hostMatches);
           eventsSubscribed = hook.events ?? [];
           lastPcStatus = hook.disabled_reason
             ? `${hook.hook_state} (${hook.disabled_reason})`
             : hook.hook_state;
+
+          // Auto-sync PageCrawl webhook URL when an explicit non-local, non-ngrok env URL is configured
+          const explicitEnvBaseUrl = getExplicitEnvPublicBaseUrl();
+          if (
+            wasHostMismatched &&
+            explicitEnvBaseUrl &&
+            isAutoSyncablePublicBaseUrl(explicitEnvBaseUrl) &&
+            extractSafeHost(explicitEnvBaseUrl) === expectedHost
+          ) {
+            const targetUrl = conn.webhookToken
+              ? `${explicitEnvBaseUrl}/api/webhooks/pagecrawl/${conn.webhookToken}`
+              : `${explicitEnvBaseUrl}/api/webhooks/pagecrawl`;
+            try {
+              await client.updateHook(hook.id, { target_url: targetUrl, is_active: true });
+              const testRes = await client.testHook(hook.id);
+              lastTestAt = new Date();
+              lastTestOk = testRes.ok;
+              lastTestError = testRes.ok ? "" : testRes.message;
+              hookHost = expectedHost;
+              hostMatches = true;
+              hookActive = true;
+              selfHealed = true;
+              selfHealResult = `Auto-updated webhook target host to ${expectedHost} from env and enabled hook (test: ${testRes.ok ? "ok" : testRes.message}).`;
+
+              await db.insert(schema.webhookWatchdogLogs).values({
+                connectionId: conn.id,
+                logKind: "url_update",
+                severity: testRes.ok ? "info" : "warning",
+                message: selfHealResult,
+              });
+            } catch (urlErr) {
+              selfHealResult = `Auto URL update failed: ${urlErr instanceof Error ? urlErr.message : String(urlErr)}`;
+              await db.insert(schema.webhookWatchdogLogs).values({
+                connectionId: conn.id,
+                logKind: "url_update",
+                severity: "error",
+                message: selfHealResult,
+              });
+            }
+          }
 
           // Self-healing: only re-enable if inactive AND host matches current public host
           if (!hookActive && hostMatches && hook.target_url) {
@@ -313,8 +384,7 @@ export async function runWebhookWatchdog(options: {
 
         // Outage catch-up: run full-gap catchup whenever webhook was inactive or host mismatched
         const shouldRunOutageCatchup =
-          options.runCatchup !== false &&
-          (wasInactive || (expectedHost && hookHost && !hostMatches));
+        options.runCatchup !== false && (wasInactive || wasHostMismatched);
         if (shouldRunOutageCatchup) {
           const gapStartAt = lastAccepted ?? newestLedger?.receivedAt ?? new Date(now.getTime() - 48 * 3600_000);
           const syncRes = await runCatchupSync({

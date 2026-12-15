@@ -8,6 +8,7 @@ import { recordPayloadInCheckLedger } from "@/lib/pagecrawl/checkLedger";
 import { classifySignatureFailure, recordWebhookAttempt } from "@/lib/pagecrawl/webhookAttempts";
 import { getBoss, QUEUE_NAMES } from "@/lib/queue/boss";
 import {
+  drainPendingWebhooks,
   processPendingWebhookSafe,
   shouldProcessWebhookInline,
 } from "@/lib/queue/serverlessWorker";
@@ -145,6 +146,7 @@ export async function POST(
       after(async () => {
         try {
           await processPendingWebhookSafe(webhookEventId);
+          await drainPendingWebhooks(5);
         } catch (err) {
           console.error(`[webhook:${conn.id}] Inline after() failed for event #${webhookEventId}:`, err);
         }

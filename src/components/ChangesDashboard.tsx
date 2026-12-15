@@ -261,12 +261,13 @@ export function ChangesDashboard({
 
   useEffect(() => {
     if (!user.loaded) return;
+    const intervalMs = pendingEvents.length > 0 ? 10_000 : 120_000;
     const timer = setInterval(() => {
       loadChanges({ silent: true });
       loadStats();
-    }, 120_000);
+    }, intervalMs);
     return () => clearInterval(timer);
-  }, [user.loaded, loadChanges, loadStats]);
+  }, [user.loaded, pendingEvents.length, loadChanges, loadStats]);
 
   const allVisibleIds = items.flatMap((entry) => entry.items.map((i) => i.id));
   const allVisibleSelected =
