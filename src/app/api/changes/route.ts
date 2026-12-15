@@ -68,9 +68,11 @@ function buildSummaryLine(
 }
 
 export async function GET(req: NextRequest) {
+  const tStart = Date.now();
   const authCheck = await requireMemberOrAdminApi(req);
   if (!authCheck.ok) return authCheck.response;
   const { user, effectiveRole, policy } = authCheck;
+  const tAuth = Date.now();
 
   const sp = req.nextUrl.searchParams;
   const requestedOwnerId = sp.get("ownerId") ? Number(sp.get("ownerId")) : null;
@@ -389,9 +391,18 @@ export async function GET(req: NextRequest) {
         documents: sql<Array<{ url: string; label: string; file_type: string }>>`COALESCE(${schema.rfps.documents}, '[]'::jsonb)`,
         reviewStatus: schema.rfpChanges.reviewStatus,
         notes: schema.rfpChanges.notes,
-        rawAdded: sql<unknown>`${schema.rfpChanges.rawDiff}->'added_lines'`,
-        rawEdited: sql<unknown>`${schema.rfpChanges.rawDiff}->'edited_lines'`,
-        rawRemoved: sql<unknown>`${schema.rfpChanges.rawDiff}->'removed_lines'`,
+        rawAdded:
+          needsReview === "true"
+            ? sql<unknown>`${schema.rfpChanges.rawDiff}->'added_lines'`
+            : sql<unknown>`NULL`,
+        rawEdited:
+          needsReview === "true"
+            ? sql<unknown>`${schema.rfpChanges.rawDiff}->'edited_lines'`
+            : sql<unknown>`NULL`,
+        rawRemoved:
+          needsReview === "true"
+            ? sql<unknown>`${schema.rfpChanges.rawDiff}->'removed_lines'`
+            : sql<unknown>`NULL`,
         ownerEmail:
           user.role === "admin"
             ? sql<string>`COALESCE(${schema.users.email}, '')`
@@ -681,17 +692,25 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({
-    items: stripBlockedFields(entries, policy, effectiveRole),
-    pendingEvents,
-    hiddenByFilterCount: hiddenByEduRow?.count ?? 0,
-    total: countRow?.count ?? 0,
-    page,
-    limit,
-    totalPages: Math.max(1, Math.ceil((countRow?.count ?? 0) / limit)),
-    role: user.role,
-    owners,
-    assignees: isMemberRestricted ? [] : assigneesList,
-    currentUserAssigneeName,
-  });
+  const tDone = Date.now();
+  return NextResponse.json(
+    {
+      items: stripBlockedFields(entries, policy, effectiveRole),
+      pendingEvents,
+      hiddenByFilterCount: hiddenByEduRow?.count ?? 0,
+      total: countRow?.count ?? 0,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil((countRow?.count ?? 0) / limit)),
+      role: user.role,
+      owners,
+      assignees: isMemberRestricted ? [] : assigneesList,
+      currentUserAssigneeName,
+    },
+    {
+      headers: {
+        "Server-Timing": `auth;dur=${tAuth - tStart},query;dur=${tDone - tAuth},total;dur=${tDone - tStart}`,
+      },
+    }
+  );
 }

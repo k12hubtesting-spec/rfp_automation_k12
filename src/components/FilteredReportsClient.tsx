@@ -16,6 +16,7 @@ import {
 import { formatIstDate } from "@/lib/formatDate";
 import { SOURCE_DISPLAY_BADGES } from "@/lib/pipeline/updateLabels";
 import { ChangeDetail, ChangeDetailDrawer } from "./ChangeDetailDrawer";
+import { DiffPreviewBox, type DiffPreviewSummary } from "./DiffPreviewBox";
 import { LoadingSpinner } from "./LoadingSpinner";
 import { Pagination } from "./Pagination";
 import { useToast } from "./Toaster";
@@ -48,6 +49,7 @@ interface FilteredReportItem {
   | "rejected_webhook";
   reason: string;
   diffLines: string;
+  diffSummary?: DiffPreviewSummary;
   rfpId: string;
   rfpTitle: string;
   dueDate: string;
@@ -434,6 +436,11 @@ export function FilteredReportsClient() {
             isActionBusy={isActionBusy}
             runAction={runAction}
             setMessage={setMessage}
+            onInspectChange={(changeId) => {
+              setDrawerItem(null);
+              setDrawerInitialDetail(null);
+              setDrawerChangeId(changeId);
+            }}
             reload={() => {
               void loadHiddenItems({ silent: true });
             }}
@@ -685,9 +692,10 @@ export function FilteredReportsClient() {
                         {item.reason}
                       </div>
 
-                      <pre className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/90 text-[11px] font-mono text-slate-700 whitespace-pre-wrap break-words max-h-36 overflow-y-auto">
-                        {item.diffLines}
-                      </pre>
+                      <DiffPreviewBox
+                        summary={item.diffSummary}
+                        fallbackText={item.diffLines}
+                      />
                     </div>
                   );
                 })

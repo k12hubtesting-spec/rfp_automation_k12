@@ -25,27 +25,16 @@ export async function GET(
 
   const showOtherChanges = req.nextUrl.searchParams.get("showOtherChanges") === "true";
 
-  const allowedIds = await getAllowedConnectionIds(authCheck.user);
+  const [allowedIds, memberScope] = await Promise.all([
+    getAllowedConnectionIds(authCheck.user),
+    authCheck.user.role === "member"
+      ? lookupUserAssigneeName(authCheck.user)
+      : Promise.resolve({ assigneeName: null, hasAssigneesConfigured: false }),
+  ]);
   const scopeCond = connectionScopeCondition(schema.schools.connectionId, allowedIds);
   const whereCond = scopeCond
     ? and(eq(schema.schools.id, schoolId), scopeCond)
     : eq(schema.schools.id, schoolId);
-
-  const db = getDb();
-  const [school] = await db
-    .select()
-    .from(schema.schools)
-    .where(whereCond)
-    .limit(1);
-
-  if (!school) {
-    return NextResponse.json({ error: "Not found" }, { status: 404 });
-  }
-
-  const memberScope =
-    authCheck.user.role === "member"
-      ? await lookupUserAssigneeName(authCheck.user)
-      : { assigneeName: null, hasAssigneesConfigured: false };
 
   const memberAssigneeCond =
     authCheck.user.role === "member" && memberScope.hasAssigneesConfigured
@@ -72,34 +61,66 @@ export async function GET(
 
   const changeWhere = memberAssigneeCond ? and(baseChangeWhere, memberAssigneeCond) : baseChangeWhere;
 
-  const rawChanges = await db
-    .select()
-    .from(schema.rfpChanges)
-    .where(changeWhere)
-    .orderBy(desc(schema.rfpChanges.detectedAt))
-    .limit(100);
+  const db = getDb();
+  const [[school], rawChanges, currentListings] = await Promise.all([
+    db
+      .select({
+        id: schema.schools.id,
+        name: schema.schools.name,
+        pageUrl: schema.schools.pageUrl,
+        pagecrawlLink: schema.schools.pagecrawlLink,
+        status: schema.schools.status,
+        labels: schema.schools.labels,
+      })
+      .from(schema.schools)
+      .where(whereCond)
+      .limit(1),
+    db
+      .select({
+        id: schema.rfpChanges.id,
+        detectedAt: schema.rfpChanges.detectedAt,
+        changeType: schema.rfpChanges.changeType,
+        oldValue: schema.rfpChanges.oldValue,
+        newValue: schema.rfpChanges.newValue,
+        dueDate: schema.rfpChanges.dueDate,
+        rfpTitle: schema.rfpChanges.rfpTitle,
+        rfpId: schema.rfpChanges.rfpId,
+        summary: schema.rfpChanges.summary,
+        reviewStatus: schema.rfpChanges.reviewStatus,
+        confidence: schema.rfpChanges.confidence,
+        needsReview: schema.rfpChanges.needsReview,
+        sourceNotice: schema.rfpChanges.sourceNotice,
+      })
+      .from(schema.rfpChanges)
+      .where(changeWhere)
+      .orderBy(desc(schema.rfpChanges.detectedAt))
+      .limit(100),
+    db
+      .select({
+        id: schema.rfps.id,
+        rfpNumber: schema.rfps.rfpNumber,
+        title: schema.rfps.title,
+        dueDate: schema.rfps.dueDate,
+        status: schema.rfps.status,
+        isBaseline: schema.rfps.isBaseline,
+        detailUrl: schema.rfps.detailUrl,
+        documents: schema.rfps.documents,
+        firstSeenAt: schema.rfps.firstSeenAt,
+        lastSeenAt: schema.rfps.lastSeenAt,
+      })
+      .from(schema.rfps)
+      .where(eq(schema.rfps.schoolId, schoolId))
+      .orderBy(schema.rfps.isBaseline, desc(schema.rfps.lastSeenAt)),
+  ]);
+
+  if (!school) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
 
   const changes = rawChanges.map((c) => ({
     ...c,
     updateOneLiner: formatUpdateSummaryLine(c),
   }));
-
-  const currentListings = await db
-    .select({
-      id: schema.rfps.id,
-      rfpNumber: schema.rfps.rfpNumber,
-      title: schema.rfps.title,
-      dueDate: schema.rfps.dueDate,
-      status: schema.rfps.status,
-      isBaseline: schema.rfps.isBaseline,
-      detailUrl: schema.rfps.detailUrl,
-      documents: schema.rfps.documents,
-      firstSeenAt: schema.rfps.firstSeenAt,
-      lastSeenAt: schema.rfps.lastSeenAt,
-    })
-    .from(schema.rfps)
-    .where(eq(schema.rfps.schoolId, schoolId))
-    .orderBy(schema.rfps.isBaseline, desc(schema.rfps.lastSeenAt));
 
   return NextResponse.json({ school, changes, currentListings });
 }

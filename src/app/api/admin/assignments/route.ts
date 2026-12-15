@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, asc, desc, eq, gte, inArray, ne } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { requireMemberOrAdminApi } from "@/lib/api-auth";
@@ -70,10 +70,13 @@ export async function GET(req: NextRequest) {
       .select({
         assigneeId: schema.rfpAssignments.assigneeId,
         status: schema.rfpAssignments.status,
-        assignedDateIst: schema.rfpAssignments.assignedDateIst,
+        total: sql<number>`count(*)::int`,
+        todayCount: sql<number>`count(*) FILTER (WHERE ${schema.rfpAssignments.assignedDateIst} = ${todayIst})::int`,
+        weekCount: sql<number>`count(*) FILTER (WHERE ${schema.rfpAssignments.assignedDateIst} >= ${weekAgoIst})::int`,
       })
       .from(schema.rfpAssignments)
-      .where(eq(schema.rfpAssignments.isTest, false)),
+      .where(eq(schema.rfpAssignments.isTest, false))
+      .groupBy(schema.rfpAssignments.assigneeId, schema.rfpAssignments.status),
     isSheetAssignWriteEnabled(),
   ]);
 
@@ -88,18 +91,19 @@ export async function GET(req: NextRequest) {
   const weekByAssignee = new Map<number, number>();
 
   for (const r of countRows) {
-    if (r.status === "pending_write") statusCounts.pendingWrite++;
-    else if (r.status === "written") statusCounts.written++;
-    else if (r.status === "failed") statusCounts.failed++;
-    else if (r.status === "withdrawn") statusCounts.withdrawn++;
-    else if (r.status === "reassigned") statusCounts.reassigned++;
+    const cnt = r.total ?? 0;
+    if (r.status === "pending_write") statusCounts.pendingWrite += cnt;
+    else if (r.status === "written") statusCounts.written += cnt;
+    else if (r.status === "failed") statusCounts.failed += cnt;
+    else if (r.status === "withdrawn") statusCounts.withdrawn += cnt;
+    else if (r.status === "reassigned") statusCounts.reassigned += cnt;
 
     if (r.status !== "withdrawn" && r.status !== "reassigned") {
-      if (r.assignedDateIst === todayIst) {
-        todayByAssignee.set(r.assigneeId, (todayByAssignee.get(r.assigneeId) ?? 0) + 1);
+      if (r.todayCount) {
+        todayByAssignee.set(r.assigneeId, (todayByAssignee.get(r.assigneeId) ?? 0) + r.todayCount);
       }
-      if (r.assignedDateIst >= weekAgoIst) {
-        weekByAssignee.set(r.assigneeId, (weekByAssignee.get(r.assigneeId) ?? 0) + 1);
+      if (r.weekCount) {
+        weekByAssignee.set(r.assigneeId, (weekByAssignee.get(r.assigneeId) ?? 0) + r.weekCount);
       }
     }
   }

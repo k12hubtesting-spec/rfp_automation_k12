@@ -304,6 +304,10 @@ describe("Member Assignee Isolation & Filtered Reports", () => {
       "rejected_webhook",
     ]);
     expect(json.items.every((i: { sourceKey: string }) => i.sourceKey === "pagecrawl")).toBe(true);
+    const ledgerItem = json.items.find((i: { refKind: string }) => i.refKind === "check_ledger");
+    expect(ledgerItem.diffSummary.editedLines).toHaveLength(1);
+    const pastDueItem = json.items.find((i: { category: string }) => i.category === "past_due");
+    expect(pastDueItem.diffSummary.addedLines).toEqual(["Bids accepted until 10/09/2025"]);
   });
 
   it("injects user-marked live feedback examples into the AI classifier prompt (including same-school examples)", () => {

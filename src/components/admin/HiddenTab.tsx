@@ -1,13 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2, PanelRightOpen } from "lucide-react";
 import { formatIstDate } from "@/lib/formatDate";
+import { DiffPreviewBox } from "@/components/DiffPreviewBox";
 import { type AdminTabActionHelpers, type HiddenItemRow, readApiJson } from "./types";
 
 interface HiddenTabProps extends AdminTabActionHelpers {
   hiddenItems: HiddenItemRow[];
   setHiddenItems: React.Dispatch<React.SetStateAction<HiddenItemRow[]>>;
+  onInspectChange?: (changeId: number) => void;
 }
 
 export function HiddenTab({
@@ -16,6 +18,7 @@ export function HiddenTab({
   isActionBusy,
   runAction,
   setMessage,
+  onInspectChange,
 }: HiddenTabProps) {
   const [hiddenReasonFilter, setHiddenReasonFilter] = useState("");
   const [hiddenSchoolFilter, setHiddenSchoolFilter] = useState("");
@@ -108,6 +111,16 @@ export function HiddenTab({
                     )}
                   </div>
                   <div className="flex gap-1.5">
+                    {h.refKind === "rfp_change" && onInspectChange && (
+                      <button
+                        type="button"
+                        onClick={() => onInspectChange(h.id)}
+                        className="inline-flex items-center gap-1 px-2 py-1 bg-sky-50 text-sky-800 border border-sky-200 hover:bg-sky-100 rounded text-[11px] font-medium cursor-pointer"
+                      >
+                        <PanelRightOpen className="w-3 h-3" />
+                        Inspect diff
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={isActionBusy(`hidden_restore_${h.refKind}_${h.id}`)}
@@ -208,9 +221,7 @@ export function HiddenTab({
                   </div>
                 </div>
                 <div className="text-slate-600">Reason: {h.reason}</div>
-                <div className="font-mono text-[11px] bg-slate-50 p-2 rounded border border-slate-200 break-words">
-                  {h.changedLines}
-                </div>
+                <DiffPreviewBox fallbackText={h.changedLines} compact />
               </div>
             ))
           )}

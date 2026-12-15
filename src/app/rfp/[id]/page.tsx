@@ -7,6 +7,7 @@ import { getDb, schema } from "@/db";
 import { AppShell } from "@/components/AppShell";
 import { ChangeDetail, ChangeDetailView } from "@/components/ChangeDetailDrawer";
 import { connectionOrSharedScopeCondition, getAllowedConnectionIds } from "@/lib/api-auth";
+import { trimRfpDetailsText, trimRawDiffContext } from "@/lib/pagecrawl/trimDiffContext";
 import { lookupAssigneeNameForChange, lookupUserAssigneeName } from "@/lib/sheets/resolveAssignee";
 
 export const dynamic = "force-dynamic";
@@ -45,8 +46,23 @@ export default async function RfpDetailPage({
   const [row] = await db
     .select({
       change: schema.rfpChanges,
-      school: schema.schools,
-      rfp: schema.rfps,
+      school: {
+        id: schema.schools.id,
+        name: schema.schools.name,
+        pageUrl: schema.schools.pageUrl,
+        pagecrawlLink: schema.schools.pagecrawlLink,
+      },
+      rfp: {
+        id: schema.rfps.id,
+        detailUrl: schema.rfps.detailUrl,
+        documents: schema.rfps.documents,
+        linksFound: schema.rfps.linksFound,
+        status: schema.rfps.status,
+        agency: schema.rfps.agency,
+        postedDate: schema.rfps.postedDate,
+        sourceNotice: schema.rfps.sourceNotice,
+        sourcePageUrl: schema.rfps.sourcePageUrl,
+      },
     })
     .from(schema.rfpChanges)
     .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
@@ -59,29 +75,33 @@ export default async function RfpDetailPage({
   }
 
   const { change, school, rfp } = row;
-  const updateHistory = change.rfpRowId
-    ? await db
-        .select({
-          id: schema.rfpChanges.id,
-          detectedAt: schema.rfpChanges.detectedAt,
-          changeType: schema.rfpChanges.changeType,
-          oldValue: schema.rfpChanges.oldValue,
-          newValue: schema.rfpChanges.newValue,
-          dueDate: schema.rfpChanges.dueDate,
-          summary: schema.rfpChanges.summary,
-          sourceNotice: schema.rfpChanges.sourceNotice,
+  const [updateHistory, assigneeName, memberAssigneeInfo] = await Promise.all([
+    change.rfpRowId
+      ? db
+          .select({
+            id: schema.rfpChanges.id,
+            detectedAt: schema.rfpChanges.detectedAt,
+            changeType: schema.rfpChanges.changeType,
+            oldValue: schema.rfpChanges.oldValue,
+            newValue: schema.rfpChanges.newValue,
+            dueDate: schema.rfpChanges.dueDate,
+            summary: schema.rfpChanges.summary,
+            sourceNotice: schema.rfpChanges.sourceNotice,
+          })
+          .from(schema.rfpChanges)
+          .where(eq(schema.rfpChanges.rfpRowId, change.rfpRowId))
+          .orderBy(asc(schema.rfpChanges.detectedAt), asc(schema.rfpChanges.id))
+      : Promise.resolve([]),
+    lookupAssigneeNameForChange(change.id, change.rfpRowId),
+    role === "member" && !change.needsReview
+      ? lookupUserAssigneeName({
+          userId,
+          email: rawUser?.email ?? "",
         })
-        .from(schema.rfpChanges)
-        .where(eq(schema.rfpChanges.rfpRowId, change.rfpRowId))
-        .orderBy(asc(schema.rfpChanges.detectedAt), asc(schema.rfpChanges.id))
-    : [];
-
-  const assigneeName = await lookupAssigneeNameForChange(change.id, change.rfpRowId);
-  if (role === "member" && !change.needsReview) {
-    const { assigneeName: memberAssignee, hasAssigneesConfigured } = await lookupUserAssigneeName({
-      userId,
-      email: rawUser?.email ?? "",
-    });
+      : Promise.resolve(null),
+  ]);
+  if (role === "member" && !change.needsReview && memberAssigneeInfo) {
+    const { assigneeName: memberAssignee, hasAssigneesConfigured } = memberAssigneeInfo;
     if (hasAssigneesConfigured) {
       if (
         !memberAssignee ||
@@ -119,11 +139,11 @@ export default async function RfpDetailPage({
     linksUnavailable: change.linksUnavailable,
     detailUrl: rfp?.detailUrl ?? "",
     documents: rfp?.documents ?? [],
-    rfpDetails: change.rfpDetails ?? {},
+    rfpDetails: trimRfpDetailsText(change.rfpDetails ?? {}),
     reviewStatus: (change.reviewStatus as "new" | "reviewed" | "flagged") || "new",
     adminCorrected: change.adminCorrected,
     notes: change.notes ?? "",
-    rawDiff: change.rawDiff ?? {},
+    rawDiff: trimRawDiffContext(change.rawDiff ?? {}),
     aiSummary: change.aiSummary ?? "",
     aiPriorityScore: change.aiPriorityScore ?? null,
     updateHistory: updateHistory.map((h) => ({

@@ -12,6 +12,7 @@ import { isActionBlocked, stripBlockedFields } from "@/lib/accessPolicy";
 import { CHANGE_TYPES, DEFAULT_VISIBLE_CHANGE_TYPES } from "@/config/classifier";
 import { isDueDatePastIst } from "@/lib/dateUtils";
 import { NormalizedDiff } from "@/lib/pagecrawl/types";
+import { trimRfpDetailsText, trimRawDiffContext } from "@/lib/pagecrawl/trimDiffContext";
 import { lookupAssigneeNameForChange, lookupUserAssigneeName } from "@/lib/sheets/resolveAssignee";
 
 const patchSchema = z.object({
@@ -25,8 +26,10 @@ export async function GET(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  const tStart = Date.now();
   const authCheck = await requireMemberOrAdminApi(req);
   if (!authCheck.ok) return authCheck.response;
+  const tAuth = Date.now();
 
   const { id } = await context.params;
   const changeId = Number(id);
@@ -40,18 +43,36 @@ export async function GET(
     ? and(eq(schema.rfpChanges.id, changeId), scopeCond)
     : eq(schema.rfpChanges.id, changeId);
 
+  const tBeforeRow = Date.now();
   const db = getDb();
   const [row] = await db
     .select({
       change: schema.rfpChanges,
-      school: schema.schools,
-      rfp: schema.rfps,
+      school: {
+        id: schema.schools.id,
+        name: schema.schools.name,
+        pageUrl: schema.schools.pageUrl,
+        pagecrawlLink: schema.schools.pagecrawlLink,
+        labels: schema.schools.labels,
+      },
+      rfp: {
+        id: schema.rfps.id,
+        detailUrl: schema.rfps.detailUrl,
+        documents: schema.rfps.documents,
+        linksFound: schema.rfps.linksFound,
+        status: schema.rfps.status,
+        agency: schema.rfps.agency,
+        postedDate: schema.rfps.postedDate,
+        sourceNotice: schema.rfps.sourceNotice,
+        sourcePageUrl: schema.rfps.sourcePageUrl,
+      },
     })
     .from(schema.rfpChanges)
     .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
     .leftJoin(schema.rfps, eq(schema.rfpChanges.rfpRowId, schema.rfps.id))
     .where(whereCond)
     .limit(1);
+  const tRow = Date.now();
 
   if (!row) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -96,8 +117,10 @@ export async function GET(
     }
   }
 
-  return NextResponse.json(stripBlockedFields({
+  const payload = stripBlockedFields({
     ...row.change,
+    rfpDetails: trimRfpDetailsText(row.change.rfpDetails),
+    rawDiff: trimRawDiffContext(row.change.rawDiff),
     schoolName: row.school?.name ?? row.change.agencyName ?? "Direct Source",
     schoolUrl: row.school?.pageUrl || row.rfp?.sourcePageUrl || "",
     pagecrawlLink: row.school?.pagecrawlLink ?? "",
@@ -111,7 +134,14 @@ export async function GET(
     sourceNotice: row.change.sourceNotice || row.rfp?.sourceNotice || "",
     assigneeName,
     updateHistory,
-  }, authCheck.policy, authCheck.effectiveRole));
+  }, authCheck.policy, authCheck.effectiveRole);
+
+  const tDone = Date.now();
+  return NextResponse.json(payload, {
+    headers: {
+      "Server-Timing": `auth;dur=${tAuth - tStart},db_row;dur=${tRow - tBeforeRow},db_extras;dur=${tDone - tRow},total;dur=${tDone - tStart}`,
+    },
+  });
 }
 
 export async function PATCH(

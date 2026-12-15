@@ -228,6 +228,8 @@ export const rfpChanges = pgTable(
     uniqueIndex("rfp_changes_change_key_idx").on(table.changeKey),
     uniqueIndex("rfp_changes_dedupe_sig_idx").on(table.dedupeSignature),
     index("rfp_changes_detected_at_idx").on(table.detectedAt),
+    index("rfp_changes_created_at_idx").on(table.createdAt),
+    index("rfp_changes_rfp_row_id_idx").on(table.rfpRowId),
     index("rfp_changes_school_id_idx").on(table.schoolId),
     index("rfp_changes_change_type_idx").on(table.changeType),
     index("rfp_changes_review_status_idx").on(table.reviewStatus),
@@ -258,6 +260,7 @@ export const processingLog = pgTable(
     index("processing_log_processed_at_idx").on(table.processedAt),
     index("processing_log_outcome_idx").on(table.outcome),
     index("processing_log_change_key_idx").on(table.changeKey),
+    index("processing_log_webhook_event_id_idx").on(table.webhookEventId),
   ]
 );
 
@@ -574,6 +577,7 @@ export const checkLedger = pgTable(
     uniqueIndex("check_ledger_conn_page_check_idx").on(table.connectionId, table.pageId, table.checkId),
     index("check_ledger_outcome_idx").on(table.outcome),
     index("check_ledger_received_at_idx").on(table.receivedAt),
+    index("check_ledger_updated_at_idx").on(table.updatedAt),
   ]
 );
 

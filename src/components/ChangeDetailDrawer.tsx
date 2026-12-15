@@ -429,7 +429,7 @@ export function ChangeDetailView({
                       rel="noreferrer"
                       className="inline-flex items-center gap-1 text-sky-600 hover:underline font-medium"
                     >
-                      School Site <ExternalLink className="w-3.5 h-3.5" />
+                      Open Solicitation Page <ExternalLink className="w-3.5 h-3.5" />
                     </a>
                   )}
                   {detail.detailUrl && detail.detailUrl !== detail.schoolUrl && (
@@ -638,7 +638,7 @@ export function ChangeDetailView({
                       rel="noreferrer"
                       className="inline-flex items-center gap-1.5 text-sky-600 hover:underline font-medium"
                     >
-                      Open School Site <ExternalLink className="w-3.5 h-3.5" />
+                      Open Solicitation Page <ExternalLink className="w-3.5 h-3.5" />
                     </a>
                   )}
                   {detail.pagecrawlLink && (

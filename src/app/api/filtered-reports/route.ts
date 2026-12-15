@@ -11,7 +11,7 @@ import {
   requireMemberOrAdminApi,
 } from "@/lib/api-auth";
 import { stripBlockedFields } from "@/lib/accessPolicy";
-import { parsePageCrawlWebhookPayload } from "@/lib/pagecrawl/parsePayload";
+import { parseMarkdownDiffLines, parsePageCrawlWebhookPayload } from "@/lib/pagecrawl/parsePayload";
 import { NormalizedDiff } from "@/lib/pagecrawl/types";
 
 const QUICK_SIGNAL_RE =
@@ -55,6 +55,11 @@ export interface FilteredReportItem {
   category: FilteredCategory;
   reason: string;
   diffLines: string;
+  diffSummary?: {
+    addedLines: string[];
+    editedLines: Array<{ old: string; new: string }>;
+    removedLines: string[];
+  };
   rfpId: string;
   rfpTitle: string;
   dueDate: string;
@@ -101,32 +106,92 @@ function formatCaptureLabel(sourcePath: string): string {
   }
 }
 
-function extractDiffLinesFromRaw(rawDiff: unknown, fallbackOld = "", fallbackNew = ""): string {
+function buildDiffSummaryFromRaw(
+  rawDiff: unknown,
+  fallbackOld = "",
+  fallbackNew = ""
+): {
+  diffSummary?: FilteredReportItem["diffSummary"];
+  diffLines: string;
+} {
   const d = (rawDiff ?? {}) as Partial<NormalizedDiff>;
+  const addedLines = Array.isArray(d.added_lines)
+    ? d.added_lines.map((l) => String(l ?? "").trim()).filter(Boolean).slice(0, 12)
+    : [];
+  const editedLines = Array.isArray(d.edited_lines)
+    ? d.edited_lines
+        .map((e) => ({
+          old: String(e?.old ?? "").trim(),
+          new: String(e?.new ?? "").trim(),
+        }))
+        .filter((e) => e.old || e.new)
+        .slice(0, 12)
+    : [];
+  const removedLines = Array.isArray(d.removed_lines)
+    ? d.removed_lines.map((l) => String(l ?? "").trim()).filter(Boolean).slice(0, 12)
+    : [];
+
+  if (addedLines.length === 0 && editedLines.length === 0 && removedLines.length === 0) {
+    if (fallbackOld || fallbackNew) {
+      if (fallbackOld && fallbackNew && fallbackOld !== fallbackNew) {
+        editedLines.push({ old: fallbackOld.trim(), new: fallbackNew.trim() });
+      } else if (fallbackNew) {
+        addedLines.push(fallbackNew.trim());
+      } else if (fallbackOld) {
+        removedLines.push(fallbackOld.trim());
+      }
+    }
+  }
+
   const lines = [
-    ...(d.added_lines ?? []).map((l) => `+ ${l}`),
-    ...(d.edited_lines ?? []).map((e) => `~ ${e.old} -> ${e.new}`),
-    ...(d.removed_lines ?? []).map((l) => `- ${l}`),
+    ...addedLines.map((l) => `+ ${l}`),
+    ...editedLines.map((e) => `~ ${e.old} -> ${e.new}`),
+    ...removedLines.map((l) => `- ${l}`),
   ];
-  return (lines.join("\n") || `${fallbackOld} ${fallbackNew}`.trim()).slice(0, 600);
+  const hasAny = addedLines.length > 0 || editedLines.length > 0 || removedLines.length > 0;
+  return {
+    diffSummary: hasAny ? { addedLines, editedLines, removedLines } : undefined,
+    diffLines: (lines.join("\n") || `${fallbackOld} ${fallbackNew}`.trim()).slice(0, 600),
+  };
 }
 
-function extractDiffLinesFromWebhookBody(rawBodyObj: Record<string, unknown> | null | undefined): string {
-  if (!rawBodyObj) return "";
+function buildDiffSummaryFromMarkdown(md: string): {
+  diffSummary?: FilteredReportItem["diffSummary"];
+  diffLines: string;
+} {
+  if (!md || !md.trim()) return { diffLines: "" };
+  const parsed = parseMarkdownDiffLines(md);
+  const addedLines = parsed.added_lines.slice(0, 12);
+  const editedLines = parsed.edited_lines.slice(0, 12);
+  const removedLines = parsed.removed_lines.slice(0, 12);
+  const hasAny = addedLines.length > 0 || editedLines.length > 0 || removedLines.length > 0;
+  if (hasAny) {
+    const lines = [
+      ...addedLines.map((l) => `+ ${l}`),
+      ...editedLines.map((e) => `~ ${e.old} -> ${e.new}`),
+      ...removedLines.map((l) => `- ${l}`),
+    ];
+    return {
+      diffSummary: { addedLines, editedLines, removedLines },
+      diffLines: lines.join("\n").slice(0, 600),
+    };
+  }
+  return { diffLines: extractDiffLinesFromMarkdown(md) };
+}
+
+function extractDiffLinesFromWebhookBody(rawBodyObj: Record<string, unknown> | null | undefined): {
+  diffSummary?: FilteredReportItem["diffSummary"];
+  diffLines: string;
+} {
+  if (!rawBodyObj) return { diffLines: "" };
   const md =
     typeof rawBodyObj.markdown_difference === "string"
       ? rawBodyObj.markdown_difference
       : typeof rawBodyObj.human_difference === "string"
         ? rawBodyObj.human_difference
         : "";
-  if (!md) return "";
-  const lines = md
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && l !== "# Element");
-  const changed = lines.filter((l) => /[~*]/.test(l) || /^[+-]\s/.test(l));
-  const picked = changed.length > 0 ? changed : lines;
-  return picked.slice(0, 12).join("\n").slice(0, 600);
+  if (!md) return { diffLines: "" };
+  return buildDiffSummaryFromMarkdown(md);
 }
 
 function classifyLedgerCategory(outcome: string, outcomeDetail: string): FilteredCategory {
@@ -322,6 +387,7 @@ export async function GET(req: NextRequest) {
   }
   if (windowStart) attemptConds.push(gte(schema.webhookAttempts.attemptedAt, windowStart));
 
+  const rowCap = Math.min(400, Math.max(120, pageNum * limit * 4));
   const [ledgerRows, rcRows, attemptRows] = await Promise.all([
     db
       .select({
@@ -347,7 +413,7 @@ export async function GET(req: NextRequest) {
       .leftJoin(schema.webhookEvents, eq(schema.checkLedger.webhookEventId, schema.webhookEvents.id))
       .where(and(...ledgerConds))
       .orderBy(desc(schema.checkLedger.updatedAt))
-      .limit(400),
+      .limit(rowCap),
     db
       .select({
         id: schema.rfpChanges.id,
@@ -375,7 +441,7 @@ export async function GET(req: NextRequest) {
       .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
       .where(and(...rcConds))
       .orderBy(desc(schema.rfpChanges.createdAt))
-      .limit(400),
+      .limit(rowCap),
     db
       .select({
         id: schema.webhookAttempts.id,
@@ -388,7 +454,7 @@ export async function GET(req: NextRequest) {
       .from(schema.webhookAttempts)
       .where(attemptConds.length > 0 ? and(...attemptConds) : undefined)
       .orderBy(desc(schema.webhookAttempts.attemptedAt))
-      .limit(300),
+      .limit(Math.min(300, rowCap)),
   ]);
 
   const eventIds = ledgerRows.map((r) => r.webhookEventId).filter((id): id is number => id != null);
@@ -436,8 +502,8 @@ export async function GET(req: NextRequest) {
         ? "User marked Not New RFP (saved for AI learning)"
         : logDetail || lr.outcomeDetail || lr.outcome;
     const fallbackParsedBody = (lr as { parsedBody?: Record<string, unknown> | null }).parsedBody;
-    const diffLines = lr.markdownDiff
-      ? extractDiffLinesFromMarkdown(lr.markdownDiff)
+    const { diffSummary, diffLines } = lr.markdownDiff
+      ? buildDiffSummaryFromMarkdown(lr.markdownDiff)
       : extractDiffLinesFromWebhookBody(fallbackParsedBody);
 
     items.push({
@@ -457,6 +523,7 @@ export async function GET(req: NextRequest) {
       category,
       reason,
       diffLines: diffLines || "(no diff text stored)",
+      diffSummary,
       rfpId: "",
       rfpTitle: "",
       dueDate: "",
@@ -495,7 +562,7 @@ export async function GET(req: NextRequest) {
       edited_lines: r.rawEdited,
       removed_lines: r.rawRemoved,
     };
-    const diffLines = extractDiffLinesFromRaw(rawObj, r.oldValue, r.newValue);
+    const { diffSummary, diffLines } = buildDiffSummaryFromRaw(rawObj, r.oldValue, r.newValue);
     items.push({
       uid: `change:${r.id}`,
       refKind: "rfp_change",
@@ -513,6 +580,7 @@ export async function GET(req: NextRequest) {
       category,
       reason,
       diffLines: diffLines || "(no changed lines stored)",
+      diffSummary,
       rfpId: r.rfpId,
       rfpTitle: r.rfpTitle,
       dueDate: r.dueDate,

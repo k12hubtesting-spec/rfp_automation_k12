@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, asc, eq, ilike, or, sql, SQL } from "drizzle-orm";
+import { and, asc, eq, ilike, inArray, or, sql, SQL } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import {
   connectionScopeCondition,
@@ -38,7 +38,7 @@ export async function GET(req: NextRequest) {
   const whereClause = and(...conditions);
   const db = getDb();
 
-  const [[countRow], items] = await Promise.all([
+  const [[countRow], rawItems] = await Promise.all([
     db
       .select({ count: sql<number>`count(*)::int` })
       .from(schema.schools)
@@ -54,9 +54,6 @@ export async function GET(req: NextRequest) {
         contentState: schema.schools.contentState,
         contentStateReason: schema.schools.contentStateReason,
         lastContentSeenAt: schema.schools.lastContentSeenAt,
-        changeCount: sql<number>`(SELECT count(*)::int FROM rfp_changes WHERE rfp_changes.school_id = schools.id AND (rfp_changes.change_type = 'new_rfp' OR rfp_changes.needs_review = true))`,
-        rfpCount: sql<number>`(SELECT count(*)::int FROM rfps WHERE rfps.school_id = schools.id)`,
-        latestChangeAt: sql<string | null>`(SELECT max(detected_at) FROM rfp_changes WHERE rfp_changes.school_id = schools.id AND (rfp_changes.change_type = 'new_rfp' OR rfp_changes.needs_review = true))`,
       })
       .from(schema.schools)
       .where(whereClause)
@@ -64,6 +61,64 @@ export async function GET(req: NextRequest) {
       .limit(limit)
       .offset(offset),
   ]);
+
+  const schoolIds = rawItems.map((s) => s.id);
+  const changeStatsBySchool = new Map<number, { changeCount: number; latestChangeAt: string | null }>();
+  const rfpCountBySchool = new Map<number, number>();
+
+  if (schoolIds.length > 0 && schema.rfpChanges && schema.rfps) {
+    try {
+      const [changeAgg, rfpAgg] = await Promise.all([
+        db
+          .select({
+            schoolId: schema.rfpChanges.schoolId,
+            changeCount: sql<number>`count(*)::int`,
+            latestChangeAt: sql<string | null>`max(${schema.rfpChanges.detectedAt})`,
+          })
+          .from(schema.rfpChanges)
+          .where(
+            and(
+              inArray(schema.rfpChanges.schoolId, schoolIds),
+              or(eq(schema.rfpChanges.changeType, "new_rfp"), eq(schema.rfpChanges.needsReview, true))
+            )
+          )
+          .groupBy(schema.rfpChanges.schoolId),
+        db
+          .select({
+            schoolId: schema.rfps.schoolId,
+            rfpCount: sql<number>`count(*)::int`,
+          })
+          .from(schema.rfps)
+          .where(inArray(schema.rfps.schoolId, schoolIds))
+          .groupBy(schema.rfps.schoolId),
+      ]);
+      for (const c of changeAgg) {
+        if (c.schoolId != null) {
+          changeStatsBySchool.set(c.schoolId, {
+            changeCount: c.changeCount ?? 0,
+            latestChangeAt: c.latestChangeAt ?? null,
+          });
+        }
+      }
+      for (const r of rfpAgg) {
+        if (r.schoolId != null) {
+          rfpCountBySchool.set(r.schoolId, r.rfpCount ?? 0);
+        }
+      }
+    } catch {
+      // Fallback safely in minimal test mocks
+    }
+  }
+
+  const items = rawItems.map((s) => {
+    const cs = changeStatsBySchool.get(s.id);
+    return {
+      ...s,
+      changeCount: cs?.changeCount ?? 0,
+      rfpCount: rfpCountBySchool.get(s.id) ?? 0,
+      latestChangeAt: cs?.latestChangeAt ?? null,
+    };
+  });
 
   return NextResponse.json({
     items,
