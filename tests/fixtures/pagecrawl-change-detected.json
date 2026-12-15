@@ -1,0 +1,78 @@
+{
+  "id": 329008058,
+  "title": "East Noble School Corp",
+  "status": "ok",
+  "content_type": "text/html",
+  "visual_diff": null,
+  "changed_at": "2026-11-04T19:27:41.000000Z",
+  "contents": "Skip to content\nName\nType\nSize\nRFP Cat1 FY2027 TT CLC Internet Service 470 270002080\npdf\n271 KB\nRFP CAT2 FY2027 Elementary Switches 470 270002082\npdf\n328 KB",
+  "elements": 1,
+  "original": null,
+  "difference": null,
+  "human_difference": null,
+  "page_screenshot_image": "https://pagecrawl.io/api/webhook/pages/12219125/checks/329008058/screenshot?signature=5a3252b58ac3c786551b065ae7be512a831ab10782ae541541221e0117f90b8a",
+  "text_difference_image": "https://pagecrawl.io/api/webhook/pages/12219125/checks/329008058/diff.png?signature=caf15ef3f6f8ed318b0e3cdceba285e72257370ddf97d3ad2ef92cba01af2ca1",
+  "html_difference": "<h1 style=\"margin-bottom: 6px\">Element</h1>\n<div class=\"diff-side diff-before\"><del class=\"diffdel\"><span style=\"color: #a33;background-color: #ffeaea;\">This page isn’t working<br />\nIf the problem continues, contact the site owner.<br />\nHTTP ERROR 406<br />\nReload</span></del></div> <div class=\"diff-side diff-after\"><ins class=\"diffins\"><span style=\"color: #52c41a;background-color: #eaffea;font-weight: 600\">Skip to content<br />\nName<br />\nType<br />\nSize<br />\nRFP Cat1 FY2027 TT CLC Internet Service 470 270002080<br />\npdf<br />\n271 KB<br />\nRFP CAT2 FY2027 Elementary Switches 470 270002082<br />\npdf<br />\n328 KB</span></ins></div>",
+  "markdown_difference": "# Element\n~This page isn’t working~\n~If the problem continues, contact the site owner.~\n~HTTP ERROR 406~\n~Reload~\n \n*Skip to content*\n*Name*\n*Type*\n*Size*\n*RFP Cat1 FY2027 TT CLC Internet Service 470 270002080*\n*pdf*\n*271 KB*\n*RFP CAT2 FY2027 Elementary Switches 470 270002082*\n*pdf*\n*328 KB*\n",
+  "short_summary": null,
+  "page": {
+    "id": 12219125,
+    "name": "East Noble School Corp",
+    "url": "https://www.eastnoble.net/documents/legal-notices/request-for-proposals/287886",
+    "url_tld": "eastnoble.net",
+    "slug": "east-noble-school-corp",
+    "link": "https://pagecrawl.io/app/pages/east-noble-school-corp",
+    "folder": null
+  },
+  "page_elements": [
+    {
+      "id": 114392736,
+      "element_id": 570672,
+      "label": "Element",
+      "type": "fullpage",
+      "contents": "Skip to content\nName\nType\nSize\nRFP Cat1 FY2027 TT CLC Internet Service 470 270002080\npdf\n271 KB\nRFP CAT2 FY2027 Elementary Switches 470 270002082\npdf\n328 KB",
+      "elements": 1,
+      "original": null,
+      "difference": null,
+      "human_difference": null,
+      "hash": "f6925374a2dc0a357472696ad5afa9c1",
+      "changed": 0,
+      "short_summary": "~~This page isn’t working~~++Skip to content++ +9 / -5 more lines"
+    }
+  ],
+  "ai_summary": null,
+  "ai_priority_score": null,
+  "event_type": "change_detected",
+  "previous_check": {
+    "id": 317178625,
+    "content_type": null,
+    "visual_diff": null,
+    "changed_at": "2025-04-22T13:58:18.000000Z",
+    "contents": "This page isn’t working\n\nIf the problem continues, contact the site owner.\n\nHTTP ERROR 406\nReload",
+    "elements": 1,
+    "original": null,
+    "difference": null,
+    "human_difference": null,
+    "page_screenshot_image": "https://pagecrawl.io/api/webhook/pages/12219125/checks/317178625/screenshot?signature=073ef8e015d67fbf98fd453c8e5b7926bc6e9b36896cc918bb6f39eec46bb4fc",
+    "text_difference_image": "https://pagecrawl.io/api/webhook/pages/12219125/checks/317178625/diff.png?signature=3cc96b0bbfa2ceeb01d8e2987e3c12cf12fa6b7187e3c12cf12fa6b7187b0086d7",
+    "html_difference": "<h1 style=\"margin-bottom: 6px\">Element</h1>\n<ins class=\"diffins\"><span style=\"color: #52c41a;background-color: #eaffea;font-weight: 600\">This page isn’t working<br />\nIf the problem continues, contact the site owner.<br />\nHTTP ERROR 406<br />\nReload</span></ins>",
+    "markdown_difference": "# Element\n*This page isn’t working*\n*If the problem continues, contact the site owner.*\n*HTTP ERROR 406*\n*Reload*\n",
+    "short_summary": null,
+    "page_elements": [
+      {
+        "id": 101595301,
+        "element_id": 570672,
+        "label": "Element",
+        "type": "fullpage",
+        "contents": "This page isn’t working\n\nIf the problem continues, contact the site owner.\n\nHTTP ERROR 406\nReload",
+        "elements": 1,
+        "original": null,
+        "difference": null,
+        "human_difference": null,
+        "hash": "fb6e6d9cd1e5b16dbe2c6222fd8eb0ba",
+        "changed": 0,
+        "short_summary": null
+      }
+    ]
+  }
+}

@@ -1,0 +1,855 @@
+import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { getDb, schema } from "@/db";
+import { computeCanonicalRfpKey, normalizeAgencyName } from "@/lib/dedupe/normalize";
+import { parseDueDateToIso } from "@/lib/dateUtils";
+import { hasClosureOrAwardMarker } from "@/lib/pipeline/classifier";
+import { formatAssignmentSheetStatus, isShownUpdateType } from "@/lib/pipeline/updateLabels";
+import {
+  AssignSheetAdapter,
+  createGoogleAssignSheetAdapter,
+  formatTabRange,
+} from "./assignAdapter";
+import { loadGoogleServiceAccountCredentials } from "./credentials";
+
+export class SheetLayoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SheetLayoutError";
+  }
+}
+
+export function getTodayIstIso(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const year = parts.find((p) => p.type === "year")?.value ?? "1970";
+  const month = parts.find((p) => p.type === "month")?.value ?? "01";
+  const day = parts.find((p) => p.type === "day")?.value ?? "01";
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Formats a date in IST as e.g. "Friday 12/11/2026" and "2026-12-11".
+ */
+export function formatIstSheetDateHeader(now: Date = new Date()): {
+  dateKeyIst: string;
+  headerText: string;
+} {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Kolkata",
+    weekday: "long",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const weekday = parts.find((p) => p.type === "weekday")?.value ?? "Monday";
+  const year = parts.find((p) => p.type === "year")?.value ?? "1970";
+  const month = parts.find((p) => p.type === "month")?.value ?? "01";
+  const day = parts.find((p) => p.type === "day")?.value ?? "01";
+  return {
+    dateKeyIst: `${year}-${month}-${day}`,
+    headerText: `${weekday} ${month}/${day}/${year}`,
+  };
+}
+
+export function getPublicBaseUrl(): string {
+  const raw = (process.env.PUBLIC_BASE_URL || process.env.APP_URL || "http://localhost:3000").trim();
+  return raw.replace(/\/+$/, "");
+}
+
+export function buildRfpPortalUrl(rfpChangeId: number, baseUrl?: string): string {
+  const base = (baseUrl ?? getPublicBaseUrl()).replace(/\/+$/, "");
+  return `${base}/rfp/${rfpChangeId}`;
+}
+
+export function isLocalhostBaseUrl(baseUrl?: string): boolean {
+  const url = (baseUrl ?? getPublicBaseUrl()).toLowerCase();
+  return /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?(\/|$)/.test(url);
+}
+
+export function sanitizeSheetError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err ?? "Unknown sheet error");
+  // Never leak file paths, private keys, or bearer tokens
+  return msg
+    .replace(/-----BEGIN[^-]+-----[\s\S]*?-----END[^-]+-----/g, "[REDACTED_KEY]")
+    .replace(/[A-Za-z]:\\[^\s"']+/g, "[REDACTED_PATH]")
+    .replace(/\/(?:Users|home|etc|var|tmp)\/[^\s"']+/g, "[REDACTED_PATH]")
+    .slice(0, 500);
+}
+
+const DATE_HEADER_RE = /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s+\d{2}\/\d{2}\/\d{4}$/;
+const TEST_HEADER_RE = /^TEST\b/i;
+
+export interface ParsedColumnAState {
+  lastUsedRow: number; // 1-based; 0 if empty
+  currentHeader: { row: number; text: string } | null;
+  lastIndexInCurrentBlock: number;
+}
+
+/**
+ * Parses Column A of an assignment tab to find the last used row, current date header,
+ * and last sequential index. Throws SheetLayoutError if human edits broke the structure.
+ */
+export function parseTabColumnA(tabName: string, colAValues: string[][]): ParsedColumnAState {
+  let lastUsedRow = 0;
+  for (let i = colAValues.length - 1; i >= 0; i--) {
+    if (String(colAValues[i]?.[0] ?? "").trim() !== "") {
+      lastUsedRow = i + 1;
+      break;
+    }
+  }
+  if (lastUsedRow === 0) {
+    return { lastUsedRow: 0, currentHeader: null, lastIndexInCurrentBlock: 0 };
+  }
+
+  let currentHeader: { row: number; text: string } | null = null;
+  let lastIndexInCurrentBlock = 0;
+  let sawBlankSinceLastRow = false;
+
+  for (let i = 0; i < lastUsedRow; i++) {
+    const rowNum = i + 1;
+    const cell = String(colAValues[i]?.[0] ?? "").trim();
+    if (!cell) {
+      if (currentHeader) {
+        sawBlankSinceLastRow = true;
+      }
+      continue;
+    }
+
+    if (DATE_HEADER_RE.test(cell) || TEST_HEADER_RE.test(cell)) {
+      currentHeader = { row: rowNum, text: cell };
+      lastIndexInCurrentBlock = 0;
+      sawBlankSinceLastRow = false;
+      continue;
+    }
+
+    if (/^\d+$/.test(cell)) {
+      if (!currentHeader) {
+        throw new SheetLayoutError(
+          `Sheet layout error in "${tabName}" at A${rowNum}: found index "${cell}" with no date header above it.`
+        );
+      }
+      if (sawBlankSinceLastRow) {
+        throw new SheetLayoutError(
+          `Sheet layout error in "${tabName}" at A${rowNum}: unexpected blank row inside block "${currentHeader.text}".`
+        );
+      }
+      lastIndexInCurrentBlock = parseInt(cell, 10);
+      continue;
+    }
+
+    throw new SheetLayoutError(
+      `Sheet layout error in "${tabName}" at A${rowNum}: unexpected value "${cell.slice(0, 40)}". Expected a date header or row index.`
+    );
+  }
+
+  return { lastUsedRow, currentHeader, lastIndexInCurrentBlock };
+}
+
+export function computeAssignmentCanonicalIdentity(params: {
+  rfpCanonicalKey?: string | null;
+  agencyId?: number | null;
+  schoolName?: string;
+  rfpNumber?: string;
+  rfpTitle?: string;
+  dueDate?: string;
+}): string {
+  if (params.rfpCanonicalKey && params.rfpCanonicalKey.trim()) {
+    return params.rfpCanonicalKey.trim();
+  }
+  const baseKey = computeCanonicalRfpKey(
+    params.agencyId ?? null,
+    params.rfpNumber ?? "",
+    params.rfpTitle ?? "",
+    params.dueDate ?? ""
+  );
+  if (params.agencyId) return baseKey;
+  const normSchool = normalizeAgencyName(params.schoolName ?? "") || "0";
+  return `sc:${normSchool}:${baseKey}`;
+}
+
+export async function ensureAssignmentDefaults(): Promise<void> {
+  const db = getDb();
+  await db
+    .insert(schema.assignmentSettings)
+    .values({ id: 1, writesEnabled: false })
+    .onConflictDoNothing();
+
+  const existing = await db.select({ id: schema.assignmentAssignees.id }).from(schema.assignmentAssignees).limit(1);
+  if (existing.length === 0) {
+    await db
+      .insert(schema.assignmentAssignees)
+      .values([
+        { name: "daksh", tabName: "daksh", sortOrder: 1, isActive: true },
+        { name: "vansh", tabName: "vansh", sortOrder: 2, isActive: true },
+        { name: "priyansh", tabName: "priyansh", sortOrder: 3, isActive: true },
+      ])
+      .onConflictDoNothing();
+  }
+}
+
+export async function isSheetAssignWriteEnabled(): Promise<boolean> {
+  if (process.env.SHEETS_ASSIGN_ENABLED === "true") return true;
+  const db = getDb();
+  const [settings] = await db
+    .select({ writesEnabled: schema.assignmentSettings.writesEnabled })
+    .from(schema.assignmentSettings)
+    .where(eq(schema.assignmentSettings.id, 1))
+    .limit(1);
+  return settings?.writesEnabled ?? false;
+}
+
+export interface AssignCandidateInput {
+  rfpChangeId: number;
+  respectStartFrom?: boolean;
+  preferredUserId?: number;
+  now?: Date;
+}
+
+export interface AssignResult {
+  assigned: boolean;
+  reason?: string;
+  assignment?: typeof schema.rfpAssignments.$inferSelect;
+}
+
+/**
+ * Evaluates an rfp_changes row and, if eligible, assigns it round-robin to the next active
+ * person under a PostgreSQL advisory lock. Safe under concurrency and idempotent per RFP identity.
+ */
+export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Promise<AssignResult> {
+  const db = getDb();
+  const now = input.now ?? new Date();
+  const respectStartFrom = input.respectStartFrom ?? true;
+  const todayIst = getTodayIstIso(now);
+
+  const [row] = await db
+    .select({
+      change: schema.rfpChanges,
+      school: schema.schools,
+      rfp: schema.rfps,
+    })
+    .from(schema.rfpChanges)
+    .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
+    .leftJoin(schema.rfps, eq(schema.rfpChanges.rfpRowId, schema.rfps.id))
+    .where(eq(schema.rfpChanges.id, input.rfpChangeId))
+    .limit(1);
+
+  if (!row) return { assigned: false, reason: "change_not_found" };
+
+  const { change, school, rfp } = row;
+  if (school?.isTest) return { assigned: false, reason: "test_data" };
+  const isNew = change.changeType === "new_rfp";
+  const isUpdate = isShownUpdateType(change.changeType);
+  if (!isNew && !isUpdate) return { assigned: false, reason: `not_assignable_type:${change.changeType}` };
+  if (change.needsReview) return { assigned: false, reason: "needs_review" };
+
+  if (
+    rfp?.status &&
+    (rfp.status === "closed" ||
+      rfp.status === "awarded" ||
+      rfp.status === "cancelled" ||
+      hasClosureOrAwardMarker(rfp.status))
+  ) {
+    return { assigned: false, reason: `closed_or_awarded_rfp:${rfp.status}` };
+  }
+
+  const parsedDue = change.dueDateParsed || parseDueDateToIso(change.dueDate) || "";
+  if (parsedDue && parsedDue < todayIst) {
+    return { assigned: false, reason: `past_due:${parsedDue}` };
+  }
+
+  const sheetStatusText = formatAssignmentSheetStatus({
+    changeType: change.changeType,
+    oldValue: change.oldValue,
+    newValue: change.newValue,
+    dueDate: change.dueDate,
+  });
+
+  const schoolName = school?.name ?? (change.agencyName || "Unknown School");
+  const canonicalIdentity = computeAssignmentCanonicalIdentity({
+    rfpCanonicalKey: rfp?.canonicalKey,
+    agencyId: change.agencyId ?? rfp?.agencyId ?? school?.agencyId ?? null,
+    schoolName,
+    rfpNumber: change.rfpId,
+    rfpTitle: change.rfpTitle,
+    dueDate: change.dueDate,
+  });
+
+  const { dateKeyIst, headerText } = formatIstSheetDateHeader(now);
+  const portalUrl = buildRfpPortalUrl(change.id);
+
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(918273645)`);
+
+    // Ensure singleton settings row exists
+    await tx
+      .insert(schema.assignmentSettings)
+      .values({ id: 1, writesEnabled: false })
+      .onConflictDoNothing();
+
+    const [settings] = await tx
+      .select()
+      .from(schema.assignmentSettings)
+      .where(eq(schema.assignmentSettings.id, 1))
+      .limit(1);
+
+    const [existingForChange] = await tx
+      .select()
+      .from(schema.rfpAssignments)
+      .where(
+        and(
+          eq(schema.rfpAssignments.rfpChangeId, change.id),
+          ne(schema.rfpAssignments.status, "reassigned")
+        )
+      )
+      .limit(1);
+
+    if (existingForChange && !(input.preferredUserId && existingForChange.status === "withdrawn" && isNew)) {
+      return { assigned: false, reason: "already_assigned", assignment: existingForChange };
+    }
+
+    const [existing] = await tx
+      .select()
+      .from(schema.rfpAssignments)
+      .where(
+        and(
+          eq(schema.rfpAssignments.canonicalIdentity, canonicalIdentity),
+          ne(schema.rfpAssignments.status, "reassigned")
+        )
+      )
+      .limit(1);
+
+    if (existing && !(input.preferredUserId && existing.status === "withdrawn" && isNew)) {
+      if (isNew) {
+        return { assigned: false, reason: "already_assigned", assignment: existing };
+      }
+      if (existing.status === "withdrawn") {
+        return { assigned: false, reason: "withdrawn_rfp" };
+      }
+      // Route update to the existing RFP owner without advancing the rotation pointer
+      const insertedUpdate = await tx
+        .insert(schema.rfpAssignments)
+        .values({
+          canonicalIdentity,
+          rfpChangeId: change.id,
+          rfpRowId: change.rfpRowId,
+          schoolId: change.schoolId,
+          connectionId: change.connectionId,
+          assigneeId: existing.assigneeId,
+          assigneeName: existing.assigneeName,
+          tabName: existing.tabName,
+          assignedDateIst: dateKeyIst,
+          dateHeader: headerText,
+          schoolName,
+          rfpNumber: change.rfpId || "",
+          rfpTitle: change.rfpTitle || change.summary || "",
+          portalUrl,
+          assignmentKind: "update",
+          sheetStatusText,
+          status: "pending_write",
+          assignedAt: now,
+          isTest: false,
+        })
+        .onConflictDoNothing()
+        .returning();
+
+      if (!insertedUpdate[0]) {
+        return { assigned: false, reason: "already_assigned_conflict" };
+      }
+      return { assigned: true, assignment: insertedUpdate[0] };
+    }
+
+    if (respectStartFrom && settings?.startFrom && change.detectedAt < settings.startFrom) {
+      return { assigned: false, reason: "before_start_from" };
+    }
+
+    const activeAssignees = await tx
+      .select()
+      .from(schema.assignmentAssignees)
+      .where(eq(schema.assignmentAssignees.isActive, true))
+      .orderBy(asc(schema.assignmentAssignees.sortOrder), asc(schema.assignmentAssignees.id));
+
+    if (activeAssignees.length === 0) {
+      return { assigned: false, reason: "no_active_assignees" };
+    }
+
+    const preferred = input.preferredUserId
+      ? activeAssignees.find((a) => a.userId === input.preferredUserId)
+      : undefined;
+
+    let nextIndex = 0;
+    if (!preferred && settings?.lastAssignedAssigneeId) {
+      const lastIdx = activeAssignees.findIndex((a) => a.id === settings.lastAssignedAssigneeId);
+      if (lastIdx >= 0) {
+        nextIndex = (lastIdx + 1) % activeAssignees.length;
+      }
+    }
+    const chosen = preferred ?? activeAssignees[nextIndex]!;
+
+    const inserted = await tx
+      .insert(schema.rfpAssignments)
+      .values({
+        canonicalIdentity,
+        rfpChangeId: change.id,
+        rfpRowId: change.rfpRowId,
+        schoolId: change.schoolId,
+        connectionId: change.connectionId,
+        assigneeId: chosen.id,
+        assigneeName: chosen.name,
+        tabName: chosen.tabName,
+        assignedDateIst: dateKeyIst,
+        dateHeader: headerText,
+        schoolName,
+        rfpNumber: change.rfpId || "",
+        rfpTitle: change.rfpTitle || change.summary || "",
+        portalUrl,
+        assignmentKind: "initial",
+        sheetStatusText,
+        status: "pending_write",
+        assignedAt: now,
+        isTest: false,
+      })
+      .onConflictDoNothing()
+      .returning();
+
+    if (!inserted[0]) {
+      return { assigned: false, reason: "already_assigned_conflict" };
+    }
+
+    if (!preferred) {
+      await tx
+        .update(schema.assignmentSettings)
+        .set({
+          lastAssignedAssigneeId: chosen.id,
+          updatedAt: now,
+        })
+        .where(eq(schema.assignmentSettings.id, 1));
+    }
+
+    return { assigned: true, assignment: inserted[0] };
+  });
+}
+
+export async function withdrawAssignmentForChange(
+  rfpChangeId: number,
+  reason = "Marked not an RFP"
+): Promise<number> {
+  const db = getDb();
+  const updated = await db
+    .update(schema.rfpAssignments)
+    .set({
+      status: "withdrawn",
+      lastError: reason,
+    })
+    .where(
+      and(
+        eq(schema.rfpAssignments.rfpChangeId, rfpChangeId),
+        inArray(schema.rfpAssignments.status, ["pending_write", "written", "failed"])
+      )
+    )
+    .returning({ id: schema.rfpAssignments.id });
+  return updated.length;
+}
+
+export async function reassignRfpAssignment(
+  assignmentId: number,
+  targetAssigneeId: number,
+  now: Date = new Date()
+): Promise<typeof schema.rfpAssignments.$inferSelect> {
+  const db = getDb();
+  const { dateKeyIst, headerText } = formatIstSheetDateHeader(now);
+
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(918273645)`);
+
+    const [oldRow] = await tx
+      .select()
+      .from(schema.rfpAssignments)
+      .where(eq(schema.rfpAssignments.id, assignmentId))
+      .limit(1);
+
+    if (!oldRow) throw new Error("Assignment not found");
+    if (oldRow.status === "reassigned") throw new Error("Assignment is already reassigned");
+    if (oldRow.status === "withdrawn") throw new Error("Cannot reassign a withdrawn assignment");
+
+    const [target] = await tx
+      .select()
+      .from(schema.assignmentAssignees)
+      .where(eq(schema.assignmentAssignees.id, targetAssigneeId))
+      .limit(1);
+
+    if (!target) throw new Error("Target assignee not found");
+    if (target.id === oldRow.assigneeId) throw new Error("Already assigned to that person");
+
+    await tx
+      .update(schema.rfpAssignments)
+      .set({ status: "reassigned" })
+      .where(eq(schema.rfpAssignments.id, oldRow.id));
+
+    const [created] = await tx
+      .insert(schema.rfpAssignments)
+      .values({
+        canonicalIdentity: oldRow.canonicalIdentity,
+        rfpChangeId: oldRow.rfpChangeId,
+        rfpRowId: oldRow.rfpRowId,
+        schoolId: oldRow.schoolId,
+        connectionId: oldRow.connectionId,
+        assigneeId: target.id,
+        assigneeName: target.name,
+        tabName: target.tabName,
+        assignedDateIst: dateKeyIst,
+        dateHeader: headerText,
+        schoolName: oldRow.schoolName,
+        rfpNumber: oldRow.rfpNumber,
+        rfpTitle: oldRow.rfpTitle,
+        portalUrl: oldRow.rfpChangeId ? buildRfpPortalUrl(oldRow.rfpChangeId) : oldRow.portalUrl,
+        assignmentKind: oldRow.assignmentKind,
+        sheetStatusText: oldRow.sheetStatusText,
+        status: "pending_write",
+        assignedAt: now,
+        reassignedFromId: oldRow.id,
+        isTest: oldRow.isTest,
+      })
+      .returning();
+
+    return created!;
+  });
+}
+
+export interface FlushSheetResult {
+  skipped: boolean;
+  reason?: string;
+  written: number;
+  failed: number;
+  positions: Array<{ id: number; tabName: string; rowNumber: number; index: number; dateHeader: string }>;
+  errors: Array<{ tabName: string; error: string }>;
+}
+
+/**
+ * Flushes pending_write (and optionally failed) assignment rows to Google Sheets
+ * in assignment order, batching rows per tab and reading Column A before each tab write.
+ * Uses a PostgreSQL advisory lock when a pool is available so worker and API flushes cannot race.
+ */
+export async function flushPendingAssignmentsToSheet(options: {
+  adapter?: AssignSheetAdapter;
+  includeFailed?: boolean;
+  ignoreEnabledFlag?: boolean;
+} = {}): Promise<FlushSheetResult> {
+  let lockClient: import("pg").PoolClient | null = null;
+  try {
+    const dbMod = (await import("@/db")) as { getPool?: () => import("pg").Pool };
+    if (typeof dbMod.getPool === "function") {
+      lockClient = await dbMod.getPool().connect();
+      await lockClient.query("SELECT pg_advisory_lock(918273646)");
+    }
+  } catch {
+    lockClient = null;
+  }
+  try {
+    return await flushPendingAssignmentsToSheetInner(options);
+  } finally {
+    if (lockClient) {
+      await lockClient.query("SELECT pg_advisory_unlock(918273646)").catch(() => {});
+      lockClient.release();
+    }
+  }
+}
+
+async function flushPendingAssignmentsToSheetInner(options: {
+  adapter?: AssignSheetAdapter;
+  includeFailed?: boolean;
+  ignoreEnabledFlag?: boolean;
+} = {}): Promise<FlushSheetResult> {
+  const db = getDb();
+
+  if (!options.ignoreEnabledFlag) {
+    const enabled = await isSheetAssignWriteEnabled();
+    if (!enabled) {
+      return {
+        skipped: true,
+        reason: "SHEETS_ASSIGN_ENABLED is off",
+        written: 0,
+        failed: 0,
+        positions: [],
+        errors: [],
+      };
+    }
+  }
+
+  let adapter = options.adapter;
+  if (!adapter) {
+    const sheetId = (process.env.GOOGLE_ASSIGN_SHEET_ID ?? "").trim();
+    const creds = loadGoogleServiceAccountCredentials();
+    if (!sheetId || !creds) {
+      const msg = "GOOGLE_ASSIGN_SHEET_ID or Google service account credentials not configured";
+      return { skipped: true, reason: msg, written: 0, failed: 0, positions: [], errors: [] };
+    }
+    adapter = createGoogleAssignSheetAdapter(sheetId, creds.credentials);
+  }
+
+  const statusesToWrite = options.includeFailed ? ["pending_write", "failed"] : ["pending_write"];
+  const pendingRows = await db
+    .select()
+    .from(schema.rfpAssignments)
+    .where(and(inArray(schema.rfpAssignments.status, statusesToWrite), eq(schema.rfpAssignments.isTest, false)))
+    .orderBy(asc(schema.rfpAssignments.assignedAt), asc(schema.rfpAssignments.id));
+
+  if (pendingRows.length === 0) {
+    return { skipped: false, written: 0, failed: 0, positions: [], errors: [] };
+  }
+
+  const byTab = new Map<string, Array<typeof schema.rfpAssignments.$inferSelect>>();
+  for (const row of pendingRows) {
+    const list = byTab.get(row.tabName) ?? [];
+    list.push(row);
+    byTab.set(row.tabName, list);
+  }
+
+  let sheetMap: Map<string, number>;
+  try {
+    sheetMap = await adapter.ensureTabs([...byTab.keys()]);
+  } catch (err) {
+    const msg = sanitizeSheetError(err);
+    await db
+      .update(schema.assignmentSettings)
+      .set({ lastError: msg, lastErrorAt: new Date(), updatedAt: new Date() })
+      .where(eq(schema.assignmentSettings.id, 1));
+    return {
+      skipped: false,
+      written: 0,
+      failed: pendingRows.length,
+      positions: [],
+      errors: [{ tabName: "*", error: msg }],
+    };
+  }
+
+  let written = 0;
+  let failed = 0;
+  const positions: FlushSheetResult["positions"] = [];
+  const errors: FlushSheetResult["errors"] = [];
+
+  const [settingsRow] = await db
+    .select({ sheetSchemaVersion: schema.assignmentSettings.sheetSchemaVersion })
+    .from(schema.assignmentSettings)
+    .where(eq(schema.assignmentSettings.id, 1))
+    .limit(1);
+  const useStatusColumn = (settingsRow?.sheetSchemaVersion ?? 2) >= 2;
+  const lastColLetter = useStatusColumn ? "F" : "E";
+
+  for (const [tabName, rows] of byTab.entries()) {
+    try {
+      const colA = await adapter.getRangeValues(formatTabRange(tabName, "A:A"));
+      const state = parseTabColumnA(tabName, colA);
+      let lastUsedRow = state.lastUsedRow;
+      let currentHeader = state.currentHeader;
+      let lastIndex = state.lastIndexInCurrentBlock;
+
+      const valueUpdates: Array<{ range: string; values: Array<Array<string | number>> }> = [];
+      const headersToFormat: number[] = []; // 0-based row indices
+      const planned: Array<{
+        id: number;
+        rowNumber: number;
+        index: number;
+        dateHeader: string;
+      }> = [];
+
+      // Group contiguous writes into blocks
+      let batchStartRow = 0;
+      let batchRows: Array<Array<string | number>> = [];
+      const flushBatchBuffer = () => {
+        if (batchRows.length > 0 && batchStartRow > 0) {
+          const endRow = batchStartRow + batchRows.length - 1;
+          valueUpdates.push({
+            range: formatTabRange(tabName, `A${batchStartRow}:${lastColLetter}${endRow}`),
+            values: batchRows,
+          });
+          batchStartRow = 0;
+          batchRows = [];
+        }
+      };
+
+      for (const row of rows) {
+        if (!currentHeader || currentHeader.text !== row.dateHeader) {
+          // If we need a blank separator row before the new header, flush previous batch first
+          if (lastUsedRow > 0) {
+            flushBatchBuffer();
+          }
+          const headerRow1 = lastUsedRow === 0 ? 1 : lastUsedRow + 2;
+          if (batchStartRow === 0) batchStartRow = headerRow1;
+          batchRows.push(
+            useStatusColumn
+              ? [row.dateHeader, "", "", "", "", ""]
+              : [row.dateHeader, "", "", "", ""]
+          );
+          headersToFormat.push(headerRow1 - 1);
+          currentHeader = { row: headerRow1, text: row.dateHeader };
+          lastUsedRow = headerRow1;
+          lastIndex = 0;
+        }
+
+        const targetRow1 = lastUsedRow + 1;
+        const nextIdx = lastIndex + 1;
+        if (batchStartRow === 0) batchStartRow = targetRow1;
+        batchRows.push(
+          useStatusColumn
+            ? [nextIdx, row.schoolName, row.rfpNumber, row.portalUrl, row.rfpTitle, row.sheetStatusText || "New"]
+            : [nextIdx, row.schoolName, row.rfpNumber, row.portalUrl, row.rfpTitle]
+        );
+        planned.push({
+          id: row.id,
+          rowNumber: targetRow1,
+          index: nextIdx,
+          dateHeader: row.dateHeader,
+        });
+        lastUsedRow = targetRow1;
+        lastIndex = nextIdx;
+      }
+      flushBatchBuffer();
+
+      await adapter.batchUpdateValues(valueUpdates);
+      const tabSheetId = sheetMap.get(tabName);
+      if (typeof tabSheetId === "number") {
+        for (const rowIdx0 of headersToFormat) {
+          await adapter.formatDateHeaderRow(tabSheetId, rowIdx0);
+        }
+      }
+
+      const now = new Date();
+      for (const p of planned) {
+        await db
+          .update(schema.rfpAssignments)
+          .set({
+            status: "written",
+            sheetRowNumber: p.rowNumber,
+            sheetIndex: p.index,
+            writtenAt: now,
+            lastError: "",
+            writeAttempts: sql`${schema.rfpAssignments.writeAttempts} + 1`,
+          })
+          .where(eq(schema.rfpAssignments.id, p.id));
+        positions.push({ id: p.id, tabName, rowNumber: p.rowNumber, index: p.index, dateHeader: p.dateHeader });
+        written++;
+      }
+    } catch (err) {
+      const msg = sanitizeSheetError(err);
+      errors.push({ tabName, error: msg });
+      const ids = rows.map((r) => r.id);
+      await db
+        .update(schema.rfpAssignments)
+        .set({
+          status: "failed",
+          lastError: msg,
+          writeAttempts: sql`${schema.rfpAssignments.writeAttempts} + 1`,
+        })
+        .where(inArray(schema.rfpAssignments.id, ids));
+      await db
+        .update(schema.assignmentSettings)
+        .set({ lastError: msg, lastErrorAt: new Date(), updatedAt: new Date() })
+        .where(eq(schema.assignmentSettings.id, 1));
+      failed += rows.length;
+    }
+  }
+
+  if (errors.length === 0) {
+    await db
+      .update(schema.assignmentSettings)
+      .set({ lastError: "", updatedAt: new Date() })
+      .where(eq(schema.assignmentSettings.id, 1));
+  }
+
+  return { skipped: false, written, failed, positions, errors };
+}
+
+/**
+ * Selects eligible un-assigned new_rfp rows (default view, not test data, not hidden, not past due)
+ * ordered newest by detectedAt first, and assigns up to `limit` of them round-robin.
+ */
+export async function findLatestEligibleNewRfps(options: {
+  limit?: number;
+  since?: Date;
+} = {}): Promise<
+  Array<{
+    id: number;
+    schoolName: string;
+    rfpId: string;
+    rfpTitle: string;
+    dueDate: string;
+    detectedAt: Date;
+    canonicalIdentity: string;
+  }>
+> {
+  const db = getDb();
+  const todayIst = getTodayIstIso();
+  const conditions = [
+    eq(schema.rfpChanges.changeType, "new_rfp"),
+    eq(schema.rfpChanges.needsReview, false),
+    or(eq(schema.schools.isTest, false), isNull(schema.schools.id)),
+    or(
+      isNull(schema.rfpChanges.dueDateParsed),
+      eq(schema.rfpChanges.dueDateParsed, ""),
+      sql`${schema.rfpChanges.dueDateParsed} >= ${todayIst}`
+    ),
+  ];
+  if (options.since) {
+    conditions.push(sql`${schema.rfpChanges.detectedAt} >= ${options.since}`);
+  }
+
+  const rows = await db
+    .select({
+      change: schema.rfpChanges,
+      school: schema.schools,
+      rfp: schema.rfps,
+    })
+    .from(schema.rfpChanges)
+    .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
+    .leftJoin(schema.rfps, eq(schema.rfpChanges.rfpRowId, schema.rfps.id))
+    .where(and(...conditions))
+    .orderBy(desc(schema.rfpChanges.detectedAt), desc(schema.rfpChanges.id))
+    .limit((options.limit ?? 50) * 4);
+
+  const existingAssignments = await db
+    .select({ canonicalIdentity: schema.rfpAssignments.canonicalIdentity })
+    .from(schema.rfpAssignments)
+    .where(ne(schema.rfpAssignments.status, "reassigned"));
+  const assignedSet = new Set(existingAssignments.map((a) => a.canonicalIdentity));
+
+  const seenInBatch = new Set<string>();
+  const eligible: Array<{
+    id: number;
+    schoolName: string;
+    rfpId: string;
+    rfpTitle: string;
+    dueDate: string;
+    detectedAt: Date;
+    canonicalIdentity: string;
+  }> = [];
+
+  for (const r of rows) {
+    const schoolName = r.school?.name ?? (r.change.agencyName || "Unknown School");
+    const canonicalIdentity = computeAssignmentCanonicalIdentity({
+      rfpCanonicalKey: r.rfp?.canonicalKey,
+      agencyId: r.change.agencyId ?? r.rfp?.agencyId ?? r.school?.agencyId ?? null,
+      schoolName,
+      rfpNumber: r.change.rfpId,
+      rfpTitle: r.change.rfpTitle,
+      dueDate: r.change.dueDate,
+    });
+    if (assignedSet.has(canonicalIdentity) || seenInBatch.has(canonicalIdentity)) continue;
+    seenInBatch.add(canonicalIdentity);
+    eligible.push({
+      id: r.change.id,
+      schoolName,
+      rfpId: r.change.rfpId,
+      rfpTitle: r.change.rfpTitle || r.change.summary,
+      dueDate: r.change.dueDate,
+      detectedAt: r.change.detectedAt,
+      canonicalIdentity,
+    });
+    if (options.limit && eligible.length >= options.limit) break;
+  }
+
+  return eligible;
+}

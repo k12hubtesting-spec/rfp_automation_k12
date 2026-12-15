@@ -1,0 +1,261 @@
+import { NextRequest, NextResponse } from "next/server";
+import { and, asc, eq } from "drizzle-orm";
+import { z } from "zod";
+import { getDb, schema } from "@/db";
+import {
+  connectionOrSharedScopeCondition,
+  getAllowedConnectionIds,
+  requireMemberOrAdminApi,
+} from "@/lib/api-auth";
+import { isActionBlocked, stripBlockedFields } from "@/lib/accessPolicy";
+
+import { CHANGE_TYPES, DEFAULT_VISIBLE_CHANGE_TYPES } from "@/config/classifier";
+import { isDueDatePastIst } from "@/lib/dateUtils";
+import { NormalizedDiff } from "@/lib/pagecrawl/types";
+import { lookupAssigneeNameForChange, lookupUserAssigneeName } from "@/lib/sheets/resolveAssignee";
+
+const patchSchema = z.object({
+  reviewStatus: z.enum(["new", "reviewed", "flagged"]).optional(),
+  notes: z.string().max(5000).optional(),
+  needsReview: z.boolean().optional(),
+  changeType: z.enum(CHANGE_TYPES).optional(),
+});
+
+export async function GET(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const authCheck = await requireMemberOrAdminApi(req);
+  if (!authCheck.ok) return authCheck.response;
+
+  const { id } = await context.params;
+  const changeId = Number(id);
+  if (!Number.isInteger(changeId) || changeId <= 0) {
+    return NextResponse.json({ error: "Invalid change ID" }, { status: 400 });
+  }
+
+  const allowedIds = await getAllowedConnectionIds(authCheck.user, null, authCheck.policy);
+  const scopeCond = connectionOrSharedScopeCondition(schema.rfpChanges.connectionId, allowedIds);
+  const whereCond = scopeCond
+    ? and(eq(schema.rfpChanges.id, changeId), scopeCond)
+    : eq(schema.rfpChanges.id, changeId);
+
+  const db = getDb();
+  const [row] = await db
+    .select({
+      change: schema.rfpChanges,
+      school: schema.schools,
+      rfp: schema.rfps,
+    })
+    .from(schema.rfpChanges)
+    .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
+    .leftJoin(schema.rfps, eq(schema.rfpChanges.rfpRowId, schema.rfps.id))
+    .where(whereCond)
+    .limit(1);
+
+  if (!row) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  const [updateHistory, assigneeName] = await Promise.all([
+    row.change.rfpRowId
+      ? db
+          .select({
+            id: schema.rfpChanges.id,
+            detectedAt: schema.rfpChanges.detectedAt,
+            changeType: schema.rfpChanges.changeType,
+            oldValue: schema.rfpChanges.oldValue,
+            newValue: schema.rfpChanges.newValue,
+            dueDate: schema.rfpChanges.dueDate,
+            summary: schema.rfpChanges.summary,
+            sourceNotice: schema.rfpChanges.sourceNotice,
+          })
+          .from(schema.rfpChanges)
+          .where(eq(schema.rfpChanges.rfpRowId, row.change.rfpRowId))
+          .orderBy(asc(schema.rfpChanges.detectedAt), asc(schema.rfpChanges.id))
+      : Promise.resolve([]),
+    lookupAssigneeNameForChange(row.change.id, row.change.rfpRowId),
+  ]);
+  const isMemberRestricted = authCheck.effectiveRole === "member" || authCheck.user.role === "member";
+  const isFilteredOrReviewableUnassigned =
+    row.change.needsReview ||
+    ["not_relevant", "filtered_noise"].includes(row.change.changeType) ||
+    !(DEFAULT_VISIBLE_CHANGE_TYPES as readonly string[]).includes(row.change.changeType) ||
+    isDueDatePastIst(row.change.dueDate);
+  if (isMemberRestricted && !isFilteredOrReviewableUnassigned) {
+    const { assigneeName: memberAssignee, hasAssigneesConfigured } = await lookupUserAssigneeName(
+      authCheck.user
+    );
+    if (hasAssigneesConfigured) {
+      if (
+        !memberAssignee ||
+        !assigneeName ||
+        assigneeName.toLowerCase() !== memberAssignee.toLowerCase()
+      ) {
+        return NextResponse.json({ error: "Not found" }, { status: 404 });
+      }
+    }
+  }
+
+  return NextResponse.json(stripBlockedFields({
+    ...row.change,
+    schoolName: row.school?.name ?? row.change.agencyName ?? "Direct Source",
+    schoolUrl: row.school?.pageUrl || row.rfp?.sourcePageUrl || "",
+    pagecrawlLink: row.school?.pagecrawlLink ?? "",
+    schoolLabels: row.school?.labels ?? [],
+    detailUrl: row.rfp?.detailUrl ?? "",
+    documents: row.rfp?.documents ?? [],
+    linksFound: row.rfp?.linksFound ?? false,
+    rfpStatus: row.rfp?.status ?? "",
+    agencyName: row.change.agencyName || row.rfp?.agency || row.school?.name || "",
+    postedDate: row.change.postedDate || row.rfp?.postedDate || "",
+    sourceNotice: row.change.sourceNotice || row.rfp?.sourceNotice || "",
+    assigneeName,
+    updateHistory,
+  }, authCheck.policy, authCheck.effectiveRole));
+}
+
+export async function PATCH(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const authCheck = await requireMemberOrAdminApi(req);
+  if (!authCheck.ok) return authCheck.response;
+
+  const { id } = await context.params;
+  const changeId = Number(id);
+  if (!Number.isInteger(changeId) || changeId <= 0) {
+    return NextResponse.json({ error: "Invalid change ID" }, { status: 400 });
+  }
+
+  const body = await req.json().catch(() => null);
+  const parsed = patchSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
+  }
+  if (parsed.data.changeType && isActionBlocked("change_type", authCheck.policy, authCheck.effectiveRole)) {
+    return NextResponse.json({ error: 'Action "change_type" is blocked by access policy' }, { status: 403 });
+  }
+  if (parsed.data.needsReview === false && isActionBlocked("confirm", authCheck.policy, authCheck.effectiveRole)) {
+    return NextResponse.json({ error: 'Action "confirm" is blocked by access policy' }, { status: 403 });
+  }
+
+  const allowedIds = await getAllowedConnectionIds(authCheck.user, null, authCheck.policy);
+  const scopeCond = connectionOrSharedScopeCondition(schema.rfpChanges.connectionId, allowedIds);
+  const whereCond = scopeCond
+    ? and(eq(schema.rfpChanges.id, changeId), scopeCond)
+    : eq(schema.rfpChanges.id, changeId);
+
+  const db = getDb();
+  const [existing] = await db
+    .select({
+      id: schema.rfpChanges.id,
+      schoolId: schema.rfpChanges.schoolId,
+      agencyName: schema.rfpChanges.agencyName,
+      changeType: schema.rfpChanges.changeType,
+      dedupeSignature: schema.rfpChanges.dedupeSignature,
+      changeKey: schema.rfpChanges.changeKey,
+      rawDiff: schema.rfpChanges.rawDiff,
+      rfpTitle: schema.rfpChanges.rfpTitle,
+      rfpId: schema.rfpChanges.rfpId,
+      dueDate: schema.rfpChanges.dueDate,
+      needsReview: schema.rfpChanges.needsReview,
+    })
+    .from(schema.rfpChanges)
+    .where(whereCond)
+    .limit(1);
+
+  if (!existing) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  const updates: Partial<typeof schema.rfpChanges.$inferInsert> = {
+    updatedAt: new Date(),
+  };
+  if (parsed.data.reviewStatus !== undefined) updates.reviewStatus = parsed.data.reviewStatus;
+  if (parsed.data.notes !== undefined) updates.notes = parsed.data.notes;
+  if (parsed.data.needsReview !== undefined) updates.needsReview = parsed.data.needsReview;
+  if (parsed.data.changeType !== undefined && parsed.data.changeType !== existing.changeType) {
+    updates.changeType = parsed.data.changeType;
+    updates.adminCorrected = true;
+    updates.needsReclassify = false;
+    updates.needsReview = false;
+    if (parsed.data.changeType === "not_relevant") {
+      updates.isImportant = false;
+    } else if (parsed.data.changeType === "new_rfp") {
+      updates.isImportant = true;
+    }
+  }
+
+  const [updated] = await db
+    .update(schema.rfpChanges)
+    .set(updates)
+    .where(whereCond)
+    .returning();
+
+  if (!updated) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  const resolvedReview =
+    parsed.data.changeType !== undefined &&
+    (parsed.data.changeType !== existing.changeType ||
+      (existing.needsReview && parsed.data.needsReview === false));
+
+  if (resolvedReview && parsed.data.changeType !== undefined) {
+    if (parsed.data.changeType !== existing.changeType) {
+      await db.insert(schema.typeCorrections).values({
+        changeId: existing.id,
+        schoolId: existing.schoolId,
+        diffSignature: existing.dedupeSignature || existing.changeKey,
+        oldType: existing.changeType,
+        correctedType: parsed.data.changeType,
+        correctedBy: authCheck.user.userId,
+      });
+    }
+    const { recordLabelledExample } = await import("@/lib/dataset/labelledDataset");
+    await recordLabelledExample({
+      source: "admin_correction",
+      schoolName: existing.agencyName ?? "",
+      diff: (existing.rawDiff ?? {}) as unknown as NormalizedDiff,
+      isRfpChange: parsed.data.changeType !== "not_relevant",
+      changeType: parsed.data.changeType,
+      rfpTitle: existing.rfpTitle ?? "",
+      rfpNumber: existing.rfpId ?? "",
+      dueDate: existing.dueDate ?? "",
+    });
+  }
+
+  // Assignment lifecycle: confirm as new_rfp or shown update triggers assignment; correction away withdraws
+  let assignmentInfo: {
+    assignedCount: number;
+    assignments: Array<{ rfpChangeId: number; assigneeName: string; tabName: string; status: string }>;
+    skippedReasons: string[];
+    sheetWritten: number;
+    sheetSkippedReason?: string;
+    sheetError?: string;
+  } | null = null;
+  try {
+    if ((DEFAULT_VISIBLE_CHANGE_TYPES as readonly string[]).includes(updated.changeType) && !updated.needsReview) {
+      const { triggerAssignmentForChangesDetailed } = await import("@/lib/sheets/assignTrigger");
+      assignmentInfo = await triggerAssignmentForChangesDetailed([updated.id], {
+        respectStartFrom: false,
+        preferredUserId: existing.needsReview ? authCheck.user.userId : undefined,
+        flushNow: Boolean(existing.needsReview),
+      });
+    } else if (
+      parsed.data.changeType !== undefined &&
+      !(DEFAULT_VISIBLE_CHANGE_TYPES as readonly string[]).includes(parsed.data.changeType)
+    ) {
+      const { withdrawAssignmentForChange } = await import("@/lib/sheets/assign");
+      await withdrawAssignmentForChange(updated.id, `Corrected to ${parsed.data.changeType}`);
+    }
+  } catch (err) {
+    console.warn("[assign] Non-blocking assignment update error:", err);
+  }
+
+  return NextResponse.json({
+    ...updated,
+    ...(assignmentInfo ? { assignmentInfo } : {}),
+  });
+}

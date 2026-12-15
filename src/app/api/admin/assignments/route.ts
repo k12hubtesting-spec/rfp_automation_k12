@@ -1,0 +1,288 @@
+import { NextRequest, NextResponse } from "next/server";
+import { and, asc, desc, eq, gte, inArray, ne } from "drizzle-orm";
+import { z } from "zod";
+import { getDb, schema } from "@/db";
+import { requireMemberOrAdminApi } from "@/lib/api-auth";
+import { invalidateAssigneesCache } from "@/lib/sheets/resolveAssignee";
+import {
+  ensureAssignmentDefaults,
+  flushPendingAssignmentsToSheet,
+  getTodayIstIso,
+  isLocalhostBaseUrl,
+  isSheetAssignWriteEnabled,
+  reassignRfpAssignment,
+} from "@/lib/sheets/assign";
+
+function getIstDaysAgoIso(daysAgo: number): string {
+  const d = new Date(Date.now() - daysAgo * 86_400_000);
+  return getTodayIstIso(d);
+}
+
+export async function GET(req: NextRequest) {
+  const authCheck = await requireMemberOrAdminApi(req);
+  if (!authCheck.ok) return authCheck.response;
+
+  await ensureAssignmentDefaults();
+  const db = getDb();
+
+  const [settings] = await db
+    .select()
+    .from(schema.assignmentSettings)
+    .where(eq(schema.assignmentSettings.id, 1))
+    .limit(1);
+
+  const assignees = await db
+    .select({
+      id: schema.assignmentAssignees.id,
+      name: schema.assignmentAssignees.name,
+      tabName: schema.assignmentAssignees.tabName,
+      userId: schema.assignmentAssignees.userId,
+      userEmail: schema.users.email,
+      sortOrder: schema.assignmentAssignees.sortOrder,
+      isActive: schema.assignmentAssignees.isActive,
+    })
+    .from(schema.assignmentAssignees)
+    .leftJoin(schema.users, eq(schema.assignmentAssignees.userId, schema.users.id))
+    .orderBy(asc(schema.assignmentAssignees.sortOrder), asc(schema.assignmentAssignees.id));
+
+  const adminUsers = await db
+    .select({ id: schema.users.id, email: schema.users.email })
+    .from(schema.users)
+    .where(and(eq(schema.users.role, "admin"), eq(schema.users.isActive, true)))
+    .orderBy(asc(schema.users.email));
+
+  const todayIst = getTodayIstIso();
+  const weekAgoIst = getIstDaysAgoIso(6);
+
+  const allAssignments = await db
+    .select()
+    .from(schema.rfpAssignments)
+    .where(eq(schema.rfpAssignments.isTest, false))
+    .orderBy(desc(schema.rfpAssignments.assignedAt), desc(schema.rfpAssignments.id))
+    .limit(200);
+
+  const countRows = await db
+    .select({
+      assigneeId: schema.rfpAssignments.assigneeId,
+      status: schema.rfpAssignments.status,
+      assignedDateIst: schema.rfpAssignments.assignedDateIst,
+    })
+    .from(schema.rfpAssignments)
+    .where(eq(schema.rfpAssignments.isTest, false));
+
+  const statusCounts = {
+    pendingWrite: 0,
+    written: 0,
+    failed: 0,
+    withdrawn: 0,
+    reassigned: 0,
+  };
+  const todayByAssignee = new Map<number, number>();
+  const weekByAssignee = new Map<number, number>();
+
+  for (const r of countRows) {
+    if (r.status === "pending_write") statusCounts.pendingWrite++;
+    else if (r.status === "written") statusCounts.written++;
+    else if (r.status === "failed") statusCounts.failed++;
+    else if (r.status === "withdrawn") statusCounts.withdrawn++;
+    else if (r.status === "reassigned") statusCounts.reassigned++;
+
+    if (r.status !== "withdrawn" && r.status !== "reassigned") {
+      if (r.assignedDateIst === todayIst) {
+        todayByAssignee.set(r.assigneeId, (todayByAssignee.get(r.assigneeId) ?? 0) + 1);
+      }
+      if (r.assignedDateIst >= weekAgoIst) {
+        weekByAssignee.set(r.assigneeId, (weekByAssignee.get(r.assigneeId) ?? 0) + 1);
+      }
+    }
+  }
+
+  const activeAssignees = assignees.filter((a) => a.isActive);
+  let nextAssigneeName: string | null = null;
+  if (activeAssignees.length > 0) {
+    const lastIdx = settings?.lastAssignedAssigneeId
+      ? activeAssignees.findIndex((a) => a.id === settings.lastAssignedAssigneeId)
+      : -1;
+    const nextIdx = lastIdx >= 0 ? (lastIdx + 1) % activeAssignees.length : 0;
+    nextAssigneeName = activeAssignees[nextIdx]?.name ?? null;
+  }
+
+  const effectiveWritesEnabled = await isSheetAssignWriteEnabled();
+
+  return NextResponse.json({
+    settings: {
+      writesEnabled: settings?.writesEnabled ?? false,
+      effectiveWritesEnabled,
+      startFrom: settings?.startFrom?.toISOString() ?? new Date().toISOString(),
+      lastAssignedAssigneeId: settings?.lastAssignedAssigneeId ?? null,
+      nextAssigneeName,
+      lastError: settings?.lastError ?? "",
+      lastErrorAt: settings?.lastErrorAt?.toISOString() ?? null,
+      publicBaseUrlIsLocalhost: isLocalhostBaseUrl(),
+    },
+    assignees: assignees.map((a) => ({
+      ...a,
+      todayCount: todayByAssignee.get(a.id) ?? 0,
+      weekCount: weekByAssignee.get(a.id) ?? 0,
+    })),
+    adminUsers,
+    counts: statusCounts,
+    assignments: allAssignments.map((a) => ({
+      id: a.id,
+      rfpChangeId: a.rfpChangeId,
+      assigneeId: a.assigneeId,
+      assigneeName: a.assigneeName,
+      tabName: a.tabName,
+      assignedDateIst: a.assignedDateIst,
+      dateHeader: a.dateHeader,
+      schoolName: a.schoolName,
+      rfpNumber: a.rfpNumber,
+      rfpTitle: a.rfpTitle,
+      status: a.status,
+      sheetRowNumber: a.sheetRowNumber,
+      sheetIndex: a.sheetIndex,
+      lastError: a.lastError,
+      assignedAt: a.assignedAt.toISOString(),
+      writtenAt: a.writtenAt?.toISOString() ?? null,
+    })),
+  });
+}
+
+const patchSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("update_settings"),
+    writesEnabled: z.boolean().optional(),
+    startFrom: z.string().optional(),
+  }),
+  z.object({
+    action: z.literal("reset_order"),
+  }),
+  z.object({
+    action: z.literal("update_assignee"),
+    id: z.number().int().positive(),
+    name: z.string().trim().min(1).max(64).optional(),
+    tabName: z.string().trim().min(1).max(64).optional(),
+    userId: z.number().int().positive().nullable().optional(),
+    sortOrder: z.number().int().min(1).max(100).optional(),
+    isActive: z.boolean().optional(),
+  }),
+]);
+
+export async function PATCH(req: NextRequest) {
+  const authCheck = await requireMemberOrAdminApi(req);
+  if (!authCheck.ok) return authCheck.response;
+
+  await ensureAssignmentDefaults();
+  const body = await req.json().catch(() => null);
+  const parsed = patchSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
+  }
+
+  const db = getDb();
+  const data = parsed.data;
+
+  if (data.action === "update_settings") {
+    const updates: Partial<typeof schema.assignmentSettings.$inferInsert> = {
+      updatedAt: new Date(),
+    };
+    if (data.writesEnabled !== undefined) {
+      updates.writesEnabled = data.writesEnabled;
+      if (data.writesEnabled && data.startFrom === undefined) {
+        const [cur] = await db
+          .select({ writesEnabled: schema.assignmentSettings.writesEnabled })
+          .from(schema.assignmentSettings)
+          .where(eq(schema.assignmentSettings.id, 1))
+          .limit(1);
+        if (!cur?.writesEnabled) {
+          updates.startFrom = new Date();
+        }
+      }
+    }
+    if (data.startFrom !== undefined) {
+      const d = new Date(data.startFrom);
+      if (Number.isNaN(d.getTime())) {
+        return NextResponse.json({ error: "Invalid startFrom timestamp" }, { status: 400 });
+      }
+      updates.startFrom = d;
+    }
+    await db
+      .update(schema.assignmentSettings)
+      .set(updates)
+      .where(eq(schema.assignmentSettings.id, 1));
+    return NextResponse.json({ ok: true });
+  }
+
+  if (data.action === "reset_order") {
+    await db
+      .update(schema.assignmentSettings)
+      .set({ lastAssignedAssigneeId: null, updatedAt: new Date() })
+      .where(eq(schema.assignmentSettings.id, 1));
+    return NextResponse.json({ ok: true });
+  }
+
+  if (data.action === "update_assignee") {
+    const updates: Partial<typeof schema.assignmentAssignees.$inferInsert> = {
+      updatedAt: new Date(),
+    };
+    if (data.name !== undefined) updates.name = data.name;
+    if (data.tabName !== undefined) updates.tabName = data.tabName;
+    if (data.userId !== undefined) updates.userId = data.userId;
+    if (data.sortOrder !== undefined) updates.sortOrder = data.sortOrder;
+    if (data.isActive !== undefined) updates.isActive = data.isActive;
+
+    await db
+      .update(schema.assignmentAssignees)
+      .set(updates)
+      .where(eq(schema.assignmentAssignees.id, data.id));
+    invalidateAssigneesCache();
+    return NextResponse.json({ ok: true });
+  }
+
+  return NextResponse.json({ error: "Unsupported action" }, { status: 400 });
+}
+
+const postSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("retry_failed") }),
+  z.object({ action: z.literal("flush_pending") }),
+  z.object({
+    action: z.literal("reassign"),
+    assignmentId: z.number().int().positive(),
+    targetAssigneeId: z.number().int().positive(),
+  }),
+]);
+
+export async function POST(req: NextRequest) {
+  const authCheck = await requireMemberOrAdminApi(req);
+  if (!authCheck.ok) return authCheck.response;
+
+  const body = await req.json().catch(() => null);
+  const parsed = postSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
+  }
+
+  const data = parsed.data;
+  if (data.action === "retry_failed") {
+    const res = await flushPendingAssignmentsToSheet({ includeFailed: true });
+    return NextResponse.json(res);
+  }
+  if (data.action === "flush_pending") {
+    const res = await flushPendingAssignmentsToSheet({ includeFailed: false });
+    return NextResponse.json(res);
+  }
+  if (data.action === "reassign") {
+    try {
+      const created = await reassignRfpAssignment(data.assignmentId, data.targetAssigneeId);
+      const flush = await flushPendingAssignmentsToSheet({ includeFailed: false });
+      return NextResponse.json({ assignment: created, flush });
+    } catch (err) {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : "Reassign failed" },
+        { status: 400 }
+      );
+    }
+  }
+
+  return NextResponse.json({ error: "Unsupported action" }, { status: 400 });
+}

@@ -1,0 +1,3319 @@
+[
+  {
+    "source": "verified_v3",
+    "school_name": "Mobile County School District",
+    "diff": {
+      "page_id": "12217637",
+      "school_name": "Mobile County School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T18:10:33.000000Z",
+      "added_lines": [
+        "Fire Suppression Systems Inspection and Maintenance - CNP and Culinary Arts",
+        "▶️ Bid #27-01 - Closing Date: January 5, 2027; Closing Time: 10:00 AM; Buyer: Karen Henderson"
+      ],
+      "removed_lines": [
+        "Milk & Dairy Products",
+        "▶️ Bid #26-66 - Closing Date: December 8, 2026; Closing Time: 10:00 AM; Buyer: Cynthia Martin"
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "removed",
+      "rfp_title": "Milk & Dairy Products",
+      "rfp_number": "Bid #26-66",
+      "due_date": "December 8, 2026"
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Berkeley County Schools",
+    "diff": {
+      "page_id": "12219275",
+      "school_name": "Berkeley County Schools",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T16:20:34.000000Z",
+      "added_lines": [
+        "Commercial Kitchen Smallwares for a new K-2 Primary School",
+        "Active",
+        "Berkeley County Schools, Martinsburg, WV",
+        "ID: RFQ-CN-FY26-04-0-2027/HRF",
+        "Due: 12/14/2026"
+      ],
+      "removed_lines": [
+        "Berkeley County Board of Education - Paving at Various Locations",
+        "Awarded",
+        "Berkeley County Schools, Martinsburg, WV",
+        "ID: RFP-FM-FY25-02-0-2024/TW",
+        "Due: 06/14/2024"
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "removed",
+      "rfp_title": "Berkeley County Board of Education - Paving at Various Locations",
+      "rfp_number": "RFP-FM-FY25-02-0-2024/TW",
+      "due_date": "06/14/2024"
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Hazelwood School District",
+    "diff": {
+      "page_id": "12218502",
+      "school_name": "Hazelwood School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T13:05:39.000000Z",
+      "added_lines": [],
+      "removed_lines": [
+        "The Hazelwood School District is soliciting proposals from qualified individuals, firms or organizations to provide Medical TPA/Network/Cost Containment Services and Pharmacy Benefit Management Services. Interested parties should contact the representative below no later than January 20, 2020, at 3:00 p.m. to provide an intent to quote.",
+        "Ken Summers",
+        "J.W. Terrill | a Marsh & McLennan Agency LLC company",
+        "825 Maryville Centre Drive, Suite 200",
+        "St. Louis, MO 63017",
+        "[redacted-email]",
+        "(opens in new window)"
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "removed",
+      "rfp_title": "Medical TPA/Network/Cost Containment Services and Pharmacy Benefit Management Services",
+      "rfp_number": "",
+      "due_date": "January 20, 2020"
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Campbell Union High",
+    "diff": {
+      "page_id": "12219470",
+      "school_name": "Campbell Union High",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T12:40:34.000000Z",
+      "added_lines": [
+        "Interim Parking Lot at Prospect High School",
+        "Formal Bid# 219-970205-080-3",
+        "Bid Due: January 5, 2027 at 11:30 a.m.",
+        "Bond & Construction Office, 51 E. Campbell Ave., Suite 141, Campbell, CA 95008",
+        "Mandatory Pre-Bid Site Visit: December 15, 2026 at 10:00 a.m.",
+        "Prospect High School - 18900 Prospect Rd, Saratoga, CA 95070",
+        "Bid Documents",
+        "Notice to Bidders",
+        "Project Manual",
+        "Plans and Drawings",
+        "Site Visit Attendance Sheet (Mandatory)",
+        "Pre-Bid RFI Submission",
+        "Bid Tabulation"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "Interim Parking Lot at Prospect High School",
+      "rfp_number": "219-970205-080-3",
+      "due_date": "January 5, 2027 at 11:30 a.m."
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Intermediate School District 287",
+    "diff": {
+      "page_id": "12219224",
+      "school_name": "Intermediate School District 287",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T12:35:48.000000Z",
+      "added_lines": [
+        "Financial Reports"
+      ],
+      "removed_lines": [
+        "Financial Reports",
+        "ADVERTISEMENT FOR BIDS FROM:",
+        "THE OWNER (HEREINAFTER REFERRED TO AS OWNER):",
+        "Intermediate District 287",
+        "PROJECT IDENTIFICATION:",
+        "Intermediate District 287 is seeking bids from qualified contractors for the CTE Pathways Cosmetology Program 2026 project located at Hennepin Technical College in Eden Prairie, Minnesota. Bids will be solicited for a single prime contractor.",
+        "Bids will be received in accordance with the Bid Documents prepared by the Architect.",
+        "PROJECT DESCRIPTION:",
+        "The project consists of the conversion of two existing classrooms into one new room used for the instruction of Cosmetology. This work includes demolition and renovation of general construction, plumbing ventilation and electrical including a roof penetration to be replaced following Minnesota State roof procedures.",
+        "BID DATE AND DELIVERY OF BIDS:",
+        "Sealed Bids will be received until 2:00 pm local standard time on December 8, 2026. Bids received after this time will not be accepted. Bids will not be accepted via email or fax.",
+        "Submit Bids to:",
+        "Nicole Quigley",
+        "Intermediate District 287",
+        "1820 Xenium Lane North",
+        "Plymouth, MN 55441",
+        "BID OPENING:",
+        "The public bid opening will be immediately after the bid submission deadline at the following location: Intermediate District 287, 1820 Xenium Lane N, Plymouth, MN 55441.",
+        "PROCUREMENT OF DOCUMENTS:",
+        "Bidding Documents may be viewed at no cost at [url] click on “Bidding” located at the bottom of the webpage, or at www.QuestCDN.com, Quest Project Number 10323181.",
+        "To be considered a plan holder, Bid Documents may be downloaded for a non-refundable charge of $22. Register with QuestCDN.com for a free Regular membership. Downloading the documents and becoming a plan holder is recommended as plan holders receive automatic notice of addenda, and bid updates.",
+        "Planholders are solely responsible for printing costs. The sale of paper copies for projects listed on this site is not available. Contact QuestCDN Client Success at [redacted-phone] or [redacted-email] for assistance with viewing or downloading documents.",
+        "Bidders will be required to provide Bid security in the form of a Bid Bond of a sum no less than 5 percent of the Bid Amount.",
+        "QUESTIONS:",
+        "Direct questions to Karen Ybarra, email; [redacted-email].",
+        "All questions must be submitted in written form via email by November 25, 2026. Refer to Document 00 2113 - Instructions to Bidders for additional requirements.",
+        "PREBID MEETING:",
+        "There will be a pre-bid meeting for interested contractors on November 23, 2026 at 2:00 pm  local time at the following location:",
+        "Career and Tech Center, 13100 College View Drive, Eden Prairie, MN 55347",
+        "Attendance at this meeting is mandatory.",
+        "CONTRACTING REQUIREMENTS:",
+        "The following are applicable to this Project. All bidders submitting a Bid for the Work shall comply with these provisions.",
+        "Performance and Payment Bonds are applicable to this Project.",
+        "State Prevailing Wages are applicable to this project.",
+        "The provisions of Minn. Stat. 16C.285 Responsible Contractor are imposed as a requirement of this contract. All bidders and persons or companies providing a response/submission to the Advertisement for Bids shall comply with the provisions of the statute.",
+        "BIDDING REQUIREMENTS:",
+        "Refer to other bidding requirements described in Document 00 2113 - Instructions to Bidders.",
+        "Your offer will be required to be submitted under a condition of irrevocability for a period of 30 days after submission. Refer to Document 00 2113 - Instructions to Bidders.",
+        "OWNERS RIGHTS:",
+        "The owner reserves the right to accept or reject any or all offers."
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "removed",
+      "rfp_title": "CTE Pathways Cosmetology Program 2026",
+      "rfp_number": "Quest Project No. 10323181",
+      "due_date": "December 8, 2026"
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Elizabeth C-1 School District",
+    "diff": {
+      "page_id": "12219063",
+      "school_name": "Elizabeth C-1 School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T12:31:08.000000Z",
+      "added_lines": [
+        "2026-2027 school year",
+        "Elizabeth School District is seeking bids for the following:",
+        "RCE Community Schoolyards Project",
+        "For any questions regarding these RFPs, contact ESD Finance Director Andrea Barnette:",
+        "[redacted-email]"
+      ],
+      "removed_lines": [
+        "February 13, 2026",
+        "Elizabeth School District is seeking bids for two projects that have to do with HVAC and security.  You can view the RFP documents here:",
+        "Security project RFP",
+        "HVAC project RFP",
+        "For any questions regarding these RFPs, contact ESD Chief Financial Officer Justin Henry:        [redacted-email]"
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "removed",
+      "rfp_title": "HVAC project RFP",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Flint, School District Of The City Of",
+    "diff": {
+      "page_id": "12218896",
+      "school_name": "Flint, School District Of The City Of",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T12:30:41.000000Z",
+      "added_lines": [
+        "11C – THEATRICAL RIGGING & DRAPERY (ADD 1)",
+        "11D – THEATRICAL LIGHTING & AUDIO VISUAL SYSTEMS (ADD 1) (ADD 2)",
+        "11E – THEATRICAL AUDIO VIDEO SYSTEMS (ADD 2)",
+        "12E – HOME FIELD BLEACHERS – EXTERIOR (ADD 1)",
+        "14A – ELEVATORS (ADD 1)"
+      ],
+      "removed_lines": [],
+      "edited_lines": [
+        {
+          "old": "Updated RFP Link: [url] k5BkHM",
+          "new": "Updated RFP Link: [url] pHmDZD"
+        }
+      ],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "11C – THEATRICAL RIGGING & DRAPERY",
+      "rfp_number": "11C",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Fau Lab Sch",
+    "diff": {
+      "page_id": "12218941",
+      "school_name": "Fau Lab Sch",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T12:25:53.000000Z",
+      "added_lines": [
+        "Opening \t2027-ITN-0007-SC\t12/08/2026 at 8:18am EST."
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "",
+      "rfp_number": "2027-ITN-0007-SC",
+      "due_date": "12/08/2026"
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Houston County School District",
+    "diff": {
+      "page_id": "12218492",
+      "school_name": "Houston County School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T12:21:57.000000Z",
+      "added_lines": [],
+      "removed_lines": [
+        "27-015 INSTRUCTIONAL SUPPLIES"
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "removed",
+      "rfp_title": "INSTRUCTIONAL SUPPLIES",
+      "rfp_number": "27-015",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Graham County Special Services",
+    "diff": {
+      "page_id": "12218643",
+      "school_name": "Graham County Special Services",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T09:41:09.000000Z",
+      "added_lines": [
+        "Sealed Bids",
+        "Sealed Bids",
+        "1 Bid",
+        "Construction Manager at Risk / General Contractor",
+        "Bid No. 26/27-02",
+        "Graham County invites qualified General Contractors to submit Statements of Qualifications (SOQ) for the construction of the rehabilitation of the existing Graham County... [Read on]",
+        "Status:",
+        "Closes:",
+        "Open",
+        "1/28/2027 6:00 PM"
+      ],
+      "removed_lines": [
+        "There are no open bid postings at this time."
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "Construction Manager at Risk / General Contractor - Rehabilitation of Existing Graham County Facility",
+      "rfp_number": "Bid No. 26/27-02",
+      "due_date": "1/28/2027 6:00 PM"
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Gering Public Schools",
+    "diff": {
+      "page_id": "12218731",
+      "school_name": "Gering Public Schools",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T09:20:30.000000Z",
+      "added_lines": [
+        "DUE December 21, 2026",
+        "Middle School Floor Abatement",
+        "Middle School Floor Demolition",
+        "Middle School Floor Replacement"
+      ],
+      "removed_lines": [
+        "No open RFP's at this time"
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "Middle School Floor Abatement, Demolition, and Replacement",
+      "rfp_number": "",
+      "due_date": "December 21, 2026"
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Kent ISD",
+    "diff": {
+      "page_id": "12218147",
+      "school_name": "Kent ISD",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T07:31:06.000000Z",
+      "added_lines": [
+        "2026 KCTC-E Greenhouse Roof Replacement REBID SIGMA VSS ID: 270000000500"
+      ],
+      "removed_lines": [],
+      "edited_lines": [
+        {
+          "old": "270000000 23 6",
+          "new": "2026 KCTC-E A Wing Mechanical Improvements SIGMA VSS ID: 270000000 44 6"
+        },
+        {
+          "old": "2026 KCTC East and West Cooling System Replacement SIGMA VSS ID: 260000002546-1 - Pending Board Approval",
+          "new": "2026 KCTC East and West Cooling System Replacement - Board Approval"
+        }
+      ],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "2026 KCTC-E Greenhouse Roof Replacement REBID",
+      "rfp_number": "270000000500",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Lakewood Township School District",
+    "diff": {
+      "page_id": "12218057",
+      "school_name": "Lakewood Township School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T06:56:06Z",
+      "added_lines": [
+        "RFP/EUS 07-2627\tMedical Benefits (Fully Insured Medical Plan)",
+        "(opens in new window)",
+        "January 8, 2027",
+        "10:00 a.m."
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "Medical Benefits (Fully Insured Medical Plan) .",
+      "rfp_number": "RFP/EUS 07-2627",
+      "due_date": "January 8, 2027"
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Elmhurst School District 205",
+    "diff": {
+      "page_id": "12219059",
+      "school_name": "Elmhurst School District 205",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T06:25:33.000000Z",
+      "added_lines": [
+        "Request for Proposal 2027-109 High School Food Service Management Addendum #1",
+        "Request for Proposal 2027-109 High School Food Service Management Addendum #2",
+        "“Bid No. 27-103: Pickup Truck”"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "addendum",
+      "rfp_title": "High School Food Service Management",
+      "rfp_number": "2027-109",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "El Monte Union High School District",
+    "diff": {
+      "page_id": "12219040",
+      "school_name": "El Monte Union High School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T04:45:40.000000Z",
+      "added_lines": [
+        "RFP NO. 2026-27-P4 E-RATE CATEGORY 2 NETWORK AND FIREWALL HARDWARE & LICENSING"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "E-RATE CATEGORY 2 NETWORK AND FIREWALL HARDWARE & LICENSING",
+      "rfp_number": "2026-27-P4",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Empire Union Elementary",
+    "diff": {
+      "page_id": "12219044",
+      "school_name": "Empire Union Elementary",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-08T18:50:30.000000Z",
+      "added_lines": [
+        "RFP 2027 – Wireless Addendum"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "addendum",
+      "rfp_title": "Wireless",
+      "rfp_number": "2027",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Broward County Public Schools",
+    "diff": {
+      "page_id": "12219321",
+      "school_name": "Broward County Public Schools",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-08T18:35:49.000000Z",
+      "added_lines": [
+        "Pressure Cleaning Services for Small Businesses ONLY",
+        "Under Evaluation",
+        "The School Board of Broward County, FL - Procurement & Logistic Operations, Sunrise, FL",
+        "ID: ITB-ITB25-091-0-2025/EL",
+        "Due: 12/03/2024"
+      ],
+      "removed_lines": [
+        "Gas Generator Repair (SW Bus Complex)",
+        "Under Evaluation",
+        "The School Board of Broward County, FL - Procurement & Logistic Operations, Sunrise, FL",
+        "ID: SS-SS27-114-0-2026/BA",
+        "Due: 11/06/2026"
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "removed",
+      "rfp_title": "Gas Generator Repair (SW Bus Complex)",
+      "rfp_number": "SS-SS27-114-0-2026/BA",
+      "due_date": "11/06/2026"
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Madison-Plains Local School District",
+    "diff": {
+      "page_id": "12217451",
+      "school_name": "Madison-Plains Local School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-08T16:35:41.000000Z",
+      "added_lines": [
+        "Legal Notice - Request for Bids (Sealed Bids) - Existing High School Chiller Replacement",
+        "LEGAL NOTICE Sealed bids will be received by the Board of Education of the Madison-Plains Local School District until 2:00 p.m., local time, on Thursday, January 7, 2027, at the Madison-Plains Local School District office, located at 55 Linson Road,"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "Existing High School Chiller Replacement",
+      "rfp_number": "",
+      "due_date": "January 7, 2027"
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Elk Grove Unified",
+    "diff": {
+      "page_id": "12219079",
+      "school_name": "Elk Grove Unified",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-08T12:25:53.000000Z",
+      "added_lines": [],
+      "removed_lines": [
+        "Bidding Closed",
+        "12/1/26 2:00pm",
+        "RFPQ SunCreek MS/HS Project",
+        "ELK GROVE UNIFIED SCHOOL DISTRICT"
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "removed",
+      "rfp_title": "RFPQ SunCreek MS/HS Project",
+      "rfp_number": "",
+      "due_date": "12/1/26 2:00pm"
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Fredericksburg Independent School District",
+    "diff": {
+      "page_id": "12218908",
+      "school_name": "Fredericksburg Independent School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-08T12:25:36.000000Z",
+      "added_lines": [
+        "No post to display."
+      ],
+      "removed_lines": [
+        "2026 Bond Program – Local Prevailing Wage Rate Survey",
+        "Fredericksburg ISD is preparing for its 2026 bond program and is conducting a survey of local wage rates for construction trades pursuant to Texas Government Code Chapter 2258. FISD is requesting interested contractors to complete the survey form provided on the website.  Individual responses will be kept confidential; only aggregated results will be used. Please return completed survey by Monday, December 7, 2026 via email to the District’s Bond Program Manager, Sledge Engineering, at [redacted-email].",
+        "RFP 2026-CP-01 Copier Lease Services"
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "removed",
+      "rfp_title": "2026 Bond Program – Local Prevailing Wage Rate Survey",
+      "rfp_number": "",
+      "due_date": "Dec 7, 2026"
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Flint, School District Of The City Of",
+    "diff": {
+      "page_id": "12218896",
+      "school_name": "Flint, School District Of The City Of",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-08T12:25:36.000000Z",
+      "added_lines": [
+        "Updated*  RFP Link: [url] ~xfS3GX~ *k5BkHM"
+      ],
+      "removed_lines": [
+        "PreK-12 English Language Arts and Mathematics Instructional Audit",
+        "RFP Link: [url]",
+        "RFP Instructional Audit Questions: [url]",
+        "Release of RFP on or about Monday, November 9, 2026 at 9:00am",
+        "Submission Deadline: Monday, November 23, 2026 at 11:30am"
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "removed",
+      "rfp_title": "PreK-12 English Language Arts and Mathematics Instructional Audit",
+      "rfp_number": "",
+      "due_date": "2026-11-23T11:30:00"
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Grossmont Union High School District",
+    "diff": {
+      "page_id": "12218601",
+      "school_name": "Grossmont Union High School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-08T12:20:42.000000Z",
+      "added_lines": [
+        "CN-5016 Addenda 2"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "addendum",
+      "rfp_title": "CN-5016 Construction Bid",
+      "rfp_number": "CN-5016",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Franklin Public School District",
+    "diff": {
+      "page_id": "12218848",
+      "school_name": "Franklin Public School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-08T12:17:39.000000Z",
+      "added_lines": [
+        "District News",
+        "[url]",
+        "… 2027-28 Registration Open For New Families! Food Service Mgmt RFP Files available Read More about Food Service Mgmt RFP …"
+      ],
+      "removed_lines": [],
+      "edited_lines": [
+        {
+          "old": "About 1 results (1 milliseconds)",
+          "new": "About 2 results (1 milliseconds)"
+        }
+      ],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "Food Service Mgmt RFP",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Great Valley School District",
+    "diff": {
+      "page_id": "12218588",
+      "school_name": "Great Valley School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-08T12:17:11.000000Z",
+      "added_lines": [
+        "Cafeteria Serving Line",
+        "Cafeteria Serving Line RFP",
+        "GVSD NON-COLLUSION AFFIDAVIT"
+      ],
+      "removed_lines": [
+        "No post to display."
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "Cafeteria Serving Line",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Huntington Beach Union High School District",
+    "diff": {
+      "page_id": "12218495",
+      "school_name": "Huntington Beach Union High School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-08T12:16:48.000000Z",
+      "added_lines": [
+        "Bid 2026-03_Technical_Spec s",
+        "REQUEST FOR BID NO. 2026-02 - FLEET SERVICE VEHICLES",
+        "Bid No. 2026-02 Fleet Service Vehicles"
+      ],
+      "removed_lines": [],
+      "edited_lines": [
+        {
+          "old": "REQUEST FOR BID NO. 2026-0 2 - FLEET SERVICE VEHICLE S",
+          "new": "REQUEST FOR BID NO. 2026-0 3 - ROOF REPLACEMENTS AT VARIOUS LOCATION S"
+        },
+        {
+          "old": "Bid No. 2026-0 2 Fleet Service Vehicle",
+          "new": "Bid 2026-0 3 Roof Replacements at Various Locations"
+        }
+      ],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "ROOF REPLACEMENTS AT VARIOUS LOCATIONS",
+      "rfp_number": "2026-03",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Huntsville City School District",
+    "diff": {
+      "page_id": "12218346",
+      "school_name": "Huntsville City School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-08T12:16:38.000000Z",
+      "added_lines": [
+        "Name\tType\tSize"
+      ],
+      "removed_lines": [
+        "Name\tType\tSize",
+        "ITB #27-007, General Electrical Services & Rentals\t-\t-"
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "removed",
+      "rfp_title": "General Electrical Services & Rentals",
+      "rfp_number": "ITB #27-007",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Lakota Local School District",
+    "diff": {
+      "page_id": "12218055",
+      "school_name": "Lakota Local School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-08T06:51:05.000000Z",
+      "added_lines": [
+        "Post RSS Feeds",
+        "Subscribe to Post Alerts",
+        "Request for Proposal: Copy Paper - Due Dec. 21, 2026",
+        "Updated",
+        "The Lakota Local School District is soliciting quotes for copy paper. All proposals must be submitted by 3 p.m. on Monday, Dec. 21, 2026.",
+        "office supplies",
+        "VIEW FULL RFP DETAILS",
+        "ABOUT REQUEST FOR PROPOSAL: COPY PAPER - DUE DEC. 21, 2026"
+      ],
+      "removed_lines": [
+        "No post to display."
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "Request for Proposal: Copy Paper",
+      "rfp_number": "",
+      "due_date": "Dec. 21, 2026"
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Huntsville City School District",
+    "diff": {
+      "page_id": "12218345",
+      "school_name": "Huntsville City School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-07T21:15:40.000000Z",
+      "added_lines": [
+        "ITB #27-009, Modular Building, 24' x 40' & Ramp\t-\t-",
+        "Addendum #1 - Bid #27-008\t-\t-"
+      ],
+      "removed_lines": [
+        "ITB #27-008, Bleacher & Basketball Goal Inspections & Repair Maintenance\t-\t-",
+        "ITB #27-009, Modular Building, 24' x 40' & Ramp\t-\t-"
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "addendum",
+      "rfp_title": "Bleacher & Basketball Goal Inspections & Repair Maintenance",
+      "rfp_number": "Bid #27-008",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Liberty County School System",
+    "diff": {
+      "page_id": "12217920",
+      "school_name": "Liberty County School System",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-07T19:50:34.000000Z",
+      "added_lines": [
+        "REQUEST FOR PROPOSAL FOR A COMPREHENSIVE CLASSIFICATION AND COMPENSATION STUDY",
+        "Start Date: 12/7/2026"
+      ],
+      "removed_lines": [
+        "No openings at this time."
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "COMPREHENSIVE CLASSIFICATION AND COMPENSATION STUDY",
+      "rfp_number": "",
+      "due_date": "12/7/2026"
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Fort Wayne Community Schools",
+    "diff": {
+      "page_id": "12218862",
+      "school_name": "Fort Wayne Community Schools",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-07T12:15:49.000000Z",
+      "added_lines": [
+        "Auction #4139888\tSound Innovations Music Instruction Book Collection",
+        "December 7, 2026",
+        "Legal Notice",
+        "Monday, December 21, 2026 at 12:00 PM EST"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "Sound Innovations Music Instruction Book Collection",
+      "rfp_number": "Auction #4139888",
+      "due_date": "Monday, December 21, 2026 at 12:00 PM EST"
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Lamar Consolidated ISD",
+    "diff": {
+      "page_id": "12380225",
+      "school_name": "Lamar Consolidated ISD",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-06T01:15:55.000000Z",
+      "added_lines": [],
+      "removed_lines": [
+        "05-2026BPO\tPART 3: Post-Proposal Submission- Administration Annex Renovations\tCSP\t11/9/2026\t12/4/2026 10:00:00 PM (CT)"
+      ],
+      "edited_lines": [
+        {
+          "old": "3 items in 1 pages",
+          "new": "2 items in 1 pages"
+        }
+      ],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "removed",
+      "rfp_title": "PART 3: Post-Proposal Submission- Administration Annex Renovations",
+      "rfp_number": "05-2026BPO",
+      "due_date": "12/4/2026 10:00:00 PM (CT)"
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Loudoun County Public Schools",
+    "diff": {
+      "page_id": "12219279",
+      "school_name": "Loudoun County Public Schools",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-05T12:20:36.000000Z",
+      "added_lines": [
+        "Loudoun County HS FACS/Culinary Renovations",
+        "Active",
+        "Loudoun County Public Schools, VA, Ashburn, VA",
+        "ID: IFB-26-550",
+        "Due: 01/14/2027"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "Loudoun County HS FACS/Culinary Renovations",
+      "rfp_number": "IFB-26-550",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Calexico Unified School District",
+    "diff": {
+      "page_id": "12219443",
+      "school_name": "Calexico Unified School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-05T12:20:34.000000Z",
+      "added_lines": [
+        "Addendum #1   - CLICK HERE TO VIEW - Posted on December 04,2026."
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "addendum",
+      "rfp_title": "E-Rate Project Addendum",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Danville Area School District",
+    "diff": {
+      "page_id": "12219382",
+      "school_name": "Danville Area School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-05T12:16:06.000000Z",
+      "added_lines": [],
+      "removed_lines": [
+        "Regular Route Transportation - Route 35",
+        "Mandatory Pre-Bid Meeting - November 24",
+        "Proposals due on November 30, 2026",
+        "Contact [redacted-email] for RFP documents",
+        "Regular Route Transportation - Route 41",
+        "Mandatory Pre-Bid Meeting - November 24",
+        "Proposals due on November 30, 2026",
+        "Contact [redacted-email] for RFP documents"
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "removed",
+      "rfp_title": "Regular Route Transportation - Route 41",
+      "rfp_number": "Route 41",
+      "due_date": "November 30, 2026"
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Desert Sands Unified",
+    "diff": {
+      "page_id": "12219193",
+      "school_name": "Desert Sands Unified",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-05T12:11:27.000000Z",
+      "added_lines": [
+        "RFP No. 26/27-01 E-Rate Internet Service Provider (ISP), Category One, Addendum No. 1 Final 12/04/2026",
+        "(opens in new window)"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "addendum",
+      "rfp_title": "E-Rate Internet Service Provider (ISP), Category One",
+      "rfp_number": "26/27-01",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Middletown Township Public School District",
+    "diff": {
+      "page_id": "12217562",
+      "school_name": "Middletown Township Public School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-05T11:16:05.000000Z",
+      "added_lines": [
+        "The Middletown Township Public School District has partnered with OpenGov and is excited to announce our transition from a paper-based bid solicitation process to a fully automated web-based electronic bidding and vendor management system.",
+        "All vendors are encouraged to sign up for a free OpenGov account by visiting [url]",
+        "As of December 1, 2026, all public solicitations for bids, RFPs, RFQs, etc. will transition to OpenGov via our new e-Procurement Portal located here: [url]"
+      ],
+      "removed_lines": [
+        "BID 2026-2027-2T Transportation"
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "removed",
+      "rfp_title": "Transportation",
+      "rfp_number": "BID 2026-2027-2T",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Henry County School District",
+    "diff": {
+      "page_id": "12218457",
+      "school_name": "Henry County School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-05T06:36:27.000000Z",
+      "added_lines": [
+        "Invitation to Bid",
+        "Addendum No.4",
+        "Addendum No. 3",
+        "Operational Services",
+        "IFB-2027-[redacted-phone]- 3-addendum",
+        "2027-[redacted-phone]-Henry County Schools addition to Union Grove Middle",
+        "Open\tOctober 28, 2026 at 11:00 AM EST\tInvitation to Bid"
+      ],
+      "removed_lines": [
+        "Invitation to Bid"
+      ],
+      "edited_lines": [
+        {
+          "old": "December 4, 2026, at 11:00 AM",
+          "new": "December 7 2026, at 11:00 AM"
+        }
+      ],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "addendum",
+      "rfp_title": "Henry County Schools addition to Union Grove Middle",
+      "rfp_number": "IFB-2027-180000-1027",
+      "due_date": "December 7, 2026, at 11:00 AM"
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "East China School District",
+    "diff": {
+      "page_id": "12219143",
+      "school_name": "East China School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-04T21:05:51.000000Z",
+      "added_lines": [
+        "Request for Proposals",
+        "12-4-2026 District Request for Proposal: Internet Access & Leased Lit Fiber Service"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "District Request for Proposal: Internet Access & Leased Lit Fiber Service",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Cincinnati Public Schools",
+    "diff": {
+      "page_id": "12219294",
+      "school_name": "Cincinnati Public Schools",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-04T15:50:34.000000Z",
+      "added_lines": [
+        "Municipal Securities Underwriting Services",
+        "Active",
+        "Cincinnati Public Schools, Cincinnati, OH",
+        "ID: Request for Qualifications-SQ270001",
+        "Due: 01/08/2027"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "Municipal Securities Underwriting Services",
+      "rfp_number": "Request for Qualifications-SQ270001",
+      "due_date": "01/08/2027"
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Campbell Union High",
+    "diff": {
+      "page_id": "12219470",
+      "school_name": "Campbell Union High",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-04T12:15:36.000000Z",
+      "added_lines": [
+        "... Interim Housing at Del Mar High School",
+        "Formal Bid# 219-970205-030",
+        "Bid Due: January 5, 2027 at 11:00 a.m.",
+        "Bond & Construction Office, 51 E. Campbell Ave., Suite 141, Campbell, CA 95008",
+        "Mandatory Pre-Bid Site Visit: December 9, 2026 at 12:45 p.m.",
+        "Del Mar High School - 1224 Del Mar Ave, San Jose, CA 95128",
+        "Bid Documents",
+        "Notice to Bidders",
+        "Project Manual",
+        "Plans and Drawings",
+        "Site Visit Attendance Sheet (Mandatory)",
+        "Pre-Bid RFI Submission",
+        "Bid Tabulation",
+        "Interim Housing at Prospect High School",
+        "Formal Bid# 219-970205-080",
+        "Bid Due: January 5, 2027 at 11:15 a.m.",
+        "Bond & Construction Office, 51 E. Campbell Ave., Suite 141, Campbell, CA 95008",
+        "Mandatory Pre-Bid Site Visit: December 9, 2026 at 1:45 p.m.",
+        "Prospect High School - 18900 Prospect Rd, Saratoga, CA 95070",
+        "Bid Documents",
+        "Notice to Bidders",
+        "Project Manual",
+        "Plans and drawings",
+        "Site Visit Attendance Sheet (Mandatory)",
+        "Pre-Bid RFI Submission",
+        "Bid Tabulation",
+        "Bid Tabulation ... Bid Tabulation"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "Interim Housing at Prospect High School",
+      "rfp_number": "219-970205-080",
+      "due_date": "January 5, 2027 at 11:15 a.m."
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Douglas County School District",
+    "diff": {
+      "page_id": "12219355",
+      "school_name": "Douglas County School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-04T12:11:03.000000Z",
+      "added_lines": [
+        "Susan Strople - Lead Business Analyst & Accounts Payable",
+        "District Wide Boiler Replacement Project 2027\tBoiler removal and replacement and MEP systems modifications at multiple school sites across the district.",
+        "10:00 a.m. PST February 3rd, 2027",
+        "DISTRICT WIDE BOILER REPLACEMENT AD FOR BID"
+      ],
+      "removed_lines": [
+        "Pavement and Concrete Maintenance Project 2026\tPavement and concrete maintenance is located at multiple school sites across the district.  The project consists of sealing, crack filling, concrete removal, and concrete replacement.\t10:00 a.m. PDT March 31st, 2026",
+        "PAVEMENT & CONCRETE MAINTENANCE PROJECT",
+        "REVISED BID FORM",
+        "PAVEMENT AND CONCRETE PROJECT BID TALLY",
+        "Roof Top Unit Replacement Project 2026\tRoof Top Unit Replacement Project is located at multiple school sites across the District and consists of RTU Removal and Replacement.\t10:00 a.m. PDT February 10th, 2026",
+        "ROOF TOP UNIT REPLACEMENT PROJECT",
+        "ROOF TOP PROJECT SPECIFICATIONS",
+        "ROOF TOP PROJECT MENELEY RTU'S",
+        "ROOF TOP PROJECT JACKS VALLEY RTU'S",
+        "ROOF TOP PROJECT MENELEY DRAWINGS",
+        "ROOF TOP PROJECT JACKS VALLEY DRAWINGS",
+        "ROOF TOP PROJECT BID TALLY",
+        "LED Conversion Project 2026\tRemoving existing light fixtures and replacing them with LED at Jacks Valley Elementary and CC Meneley Elementary schools.\t10:00 a.m. PDT January 8th, 2026\tLED CONVERSION PROJECT",
+        "Phase 2 DHS Fence Project 2025\tCampus security gates & fencing.\t10:00 a.m. PDT October 9, 2025",
+        "PHASE 2 DHS FENCE AD FOR BID",
+        "PHASE 2 DHS FENCE PROJECT DOCUMENTS",
+        "PRE BID SIGN IN",
+        "BID TALLY",
+        "District Wide Boiler Replacement Project 2025\tBoiler removal and replacement and MEP systems modifications at multiple school sites across the district.",
+        "10:00 a.m. PST March 13, 2025",
+        "DISTRICT WIDE BOILER REPLACEMENT",
+        "... CONTRACT",
+        "PRE BID SIGN IN",
+        "BID TALLY"
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "removed",
+      "rfp_title": "Roof Top Unit Replacement Project 2026",
+      "rfp_number": "",
+      "due_date": "10:00 a.m. PDT February 10th, 2026"
+    }
+  },
+  {
+    "source": "verified_v3",
+    "school_name": "Fort Wayne Community Schools",
+    "diff": {
+      "page_id": "12218863",
+      "school_name": "Fort Wayne Community Schools",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-04T12:00:52.000000Z",
+      "added_lines": [
+        "Updated October 6, 2026",
+        "2026-2027 FWCS Facilities Projects Information Updated September 21, 2026",
+        "BD101903\tMechanical\tNovember 23, 2026 - LEGAL NOTICE\tDecember 17, 2026",
+        "BD101902\tRoofing R6 - Price, Washington, Grile\tNovember 23, 2026 - LEGAL NOTICE\tDecember 17, 2026",
+        "BD101901\tElectrical\tNovember 23, 2026 - LEGAL NOTICE\tDecember 16, 2026",
+        "BD101900\tRoofing R5 - Waynedale\tNovember 23, 2026 - LEGAL NOTICE\tDecember 16, 2026",
+        "BD101899\tRoofing R4 - HPB Natatorium, South Side\tNovember 23, 2026 - LEGAL NOTICE\tDecember 15, 2026",
+        "BD101889 Lakeside and Northwood Improvements October 5, 2026 - LEGAL NOTICE October 27, 2026 - AWARD NOTICE"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "Roofing R6 - Price, Washington, Grile",
+      "rfp_number": "BD101902",
+      "due_date": "December 17, 2026"
+    }
+  },
+  {
+    "source": "verified_hidden",
+    "school_name": "Edwardsville Community Unit School District 7",
+    "diff": {
+      "page_id": "12219100",
+      "school_name": "Edwardsville Community Unit School District 7",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T21:00:50.000000Z",
+      "added_lines": [
+        "(opens in new window)",
+        "(opens in new window)",
+        "(opens in new window)",
+        "(opens in new window)",
+        "(opens in new window)",
+        "(opens in new window)",
+        "(opens in new window)",
+        "(opens in new window)",
+        "(opens in new window)",
+        "Paper Bid Tally",
+        "(opens in new window)",
+        "(opens in new window)",
+        "(opens in new window)",
+        "(opens in new window)",
+        "(opens in new window)",
+        "(opens in new window)",
+        "(opens in new window)",
+        "(opens in new window)"
+      ],
+      "removed_lines": [],
+      "edited_lines": [
+        {
+          "old": "Paper Bid Tally",
+          "new": "(opens in new window)"
+        }
+      ],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_hidden",
+    "school_name": "Glenbard Twp Hsd 87 School District",
+    "diff": {
+      "page_id": "12218700",
+      "school_name": "Glenbard Twp Hsd 87 School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T12:26:07.000000Z",
+      "added_lines": [
+        "*IMPORTANT – ATTENTION ALL BIDDERS* – ALL BID ADDENDA WILL BE POSTED UNDER BID NOTICES. THEREFORE, ALL PROSPECTIVE BIDDERS ARE RESPONSIBLE FOR KEEPING UP TO DATE ON INFORMATION RELATED TO THE BIDDING PROCESS BY CHECKING THIS SITE REGULARLY.",
+        "12 p",
+        "December 14",
+        "Finance Mtg-District Office",
+        "5:30 p"
+      ],
+      "removed_lines": [
+        "GPS webinar with Eli Harwood",
+        "12p",
+        "December 8",
+        "GPS webinar with Eli Harwood"
+      ],
+      "edited_lines": [
+        {
+          "old": "December 8",
+          "new": "December 10"
+        },
+        {
+          "old": "7",
+          "new": "Dr. Ann-Louise Lockhart"
+        },
+        {
+          "old": "12",
+          "new": "7p"
+        }
+      ],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_hidden",
+    "school_name": "Fort Sage Unified",
+    "diff": {
+      "page_id": "12218869",
+      "school_name": "Fort Sage Unified",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T12:25:37.000000Z",
+      "added_lines": [
+        "12-11-2026 Public Hearing Notice",
+        "12-1-2026 Regular Board Meeting Agenda"
+      ],
+      "removed_lines": [
+        "11-17-2026 Special Board Agenda",
+        "12-11-2026 Public Hearing Notice"
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_hidden",
+    "school_name": "Kanawha County Schools",
+    "diff": {
+      "page_id": "12218653",
+      "school_name": "Kanawha County Schools",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T12:22:25.000000Z",
+      "added_lines": [
+        "Seller 23980 - PHINF (2009)",
+        "SY Limited Government Remarketing, PA (887)",
+        "Global Vault Auctions - Government Re... (833)",
+        "Emergency Supply Surplus INC, TX (674)",
+        "Brimstone, NV (621)",
+        "Hope in Hand Foundation Inc., GA (612)",
+        "Computer Reach, PA (349)",
+        "Factor X - Government Remarketing, CA (339)",
+        "Seller 26841 - KGNCLLC (325)",
+        "State of New York – Fleet (315)",
+        "Laporte Investments LLC (2) - Real Es... (247)",
+        "State of Washington Surplus Operation... (225)",
+        "Indiana University Indianapolis, IN (223)",
+        "Pike County Communications - Governme... (198)",
+        "Virginia, Commonwealth of - Darbytown... (192)",
+        "Washtenaw Community College, MI (187)",
+        "Emergencysupply1, VA (179)",
+        "C2 Management Government Remarketing,... (177)",
+        "Atlanta Surplus Center, GA (171)",
+        "Fairfax County, VA (171)",
+        "LeeRay Properties, PA (169)",
+        "Metropolitan Government of Nashville ... (147)",
+        "All Army Surplus - Government Remarke... (146)",
+        "State of Georgia (125)",
+        "Virginia, Commonwealth of (125)",
+        "Big Red Game Birds, NE (116)",
+        "University of Kentucky Surplus Proper... (116)",
+        "Real Estate Liquidation Services LLC ... (115)",
+        "Louisiana State Surplus, LA (114)",
+        "OKC Education Remarketing, OK (102)",
+        "Star City Recycling, NE (102)",
+        "Anl Retail Inc, TX (98)",
+        "State of Maryland (98)",
+        "State of Alaska – Shared Services of ... (90)",
+        "School District 5 of Lexington and Ri... (89)",
+        "Commonwealth of Kentucky (87)",
+        "District of Columbia Government, DC (85)",
+        "King County, WA (85)",
+        "University of Iowa Surplus (85)",
+        "Gainesville, FL (83)"
+      ],
+      "removed_lines": [
+        "Seller 23980 - PHINF (1949)",
+        "Global Vault Auctions - Government Re... (1372)",
+        "SY Limited Government Remarketing, PA (885)",
+        "Emergency Supply Surplus INC, TX (703)",
+        "Brimstone, NV (632)",
+        "Hope in Hand Foundation Inc., GA (600)",
+        "Seller 26841 - KGNCLLC (432)",
+        "Atlanta Surplus Center, GA (426)",
+        "State of New York – Fleet (348)",
+        "Factor X - Government Remarketing, CA (340)",
+        "Computer Reach, PA (250)",
+        "Pike County Communications - Governme... (221)",
+        "Laporte Investments LLC (2) - Real Es... (210)",
+        "All Army Surplus - Government Remarke... (202)",
+        "Virginia, Commonwealth of - Darbytown... (189)",
+        "Washtenaw Community College, MI (185)",
+        "Emergencysupply1, VA (184)",
+        "State of Washington Surplus Operation... (180)",
+        "Indiana University Indianapolis, IN (179)",
+        "C2 Management Government Remarketing,... (173)",
+        "LeeRay Properties, PA (167)",
+        "Fairfax County, VA (159)",
+        "State of Georgia (151)",
+        "Metropolitan Government of Nashville ... (137)",
+        "Virginia, Commonwealth of (120)",
+        "Big Red Game Birds, NE (119)",
+        "Real Estate Liquidation Services LLC ... (118)",
+        "Louisiana State Surplus, LA (115)",
+        "District of Columbia Government, DC (110)",
+        "State of Ohio, OH (101)",
+        "State of Alaska – Shared Services of ... (95)",
+        "Star City Recycling, NE (94)",
+        "School District 5 of Lexington and Ri... (92)",
+        "Seller 31731 - DNHCV (91)",
+        "University of Iowa Surplus (88)",
+        "Anl Retail Inc, TX (87)",
+        "Gainesville, FL (86)",
+        "Pennsylvania State Surplus, PA (85)",
+        "Salt Lake County, UT (84)",
+        "State of Maryland (81)"
+      ],
+      "edited_lines": [
+        {
+          "old": "Seller 27376 - BKEEET (8 2 )",
+          "new": "Seller 27376 - BKEEET (8 3 )"
+        },
+        {
+          "old": "Seller 24037 – BRWTW (54)",
+          "new": "UmmahCom LLC. - Real Estate Remarketi... (54)"
+        },
+        {
+          "old": "4 D6H(December 12, 2026 07:10 PM UTC)",
+          "new": "3 D6H(December 12, 2026 07:10 PM UTC)"
+        },
+        {
+          "old": "3 D2H(December 11, 2026 02:54 PM UTC)",
+          "new": "2 D2H(December 11, 2026 02:54 PM UTC)"
+        },
+        {
+          "old": "4 8 D3H(January 25, 2027 03:38 PM UTC)",
+          "new": "4 7 D3H(January 25, 2027 03:38 PM UTC)"
+        },
+        {
+          "old": "30 1 D10H(October 05, 2027 11:00 PM UTC)",
+          "new": "30 0 D10H(October 05, 2027 11:00 PM UTC)"
+        },
+        {
+          "old": "2 D11H(December 11, 2026 12:00 AM UTC)",
+          "new": "1 D11H(December 11, 2026 12:00 AM UTC)"
+        },
+        {
+          "old": "$16, 4 00.00",
+          "new": "$16, 8 00.00"
+        },
+        {
+          "old": "2 D12H(December 11, 2026 01:00 AM UTC)",
+          "new": "1 D12H(December 11, 2026 01:00 AM UTC)"
+        },
+        {
+          "old": "3 D4H(December 11, 2026 05:11 PM UTC)",
+          "new": "2 D4H(December 11, 2026 05:11 PM UTC)"
+        },
+        {
+          "old": "2015 Blackwater 36 Sport with Triple Mercury 4 Stroke Engines ... amend",
+          "new": "New (Surplus Inventory) 2025 Ford Mustang GT Premium 60th Anniversary Edition ... amend"
+        },
+        {
+          "old": "7 D3H(December 15, 2026 03:44 PM UTC)",
+          "new": "6 D3H(December 15, 2026 03:44 PM UTC)"
+        },
+        {
+          "old": "$1 0,1 00.00",
+          "new": "$1 2,0 00.00"
+        },
+        {
+          "old": "3 D12H(December 12, 2026 01:03 AM UTC)",
+          "new": "2 D12H(December 12, 2026 01:03 AM UTC)"
+        }
+      ],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_hidden",
+    "school_name": "Kanawha County Schools",
+    "diff": {
+      "page_id": "12218653",
+      "school_name": "Kanawha County Schools",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T12:22:25.000000Z",
+      "added_lines": [
+        "Seller 23980 - PHINF (2009)",
+        "SY Limited Government Remarketing, PA (887)",
+        "Global Vault Auctions - Government Re... (833)",
+        "Emergency Supply Surplus INC, TX (674)",
+        "Brimstone, NV (621)",
+        "Hope in Hand Foundation Inc., GA (612)",
+        "Computer Reach, PA (349)",
+        "Factor X - Government Remarketing, CA (339)",
+        "Seller 26841 - KGNCLLC (325)",
+        "State of New York – Fleet (315)",
+        "Laporte Investments LLC (2) - Real Es... (247)",
+        "State of Washington Surplus Operation... (225)",
+        "Indiana University Indianapolis, IN (223)",
+        "Pike County Communications - Governme... (198)",
+        "Virginia, Commonwealth of - Darbytown... (192)",
+        "Washtenaw Community College, MI (187)",
+        "Emergencysupply1, VA (179)",
+        "C2 Management Government Remarketing,... (177)",
+        "Atlanta Surplus Center, GA (171)",
+        "Fairfax County, VA (171)",
+        "LeeRay Properties, PA (169)",
+        "Metropolitan Government of Nashville ... (147)",
+        "All Army Surplus - Government Remarke... (146)",
+        "State of Georgia (125)",
+        "Virginia, Commonwealth of (125)",
+        "Big Red Game Birds, NE (116)",
+        "University of Kentucky Surplus Proper... (116)",
+        "Real Estate Liquidation Services LLC ... (115)",
+        "Louisiana State Surplus, LA (114)",
+        "OKC Education Remarketing, OK (102)",
+        "Star City Recycling, NE (102)",
+        "Anl Retail Inc, TX (98)",
+        "State of Maryland (98)",
+        "State of Alaska – Shared Services of ... (90)",
+        "School District 5 of Lexington and Ri... (89)",
+        "Commonwealth of Kentucky (87)",
+        "District of Columbia Government, DC (85)",
+        "King County, WA (85)",
+        "University of Iowa Surplus (85)",
+        "Gainesville, FL (83)"
+      ],
+      "removed_lines": [
+        "",
+        "Seller 23980 - PHINF (1949)",
+        "Global Vault Auctions - Government Re... (1372)",
+        "SY Limited Government Remarketing, PA (885)",
+        "Emergency Supply Surplus INC, TX (703)",
+        "Brimstone, NV (632)",
+        "Hope in Hand Foundation Inc., GA (600)",
+        "Seller 26841 - KGNCLLC (432)",
+        "Atlanta Surplus Center, GA (426)",
+        "State of New York – Fleet (348)",
+        "Factor X - Government Remarketing, CA (340)",
+        "Computer Reach, PA (250)",
+        "Pike County Communications - Governme... (221)",
+        "Laporte Investments LLC (2) - Real Es... (210)",
+        "All Army Surplus - Government Remarke... (202)",
+        "Virginia, Commonwealth of - Darbytown... (189)",
+        "Washtenaw Community College, MI (185)",
+        "Emergencysupply1, VA (184)",
+        "State of Washington Surplus Operation... (180)",
+        "Indiana University Indianapolis, IN (179)",
+        "C2 Management Government Remarketing,... (173)",
+        "LeeRay Properties, PA (167)",
+        "Fairfax County, VA (159)",
+        "State of Georgia (151)",
+        "Metropolitan Government of Nashville ... (137)",
+        "Virginia, Commonwealth of (120)",
+        "Big Red Game Birds, NE (119)",
+        "Real Estate Liquidation Services LLC ... (118)",
+        "Louisiana State Surplus, LA (115)",
+        "District of Columbia Government, DC (110)",
+        "State of Ohio, OH (101)",
+        "State of Alaska – Shared Services of ... (95)",
+        "Star City Recycling, NE (94)",
+        "School District 5 of Lexington and Ri... (92)",
+        "Seller 31731 - DNHCV (91)",
+        "University of Iowa Surplus (88)",
+        "Anl Retail Inc, TX (87)",
+        "Gainesville, FL (86)",
+        "Pennsylvania State Surplus, PA (85)",
+        "Salt Lake County, UT (84)"
+      ],
+      "edited_lines": [
+        {
+          "old": "Seller 27376 - BKEEET (8 2 )",
+          "new": "Seller 27376 - BKEEET (8 3 )"
+        },
+        {
+          "old": "Seller 24037 – BRWTW (54)",
+          "new": "UmmahCom LLC. - Real Estate Remarketi... (54)"
+        },
+        {
+          "old": "4 D6H(December 12, 2026 07:10 PM UTC)",
+          "new": "3 D6H(December 12, 2026 07:10 PM UTC)"
+        },
+        {
+          "old": "3 D2H(December 11, 2026 02:54 PM UTC)",
+          "new": "2 D2H(December 11, 2026 02:54 PM UTC)"
+        },
+        {
+          "old": "4 8 D3H(January 25, 2027 03:38 PM UTC)",
+          "new": "4 7 D3H(January 25, 2027 03:38 PM UTC)"
+        },
+        {
+          "old": "30 1 D10H(October 05, 2027 11:00 PM UTC)",
+          "new": "30 0 D10H(October 05, 2027 11:00 PM UTC)"
+        },
+        {
+          "old": "2 D11H(December 11, 2026 12:00 AM UTC)",
+          "new": "1 D11H(December 11, 2026 12:00 AM UTC)"
+        },
+        {
+          "old": "$16, 4 00.00",
+          "new": "$16, 8 00.00"
+        },
+        {
+          "old": "2 D12H(December 11, 2026 01:00 AM UTC)",
+          "new": "1 D12H(December 11, 2026 01:00 AM UTC)"
+        },
+        {
+          "old": "3 D4H(December 11, 2026 05:11 PM UTC)",
+          "new": "2 D4H(December 11, 2026 05:11 PM UTC)"
+        },
+        {
+          "old": "2015 Blackwater 36 Sport with Triple Mercury 4 Stroke Engines ... amend",
+          "new": "New (Surplus Inventory) 2025 Ford Mustang GT Premium 60th Anniversary Edition ... amend"
+        },
+        {
+          "old": "7 D3H(December 15, 2026 03:44 PM UTC)",
+          "new": "6 D3H(December 15, 2026 03:44 PM UTC)"
+        },
+        {
+          "old": "$1 0,1 00.00",
+          "new": "$1 2,0 00.00"
+        },
+        {
+          "old": "3 D12H(December 12, 2026 01:03 AM UTC)",
+          "new": "2 D12H(December 12, 2026 01:03 AM UTC)"
+        }
+      ],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_hidden",
+    "school_name": "Lexington 05 School District",
+    "diff": {
+      "page_id": "12217938",
+      "school_name": "Lexington 05 School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T12:21:22.000000Z",
+      "added_lines": [
+        "... Flourish Education Collective, LLC",
+        "(opens in new window)"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_hidden",
+    "school_name": "Kankakee School District 111",
+    "diff": {
+      "page_id": "12218099",
+      "school_name": "Kankakee School District 111",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T09:20:34.000000Z",
+      "added_lines": [
+        "December 8, 2026",
+        "Two December Giveaway Opportunities from Belson Steel",
+        "December 1, 2026",
+        "December 2026"
+      ],
+      "removed_lines": [
+        "November 3, 2026",
+        "Soup with the Supt: Limited Space Available",
+        "Join Superintendent Dr. Teresa A. Lance and her Cabinet for Soup with the Supt! This is your opportunity to enjoy a soup and salad meal, ask questions, share your thoughts, and connect with KSD111 ...",
+        "November 2, 2026",
+        "November 2026 Newsletter"
+      ],
+      "edited_lines": [
+        {
+          "old": "KSD111 Monthly Newsletter November 2026 November 2, 2026 From the Desk of Dr. Teresa A. Lance, Superintendent Dear Families, In last month’s newsletter, I shared an update on a few things, includin...",
+          "new": "November Calendar Reminders"
+        }
+      ],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_hidden",
+    "school_name": "Jackson Public School Dist",
+    "diff": {
+      "page_id": "12218259",
+      "school_name": "Jackson Public School Dist",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T06:56:23.000000Z",
+      "added_lines": [
+        "Three JPS Elementary Schools Earn Top Honors in Caring4Community Competition",
+        "The program recognizes schools and provides financial awards to help support their programs and educational initiatives.",
+        "Jackson Public Schools Launches Hands-On K-5 STEM Computer Science and AI Initiative",
+        "Designed to move scholars away from solitary screen time, the program promotes collaborative, team-based robotics and data literacy aligned with Mississippi College and Career Readiness Standards.",
+        "Jackson Public Schools Launches Hands-On K-5 STEM Computer Science and AI Initiative",
+        "Designed to move scholars away from solitary screen time, the program promotes collaborative, team-based robotics and data literacy aligned with Mississippi College and Career Readiness Standards.",
+        "High School Basketball",
+        "HS Basketball: Forest Hill at Madison Central",
+        "High School Soccer",
+        "HS Soccer: Murrah at Oxford*",
+        "High School Basketball",
+        "HS Basketball: Port Gibson at Callaway",
+        "Middle School Basketball",
+        "MS Basketball: Kirksey at Peeples",
+        "THURSDAY",
+        "HS Basketball: Forest Hill at Holmes County",
+        "FRIDAY",
+        "HS Basketball: Jim Hill at Starkville",
+        "MONDAY",
+        "FRIDAY",
+        "All District Events",
+        "Winter Holiday Break (Districtwide Closure)",
+        "High School Soccer",
+        "HS Soccer: Ridgeland at Callaway*",
+        "High School Basketball",
+        "9th Grade/JV Basketball: Forest Hill at Murrah",
+        "MS Basketball: Kirksey at Brinkley",
+        "Middle School Basketball",
+        "MS Basketball: Peeples at Northwest",
+        "Middle School Basketball",
+        "MS Basketball: Peeples at Cardozo",
+        "Middle School Basketball",
+        "MS Basketball: Brinkley at Lanier",
+        "HS Basketball: Lanier at Provine*",
+        "High School Basketball",
+        "High School Basketball",
+        "HS Basketball: Forest Hill at Madison Central",
+        "High School Soccer",
+        "HS Soccer: Murrah at Oxford*",
+        "High School Basketball"
+      ],
+      "removed_lines": [
+        "Building Brighter Futures: IYT Celebrates First Year at Blackburn Middle School",
+        "One year into the partnership, IYT is reinforcing an important message for Blackburn scholars: their potential is worth investing in, their futures matter, and they have a community behind them every step of the way.",
+        "Building Brighter Futures: IYT Celebrates First Year at Blackburn Middle School",
+        "One year into the partnership, IYT is reinforcing an important message for Blackburn scholars: their potential is worth investing in, their futures matter, and they have a community behind them every step of the way.",
+        "Building Brighter Futures: IYT Celebrates First Year at Blackburn Middle School",
+        "One year into the partnership, IYT is reinforcing an important message for Blackburn scholars: their potential is worth investing in, their futures matter, and they have a community behind them every step of the way.",
+        "FRIDAY",
+        "All District Events",
+        "Superintendents Appreciation Week",
+        "High School Soccer",
+        "HS Soccer: Jim Hill at Hattiesburg*",
+        "All District Events",
+        "Family Game Night",
+        "High School Basketball",
+        "HS Basketball: Terry at Forest Hill*",
+        "High School Soccer",
+        "HS Soccer: George County at Forest Hill*",
+        "High School Basketball",
+        "HS Basketball: Callaway at Germantown",
+        "High School Basketball",
+        "HS Basketball: Jim Hill at George County",
+        "High School Basketball",
+        "HS Basketball: Lanier at Provine*",
+        "SATURDAY",
+        "High School Basketball",
+        "HS Basketball: Jim Hill Boys at Co-Lin Classic",
+        "High School Basketball",
+        "HS Basketball: Jim Hill Girls at Basketball Classic",
+        "MONDAY",
+        "High School Soccer",
+        "HS Soccer: Callaway at Neshoba Central*",
+        "Middle School Basketball",
+        "MS Basketball: Nichols at Lanier",
+        "Middle School Basketball",
+        "MS Basketball: Porter at Bailey",
+        "Middle School Basketball",
+        "MS Basketball: Blackburn at Peeples",
+        "Middle School Basketball",
+        "MS Basketball: Northwest at Brinkley",
+        "HS Basketball: Forest Hill at Madison Central"
+      ],
+      "edited_lines": [
+        {
+          "old": "MS Basketball: Kirksey at Peep le s ... MS Basketball: Cardozo at Bailey ... Middle School Basketball",
+          "new": "MS Basketball: Cardozo at Bai le y ... MS Basketball: Porter at Blackburn ... Middle School Basketball"
+        },
+        {
+          "old": "HS Soccer: M adison Cent ra l at Murrah *",
+          "new": "HS Soccer: M ur ra h at Clinton *"
+        },
+        {
+          "old": "HS Basketball: Provine at Vicksburg *",
+          "new": "HS Basketball: Provine at Cleveland Central *"
+        },
+        {
+          "old": "HS Basketball: ~West Jones at Jim HillLanier at Murrah* ... High School Basketball",
+          "new": "HS Basketball: Lanier at Murrah ... High School Basketball"
+        },
+        {
+          "old": "MS Basketball: Kirks ey at B rinkley ... THURSDAY",
+          "new": "MS Basketball: Bail ey at B lackburn ... THURSDAY"
+        },
+        {
+          "old": "MS Basketball: Blackburn at Peep le s ... MS Basketball: Northwest at Brink le y ... TUESDAY",
+          "new": "MS Basketball: Northwest at Brink le y ... MS Basketball: Blackburn at Peep le s ... TUESDAY"
+        },
+        {
+          "old": "MS Basketball: Kirksey at Peep le s ... MS Basketball: Cardozo at Bailey ... Middle School Basketball",
+          "new": "MS Basketball: Cardozo at Bai le y ... MS Basketball: Porter at Blackburn ... Middle School Basketball"
+        },
+        {
+          "old": "HS Soccer: M adison Cent ra l at Murrah *",
+          "new": "HS Soccer: M ur ra h at Clinton *"
+        },
+        {
+          "old": "HS Basketball: Provine at Vicksburg *",
+          "new": "HS Basketball: Provine at Cleveland Central *"
+        },
+        {
+          "old": "HS Basketball: ~West Jones at Jim HillLanier at Murrah* ... High School Basketball",
+          "new": "HS Basketball: Lanier at Murrah ... High School Basketball"
+        },
+        {
+          "old": "HS Basketball: Forest Hill at M adison Cent ra l ... High School Basketball",
+          "new": "HS Basketball: Jim Hill at M ur ra h ... High School Basketball"
+        },
+        {
+          "old": "MS Basketball: Kirksey at Peep le s ... MS Basketball: Cardozo at Bailey ... Middle School Basketball",
+          "new": "MS Basketball: Cardozo at Bai le y ... MS Basketball: Porter at Blackburn ... Middle School Basketball"
+        }
+      ],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_hidden",
+    "school_name": "Middletown City School District",
+    "diff": {
+      "page_id": "12217564",
+      "school_name": "Middletown City School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T06:40:59.000000Z",
+      "added_lines": [
+        "PUBLIC RECORDS REQUESTS"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_hidden",
+    "school_name": "Transition Support Resource Ctr Fairfax School District",
+    "diff": {
+      "page_id": "12218935",
+      "school_name": "Transition Support Resource Ctr Fairfax School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T01:15:33.000000Z",
+      "added_lines": [
+        "2024 General Assembly Bill Tracking"
+      ],
+      "removed_lines": [
+        "2024 General Assembly Bill Tracking"
+      ],
+      "edited_lines": [
+        {
+          "old": "202 1 General Assembly Session",
+          "new": "202 6 General Assembly Session"
+        },
+        {
+          "old": "20 18 General Assembly Session",
+          "new": "20 25 General Assembly Session"
+        }
+      ],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_hidden",
+    "school_name": "Fairfax County Public Schools",
+    "diff": {
+      "page_id": "12218934",
+      "school_name": "Fairfax County Public Schools",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T01:15:32.000000Z",
+      "added_lines": [
+        "2024 General Assembly Bill Tracking"
+      ],
+      "removed_lines": [
+        "2024 General Assembly Bill Tracking"
+      ],
+      "edited_lines": [
+        {
+          "old": "202 1 General Assembly Session",
+          "new": "202 6 General Assembly Session"
+        },
+        {
+          "old": "20 18 General Assembly Session",
+          "new": "20 25 General Assembly Session"
+        }
+      ],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_hidden",
+    "school_name": "Edgewood Independent School District",
+    "diff": {
+      "page_id": "12219076",
+      "school_name": "Edgewood Independent School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-08T22:26:11.000000Z",
+      "added_lines": [
+        "([redacted-phone]"
+      ],
+      "removed_lines": [
+        "DEPARTMENTS",
+        "Academics & Instruction",
+        "Student Support Services",
+        "Business & Finance",
+        "Accounts Payable",
+        "Business & Accounting",
+        "Payroll",
+        "Purchasing",
+        "State & Federal Programs",
+        "Training & Resources",
+        "Travel",
+        "Communications",
+        "Human Resources",
+        "Office of School Leadership",
+        "Operations",
+        "Transportation",
+        "Police",
+        "Technology",
+        "Volunteer Application",
+        "([redacted-phone]",
+        "Close chatbot welcome bubble",
+        "Have questions? Ask here!"
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_hidden",
+    "school_name": "Estill County School District",
+    "diff": {
+      "page_id": "12219013",
+      "school_name": "Estill County School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-08T22:15:35.000000Z",
+      "added_lines": [
+        "Jessica Mullins | about 7 hours ago",
+        "There are several opportunities to fill yourself with 'Christmas CHEER' over the next two weeks! We would love to invite you to attend the following Christmas Programs and support our students and sta... Read More",
+        "Carlee Cornett | 5 days ago"
+      ],
+      "removed_lines": [
+        "Carlee Cornett | 4 days ago",
+        "Carlee Cornett | 24 days ago",
+        "Blue Train Theatre kicked off The Sound of Murder today with a performance for our high school students! Thank you to everyone who supported us , and congratulations to our cast and crew on their f... Read More"
+      ],
+      "edited_lines": [
+        {
+          "old": "Nelson Benton | 6 days ago",
+          "new": "Nelson Benton | 7 days ago"
+        },
+        {
+          "old": "Jessica Mullins | 6 days ago",
+          "new": "Jessica Mullins | 7 days ago"
+        },
+        {
+          "old": "Jessica Mullins | 7 days ago",
+          "new": "Jessica Mullins | 8 days ago"
+        },
+        {
+          "old": "Jessica Mullins | 7 days ago",
+          "new": "Jessica Mullins | 8 days ago"
+        },
+        {
+          "old": "Jessica Mullins | 7 days ago",
+          "new": "Jessica Mullins | 8 days ago"
+        },
+        {
+          "old": "Jessica Mullins | 7 days ago",
+          "new": "Jessica Mullins | 8 days ago"
+        },
+        {
+          "old": "Jessica Mullins | 7 days ago",
+          "new": "Jessica Mullins | 8 days ago"
+        },
+        {
+          "old": "Jessica Mullins | 8 days ago",
+          "new": "Jessica Mullins | 9 days ago"
+        },
+        {
+          "old": "Nelson Benton | 9 days ago",
+          "new": "Nelson Benton | 10 days ago"
+        },
+        {
+          "old": "Nelson Benton | 1 2 days ago",
+          "new": "Nelson Benton | 1 3 days ago"
+        },
+        {
+          "old": "Carlee Cornett | 1 2 days ago",
+          "new": "Carlee Cornett | 1 3 days ago"
+        },
+        {
+          "old": "Jessica Mullins | 1 3 days ago",
+          "new": "Jessica Mullins | 1 4 days ago"
+        },
+        {
+          "old": "Carlee Cornett | 1 3 days ago",
+          "new": "Carlee Cornett | 1 4 days ago"
+        },
+        {
+          "old": "Jessica Mullins | 1 7 days ago",
+          "new": "Jessica Mullins | 1 8 days ago"
+        },
+        {
+          "old": "Carlee Cornett | 1 7 days ago",
+          "new": "Carlee Cornett | 1 8 days ago"
+        },
+        {
+          "old": "Nelson Benton | 2 0 days ago",
+          "new": "Nelson Benton | 2 1 days ago"
+        },
+        {
+          "old": "Jessica Mullins | 2 0 days ago",
+          "new": "Jessica Mullins | 2 1 days ago"
+        },
+        {
+          "old": "Carlee Cornett | 2 1 days ago",
+          "new": "Carlee Cornett | 2 2 days ago"
+        }
+      ],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_hidden",
+    "school_name": "Milton School District",
+    "diff": {
+      "page_id": "12217535",
+      "school_name": "Milton School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-08T18:45:50.000000Z",
+      "added_lines": [
+        "DAY 3",
+        "6-8 Winter Band Concert",
+        "Winter Sing (K & 3rd grade)"
+      ],
+      "removed_lines": [
+        "DAY 2",
+        "Early Release –",
+        "Early Release"
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_hidden",
+    "school_name": "Lehigh Valley Academy Regional Cs",
+    "diff": {
+      "page_id": "12217806",
+      "school_name": "Lehigh Valley Academy Regional Cs",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-08T17:03:35.000000Z",
+      "added_lines": [
+        "Select Language",
+        "Arabic",
+        "Bulgarian",
+        "Chinese (Simplified)",
+        "Chinese (Traditional)",
+        "Croatian",
+        "Czech",
+        "Danish",
+        "Dutch",
+        "English",
+        "Filipino",
+        "Finnish",
+        "French",
+        "German",
+        "Greek",
+        "Haitian Creole",
+        "Hebrew",
+        "Hindi",
+        "Italian",
+        "Japanese",
+        "Korean",
+        "Norwegian",
+        "Polish",
+        "Portuguese (Brazil)",
+        "Romanian",
+        "Russian",
+        "Spanish",
+        "Swedish",
+        "Turkish",
+        "Ukrainian",
+        "Urdu",
+        "Vietnamese"
+      ],
+      "removed_lines": [
+        "Valitse kieli",
+        "suomi",
+        "arabia",
+        "bulgaria",
+        "englanti",
+        "espanja",
+        "filipino",
+        "haitinkreoli",
+        "heprea",
+        "hindi",
+        "hollanti",
+        "italia",
+        "japani",
+        "kiina (perinteinen)",
+        "kiina (yksinkertaistettu)",
+        "korea",
+        "kreikka",
+        "kroatia",
+        "norja",
+        "portugali (Brasilia)",
+        "puola",
+        "ranska",
+        "romania",
+        "ruotsi",
+        "saksa",
+        "tanska",
+        "tsekki",
+        "turkki",
+        "ukraina",
+        "urdu",
+        "venäjä",
+        "vietnam"
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_hidden",
+    "school_name": "Missoula County Public Schools",
+    "diff": {
+      "page_id": "12217638",
+      "school_name": "Missoula County Public Schools",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-08T16:45:53.000000Z",
+      "added_lines": [
+        "CS Porter - Cougar Gym",
+        "WMS 6th Grade Band & WMS Jazz Band Concert",
+        "Hellgate High School Winter Band Concert",
+        "(opens in new dialog)",
+        "Hellgate High School Auditorium",
+        "Read More",
+        "CS Porter 6th & 7th Grade Orchestra Winter Concert",
+        "(opens in new dialog)",
+        "CS Porter - Cougar Gym",
+        "Read More",
+        "Read More",
+        "WMS 6th Grade Band & WMS Jazz Band Concert",
+        "(opens in new dialog)",
+        "Washington - Silver Gym"
+      ],
+      "removed_lines": [
+        "CS Porter Gym",
+        "Read More",
+        "MCPS Board Policy Committee Meeting",
+        "(opens in new dialog)",
+        "Admin. Bldg. A, Boardroom",
+        "Hellgate High School Choir Concert",
+        "(opens in new dialog)",
+        "Hellgate High School Auditorium",
+        "Read More",
+        "Sentinel Orchestra & Hellgate Int. Orchestra Winter Concert",
+        "(opens in new dialog)",
+        "Sentinel High School Margaret Johnson Theatre",
+        "Read More",
+        "WMS 6th & 7th Grade Orchestra Concert"
+      ],
+      "edited_lines": [
+        {
+          "old": "Hellgate Advanced & WMS 8th Grade Orchestra Concert",
+          "new": "Hellgate High School Winter Band Concert"
+        },
+        {
+          "old": "CS Porter 7th Grade Choir & Porterli er s Concert",
+          "new": "CS Porter 6th & 7th Grade Orchestra Wint er Concert"
+        },
+        {
+          "old": "Big Sky High School Winter Band Concert",
+          "new": "Hellgate High School Winter Band Concert"
+        },
+        {
+          "old": "Big Sky High School Auditorium",
+          "new": "Hellgate High School Auditorium"
+        },
+        {
+          "old": "Hellgate High School Choi r Concert",
+          "new": "CS Porter 6th & 7th Grade Orchestra Winte r Concert"
+        },
+        {
+          "old": "Hellgate High School Auditoriu m",
+          "new": "CS Porter - Cougar Gy m"
+        },
+        {
+          "old": "Sentinel Orchestra & Hellgate Int. Orchestra Winter Concert",
+          "new": "Big Sky High School Winter Band Concert"
+        },
+        {
+          "old": "Sentinel High School Margaret Johnson Theatre ... WMS 6th & 7th Grade Orchestra Concert",
+          "new": "Big Sky High School Auditorium ... WMS 6th Grade Band & WMS Jazz Band Concert"
+        }
+      ],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_hidden",
+    "school_name": "Mendocino County Roc Rop",
+    "diff": {
+      "page_id": "12217646",
+      "school_name": "Mendocino County Roc Rop",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-08T16:35:39.000000Z",
+      "added_lines": [
+        "Quality Counts Mendocino Virtual Office Hours",
+        "Board of Education Meeting",
+        "Medical Pathways Program Graduation"
+      ],
+      "removed_lines": [
+        "7",
+        "ERWC",
+        "7",
+        "LCAP Strategy & Results Network",
+        "1 1",
+        "Quality Counts Mendocino Virtual Office Hours"
+      ],
+      "edited_lines": [
+        {
+          "old": "9",
+          "new": "11"
+        },
+        {
+          "old": ":00 A M - 3:3 0 PM",
+          "new": "3 :00 P M - 4:0 0 PM"
+        },
+        {
+          "old": "3",
+          "new": "14"
+        },
+        {
+          "old": ":00 P M - 4:3 0 PM",
+          "new": "10 :00 A M - 1:0 0 PM"
+        },
+        {
+          "old": "3",
+          "new": "5"
+        },
+        {
+          "old": ":00 PM - 4 :00 PM",
+          "new": "6 :00 PM - 7 :00 PM"
+        }
+      ],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_hidden",
+    "school_name": "Regional School District 19",
+    "diff": {
+      "page_id": "12219037",
+      "school_name": "Regional School District 19",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-08T16:15:32.000000Z",
+      "added_lines": [
+        "Valitse kieli",
+        "suomi",
+        "abhaasi",
+        "afar",
+        "afrikaans",
+        "aimara",
+        "albania",
+        "alur",
+        "amhara",
+        "arabia",
+        "armenia",
+        "assami",
+        "atšeh",
+        "atšoli",
+        "avaari",
+        "awadhi",
+        "azeri",
+        "bali",
+        "bambara",
+        "baoulé",
+        "baski",
+        "baškiiri",
+        "belutši",
+        "bemba",
+        "bengali",
+        "betawi",
+        "bhodžpuri",
+        "bikol",
+        "bosnia",
+        "bretoni",
+        "bulgaria",
+        "burjaatti",
+        "cebu",
+        "chuuk",
+        "dari",
+        "dinka",
+        "divehi",
+        "djula",
+        "dogri",
+        "dombe"
+      ],
+      "removed_lines": [
+        "Select Language",
+        "Abkhaz",
+        "Acehnese",
+        "Acholi",
+        "Afar",
+        "Afrikaans",
+        "Albanian",
+        "Alur",
+        "Amharic",
+        "Arabic",
+        "Armenian",
+        "Assamese",
+        "Avar",
+        "Awadhi",
+        "Aymara",
+        "Azerbaijani",
+        "Balinese",
+        "Baluchi",
+        "Bambara",
+        "Baoulé",
+        "Bashkir",
+        "Basque",
+        "Batak Karo",
+        "Batak Simalungun",
+        "Batak Toba",
+        "Belarusian",
+        "Bemba",
+        "Bengali",
+        "Betawi",
+        "Bhojpuri",
+        "Bikol",
+        "Bosnian",
+        "Breton",
+        "Bulgarian",
+        "Buryat",
+        "Cantonese",
+        "Catalan",
+        "Cebuano",
+        "Chamorro",
+        "Chechen"
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_hidden",
+    "school_name": "Grand Ledge Public Schools",
+    "diff": {
+      "page_id": "12218703",
+      "school_name": "Grand Ledge Public Schools",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-08T12:45:38.000000Z",
+      "added_lines": [],
+      "removed_lines": [],
+      "edited_lines": [
+        {
+          "old": "What is the 5th Digit in 4 202 58 ?",
+          "new": "What is the 3rd Digit in 202 419 ?"
+        }
+      ],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_hidden",
+    "school_name": "Decatur City School District",
+    "diff": {
+      "page_id": "12219480",
+      "school_name": "Decatur City School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-08T12:35:47.000000Z",
+      "added_lines": [
+        "School Budget 101 Training",
+        "City Schools of Decatur Eliza Early Release Day"
+      ],
+      "removed_lines": [
+        "Semester Break",
+        "All Day",
+        "Read More",
+        "about Semester Break"
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_hidden",
+    "school_name": "Chsd 155 School District",
+    "diff": {
+      "page_id": "12219411",
+      "school_name": "Chsd 155 School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-08T12:31:05.000000Z",
+      "added_lines": [
+        "Close"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "verified_hidden",
+    "school_name": "Darlington Community School District",
+    "diff": {
+      "page_id": "12219351",
+      "school_name": "Darlington Community School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-08T12:31:03.000000Z",
+      "added_lines": [],
+      "removed_lines": [
+        "Subscribe to Calendar Alerts"
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "status_label_notified",
+    "school_name": "Cherokee County School District",
+    "diff": {
+      "page_id": "12219320",
+      "school_name": "Cherokee County School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-10T22:40:41.000000Z",
+      "added_lines": [
+        "Intercom System",
+        "ID: RFP-US.266192",
+        "Due: 01/07/2027"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": [
+        "status:notified"
+      ]
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "Intercom System",
+      "rfp_number": "RFP-US.266192",
+      "due_date": "01/07/2027"
+    }
+  },
+  {
+    "source": "status_label_error",
+    "school_name": "Example County Schools",
+    "diff": {
+      "page_id": "990001",
+      "school_name": "Example County Schools",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-11T05:00:00.000Z",
+      "added_lines": [
+        "RFP 2027-44 HVAC Chiller Replacement Due: 02/15/2027"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": [
+        "status:error"
+      ]
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "HVAC Chiller Replacement",
+      "rfp_number": "RFP 2027-44",
+      "due_date": "02/15/2027"
+    }
+  },
+  {
+    "source": "status_label_blocked",
+    "school_name": "Example Unified District",
+    "diff": {
+      "page_id": "990002",
+      "school_name": "Example Unified District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-11T05:00:00.000Z",
+      "added_lines": [
+        "ITB 2027-19 Network Cabling Upgrade Due: 02/20/2027"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": [
+        "status:blocked"
+      ]
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "Network Cabling Upgrade",
+      "rfp_number": "ITB 2027-19",
+      "due_date": "02/20/2027"
+    }
+  },
+  {
+    "source": "status_label_403_forbidden",
+    "school_name": "Example Public Schools",
+    "diff": {
+      "page_id": "990003",
+      "school_name": "Example Public Schools",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-11T05:00:00.000Z",
+      "added_lines": [
+        "RFQ 2027-08 Architectural Services Due: 03/01/2027"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": [
+        "status:403_forbidden"
+      ]
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "Architectural Services",
+      "rfp_number": "RFQ 2027-08",
+      "due_date": "03/01/2027"
+    }
+  },
+  {
+    "source": "visible_list_cleanup",
+    "school_name": "Easton Area School District",
+    "diff": {
+      "page_id": "",
+      "school_name": "Easton Area School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "added_lines": [
+        "Curriculum and Instruction",
+        "Home",
+        "Elementary Report Cards",
+        "ESL",
+        "For the Public",
+        "Instruction and Achievement",
+        "Programs",
+        "Staff",
+        "Title 1",
+        "Video & Audio",
+        "Elementary Mascots",
+        "RFP postings:",
+        "RFP for Spanish Curriculum Materials (deadline extended to June 5, 2024)",
+        "RFP #005 - Music Department​​​​​​​"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "other",
+      "rfp_title": "RFP for Spanish Curriculum Materials (deadline extended to )",
+      "rfp_number": "",
+      "due_date": "June 5, 2024"
+    }
+  },
+  {
+    "source": "visible_list_cleanup",
+    "school_name": "Eagle County Re 50 School District",
+    "diff": {
+      "page_id": "",
+      "school_name": "Eagle County Re 50 School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "added_lines": [
+        "Skip To Main Content",
+        "REQUEST FOR QUALIFICATIONS",
+        "ECSD owns the property located at 000423 Pine Street, Minturn CO 81645 that historically housed Pooh Corner Preschool, Inc. which recently closed its business. This preschool provided a much-needed service, and the community is interested in getting a new provider in as quickly as possible. ECSD desires to support this request by leasing or selling the property to a new provider that can effectively meet the needs of the community. ECSD is requesting anyone interested in this property to submit a proposal on how best to use the building and is encouraging the proposals to be creative in how these needs would best be met.",
+        "TIMELINE",
+        "October 26, 2023: Post RFQ for Early Childhood Education Provider",
+        "November 1, 2023: Site walk, 10:00 a.m.",
+        "November 17, 2023: Provider Submissions due at 10:00 a.m.",
+        "November 29, 2023: Interviews with selected firms",
+        "December 6, 2023: Contract negotiations with selected firm must be complete by or it will delay final approval.",
+        "December 13, 2023: Recommendation to the Board of Education",
+        "General Requirements",
+        "1. Responses to this RFQ must submit their proposals in the overall format as outlined.",
+        "2. Questions are to be submitted via email to [redacted-email] no later than November 9th.",
+        "3. Please send an email to [redacted-email] by November 13th @ 10:00 am to inform ECSD of intent to submit a proposal so you have access to all the responses to questions. Responses to questions will be submitted throughout the process to anyone that emailed to inform ECSD of the intent to submit a proposal with final responses released no later than November 15th.",
+        "4. Proposals will only be accepted via email to [redacted-email]. Any proposals submitted later than November 17, 2023, at 10:00 am MST will not be accepted.",
+        "5. Proposals must be dated and signed by a duly authorized partner or corporate officer, with that person’s name and title clearly identified.",
+        "Proposers must respond to the questions in the order presented.",
+        "Proposers m a y provide additional supporting documentation pertinent to clarification of the proposal.",
+        "6. The District reserves the right to:",
+        "Reject any and all proposals received as a result of this RFQ.",
+        "Waive or decline to waive any informalities and any irregularities in any proposal or responses received.",
+        "Adopt all or any part of the proposer’s proposal.",
+        "Negotiate changes in the proposal.",
+        "Withhold the award of the contract.",
+        "Select the proposer it deems to be most qualified to fulfill the needs of the District.",
+        "7. The District shall not be liable for any costs incurred by the proposer in the preparation and production of the proposal or for any work performed prior to the execution of a contract.",
+        "8. All proposals and other materials submitted shall become the property of the District.",
+        "9. All changes in the RFQ documents shall be handled through email to [redacted-email] . No verbal information will be provided.",
+        "10. Questions regarding the proposal will be handled through email to [redacted-email] . Questions and responses will be shared with all Proposers.",
+        "11. The proposals will be reviewed by a selection committee. The committee may request additional information from proposers or request personal interviews with one or more proposers. Final evaluation and selection may be based on what the District sees as the best fit.",
+        "Proposal Format",
+        "In order to maintain comparability and consistency in review and evaluation of responses, all proposals shall be organized as specified below. Proposals not meeting the requirements below may be determined to be non-responsive and may not receive further consideration.",
+        "A. Table of Contents: Please clearly outline and identify the material and responses by section and page number. Outline in sequential order the major areas of the proposal, including attachments. All pages must be consecutively numbered and correspond to the Table of contents.",
+        "B. Section 1 – Cover letter: Provide a cover letter indicating your firm’s understanding of the requirements/scope of services of this specific proposal. The letter must be a brief formal letter from the Proposer that provides information",
+        "regarding the firm’s interest in and ability to perform the requirements of this RFQ. A person who is authorized to commit the Proposer’s organization to perform the services included in the proposal must sign the letter.",
+        "C. Section 2 – Qualifications: Provide a general description of the firm, together with a specific description of the firm’s experience as an early childhood education provider.",
+        "D. Section 3 – Staff: Provide the credentials/resumes of the individual(s) from your firm that will administer the day-to-day operations of the Center.",
+        "E. Section 4 – Scope of Services and Approach to Project: Provide detailed information regarding the services or programs you intend to provide at this location. This should include:",
+        "age groups, number of classes, and class sizes",
+        "staff recruitment, training, development, and retention plans"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "other",
+      "rfp_title": "TIMELINE | : Post RFQ for Early Childhood Education Provider | November 1, 2023: Site walk, a.m. | November 17, 2023: Provider Submissions due a.m. | November 29, 2023: Interviews ",
+      "rfp_number": "",
+      "due_date": "November 17, 2023"
+    }
+  },
+  {
+    "source": "visible_list_cleanup",
+    "school_name": "Delano Joint Union High School District",
+    "diff": {
+      "page_id": "",
+      "school_name": "Delano Joint Union High School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "added_lines": [
+        "Skip to Main Content",
+        "HOME",
+        "DEPARTMENTS & SERVICES",
+        "MAINTENANCE AND OPERATIONS",
+        "Maintenance, Operations, & Transportation",
+        "Maintenance and Operations",
+        "Maintenance, Operations, & Transportation",
+        "Department Staff",
+        "DJUHSD Bid Documents",
+        "DJUHSD Integrated Pest Management Plan",
+        "Facility Use Request Forms",
+        "Transportation",
+        "Warehouse Department",
+        "DJUHSD Bid Documents Roof Retrofit & Replacement",
+        "Bid Form Revision 2",
+        "Prequalification List",
+        "Addendum #1 for Delano High School and Valley High School Roofing Projects",
+        "Addendum for Project Roof Retrofit and Replacement",
+        "Bid Form Revised",
+        "Index of Documents",
+        "Notice to Contractors",
+        "Instructions to Bidders",
+        "Bid Form",
+        "Substitution Listing",
+        "more",
+        "Prequalification List",
+        "Prequalification List - Application Status Report",
+        "CUPCCAA Quality Bidders document (PDF)",
+        "Nondiscrimination Policy",
+        "The Delano Joint Union High School District is committed to equal opportunity for all individuals in education. Such programs and activities shall be free from unlawful discrimination, harassment, intimidation, and bullying based on and/or association with a person or group with one or more of these actual or perceived characteristics of race, color, ancestry, nationality, national origin, ethnic group identification, age, religion, marital, pregnancy, or parental status, physical or mental disability, medical information, sex, sexual orientation, gender, gender identity or expression, genetic information, immigration status, Military Veterans status, homelessness, foster status, or any other basis prohibited by California state and federal nondiscrimination laws pursuant with Education Code 200 and 220, Government Code 11135 and Title IX. If you believe you have been subjected to discrimination, harassment, intimidation, or bullying you should contact your school site principal and/or the District’s Title 5 Compliance and Title IX Officer, Kenneth Moore, Assistant Superintendent, at phone number [redacted-phone], address 1720 Norwalk Street, Delano California or by e-mail at [redacted-email]. A copy of DJUHSD’s Uniform Complaint policy and Nondiscrimination policy are available here and upon request.",
+        "Póliza de No Discriminación",
+        "El Distrito Escolar de las Escuelas Secundarias de Delano está comprometido en igualdad de oportunidades para todas las personas en educación. Dichos programas y actividades deberán estar libres de discriminación ilegal, acoso, intimidación y “bullying” ​​en y / o asociación con una persona o grupo con una o más de estas características reales o percibidas de raza, color, ascendencia, nacionalidad, origen nacional, identificación de grupo étnico, edad, religión, estado civil, embarazo o estado paternal, discapacidad física o mental, información medica, sexo, orientación sexual, género, identidad o expresión de género, información genética, estado migratorio, estado de veteranos militares, personas sin hogar, estado de estudiantes en hogar temporal, o cualquier otras bases prohibidas por las leyes estatales y federales de no discriminación de California de acuerdo con los Códigos de Educación 200 y 220, el Código de Gobierno 11135 y el Título IX. Si cree que ha sido víctima de discriminación, acoso, intimidación o “bullying”, debe comunicarse con el director de su escuela y / o con la Oficial de Título 5 y Título IX del Distrito, Kenneth Moore, Asistente de la Superintendente, al número de teléfono [redacted-phone], domicilio 1720 Norwalk Street, Delano Californiao por correo electronico a [redacted-email]. Una copia de la póliza de Quejas Uniformes de DJUHSD está disponible aquí y/o con su petición.",
+        "Equity and Nondiscrimination Policy"
+      ],
+      "removed_lines": [
+        "403 ERROR",
+        "The request could not be satisfied.",
+        "Request blocked. We can't connect to the server for this app or website at this time. There might be too much traffic or a configuration error. Try again later, or contact the app or website owner.",
+        "If you provide content to customers through CloudFront, you can find steps to troubleshoot and help prevent this error by reviewing the CloudFront documentation.",
+        "Generated by cloudfront (CloudFront)",
+        "Request ID: _HI6OUNhh2ypBAt6DD2qYe9pRbEM0odxsKe-EHiuMfvMjHrhjBFjuA=="
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "addendum",
+      "rfp_title": "Bid Form Revision 2",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "visible_list_cleanup",
+    "school_name": "Devine Independent School District",
+    "diff": {
+      "page_id": "",
+      "school_name": "Devine Independent School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "added_lines": [
+        "Skip navigation",
+        "Select a School",
+        "Language",
+        "Published Links",
+        "Login",
+        "Devine Independent School District",
+        "Tradition of Excellence",
+        "605 W. Hondo Ave., Devine, TX 78016",
+        "Phone [redacted-phone] | Fax [redacted-phone]",
+        "Devine",
+        "Independent School District",
+        "Skip Sidebar Navigation",
+        "Request for Proposals",
+        "Request for Proposals",
+        "RFP# CAFE 001-2024",
+        "RFP# CAFE 002-2024",
+        "Addendum #1: There will be a pre proposal conference held on Monday 4/22/2024 at 2:00 located at the cafeteria at 400 Atkins Ave. Devine, TX. 78016",
+        "Notice to Bid #T001-2024 for Work Truck; RFP due 5/17/2024, 10 a.m.",
+        "Devine",
+        "605 W. Hondo Ave., Devine, TX 78016",
+        "Website by SchoolMessenger Presence. © 2025 SchoolMessenger Corporation. All rights reserved."
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "addendum",
+      "rfp_title": "Notice to for Work Truck; RFP due , 10 a.m.",
+      "rfp_number": "Bid #T001-2024",
+      "due_date": "4/22/2024"
+    }
+  },
+  {
+    "source": "visible_list_cleanup",
+    "school_name": "Iowa City Community School District",
+    "diff": {
+      "page_id": "",
+      "school_name": "Iowa City Community School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "added_lines": [
+        "Closed Bids",
+        "2025-2026 RFQ T-26001 Milestone Care Plus"
+      ],
+      "removed_lines": [
+        "Closed Bids"
+      ],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "2025-2026 Milestone Care Plus",
+      "rfp_number": "RFQ T-26001",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "visible_list_cleanup",
+    "school_name": "Dexter Community School District",
+    "diff": {
+      "page_id": "",
+      "school_name": "Dexter Community School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "added_lines": [
+        "[redacted-phone],,86014544356#,,,,*648737# US (New York)"
+      ],
+      "removed_lines": [],
+      "edited_lines": [
+        {
+          "old": "Accounts Payable ext. 101 0",
+          "new": "Accounts Payable ext. 101 7"
+        },
+        {
+          "old": "Grants ext. 101 0",
+          "new": "Grants ext. 101 8"
+        },
+        {
+          "old": "Purchase Orders ext. 101 0",
+          "new": "Purchase Orders ext. 101 9"
+        },
+        {
+          "old": "Purchasing ext. 101 0",
+          "new": "Purchasing ext. 101 7"
+        },
+        {
+          "old": "Purchasing Cards ext. 101 0",
+          "new": "Purchasing Cards ext. 101 7"
+        }
+      ],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": ",,86014544356#,,,,*648737# US (New York)",
+      "rfp_number": "19294362866",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "visible_list_cleanup",
+    "school_name": "Lexington 05 School District",
+    "diff": {
+      "page_id": "",
+      "school_name": "Lexington 05 School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "added_lines": [
+        "Amendment One",
+        "(opens in new window)",
+        "Amendment Two",
+        "(opens in new window)"
+      ],
+      "removed_lines": [],
+      "edited_lines": [
+        {
+          "old": "Nov ember 19 , 2026 @ 11:00am",
+          "new": "Dec ember 8 , 2026 @ 11:00am"
+        }
+      ],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": "Dec ember 8 , 2026 @ 11:00am"
+    }
+  },
+  {
+    "source": "visible_list_cleanup",
+    "school_name": "Fort Wayne Community Schools",
+    "diff": {
+      "page_id": "",
+      "school_name": "Fort Wayne Community Schools",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "added_lines": [
+        "Updated October 6, 2026",
+        "2026-2027 FWCS Facilities Projects Information Updated September 21, 2026",
+        "BD101897\tAnthis and FACE Site Improvements\tNovember 9, 2026 - LEGAL NOTICE\tDecember 1, 2026"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": "October 6, 2026"
+    }
+  },
+  {
+    "source": "construction_bid_package",
+    "school_name": "Flint, School District Of The City Of",
+    "diff": {
+      "page_id": "12218896",
+      "school_name": "Flint, School District Of The City Of",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-11-16T16:00:00Z",
+      "added_lines": [
+        "Core & Shell for the New Flint High School",
+        "03B - FLATWORK",
+        "04A - MASONRY BLOCK & STONE (AREAS A & F)",
+        "07A - ROOFING",
+        "23A - HVAC & MECHANICAL PIPING"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": [
+        "Bids"
+      ]
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "Core & Shell for the New Flint High School",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "construction_bid_package",
+    "school_name": "Demo Unified School District",
+    "diff": {
+      "page_id": "12218896",
+      "school_name": "Demo Unified School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-11-16T16:00:00Z",
+      "added_lines": [
+        "Bid Package 04 - Structural Steel & Concrete",
+        "Prequalification Due 02/10/2027"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": [
+        "Bids"
+      ]
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "Bid Package 04 - Structural Steel & Concrete",
+      "rfp_number": "",
+      "due_date": "02/10/2027"
+    }
+  },
+  {
+    "source": "page_context_cleanup",
+    "school_name": "Fair Grove R-X School District",
+    "diff": {
+      "page_id": "12218965",
+      "school_name": "Fair Grove R-X School District",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-11-21T01:11:09Z",
+      "added_lines": [
+        "Construction Manager at-Risk for Qualifications - Due 12-9-2026",
+        "CMAR Request for Qualifications"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    },
+    "expected": {
+      "is_rfp_change": true,
+      "change_type": "new_rfp",
+      "rfp_title": "Construction Manager at-Risk for Qualifications",
+      "rfp_number": "",
+      "due_date": "12-9-2026"
+    }
+  },
+  {
+    "source": "page_context_cleanup",
+    "school_name": "Demo District A",
+    "diff": {
+      "page_id": "0",
+      "school_name": "Demo District A",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-11T00:00:00Z",
+      "added_lines": [
+        "Caps/Gowns, Class Rings & Letter Jackets Jostens visited High School"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": [
+        "Bids"
+      ]
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "page_context_cleanup",
+    "school_name": "Demo District B",
+    "diff": {
+      "page_id": "0",
+      "school_name": "Demo District B",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-11T00:00:00Z",
+      "added_lines": [
+        "Highlands Food Service Recognized with 2026 Child Hunger Hero Award"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": [
+        "Bids"
+      ]
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "page_context_cleanup",
+    "school_name": "Demo District C",
+    "diff": {
+      "page_id": "0",
+      "school_name": "Demo District C",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-11T00:00:00Z",
+      "added_lines": [
+        "McKinney-Vento Homelessness Information for Families"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": [
+        "Bids"
+      ]
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "page_context_cleanup",
+    "school_name": "Demo District D",
+    "diff": {
+      "page_id": "0",
+      "school_name": "Demo District D",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-11T00:00:00Z",
+      "added_lines": [
+        "Seller 23980 - PHINF (1131) GovDeals Auction"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": [
+        "Bids"
+      ]
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  },
+  {
+    "source": "page_context_cleanup",
+    "school_name": "Demo District E",
+    "diff": {
+      "page_id": "0",
+      "school_name": "Demo District E",
+      "page_url": "",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-11T00:00:00Z",
+      "added_lines": [
+        "DEPARTMENTS Academics & Instruction Student Support Services"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": [
+        "Bids"
+      ]
+    },
+    "expected": {
+      "is_rfp_change": false,
+      "change_type": "not_relevant",
+      "rfp_title": "",
+      "rfp_number": "",
+      "due_date": ""
+    }
+  }
+]

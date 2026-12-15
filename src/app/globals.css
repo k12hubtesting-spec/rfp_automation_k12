@@ -1,0 +1,56 @@
+@import "tailwindcss";
+@source "../";
+
+@layer base {
+  body {
+    @apply bg-slate-50 text-slate-900 antialiased;
+  }
+}
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  width: 100%;
+  background-color: #f8fafc;
+}
+
+.app-sidebar {
+  width: 100%;
+  flex-shrink: 0;
+}
+
+.app-sidebar-inner {
+  width: 100%;
+  background-color: #0f172a;
+  color: #f1f5f9;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.app-main {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+@media (min-width: 768px) {
+  .app-shell {
+    flex-direction: row;
+  }
+
+  .app-sidebar {
+    width: 16rem;
+    flex-shrink: 0;
+  }
+
+  .app-sidebar-inner {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 16rem;
+    height: 100vh;
+    max-height: 100vh;
+    z-index: 30;
+  }
+}

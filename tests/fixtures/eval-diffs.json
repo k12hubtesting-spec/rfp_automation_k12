@@ -1,0 +1,276 @@
+[
+  {
+    "name": "Kent ISD — New Mechanical RFP under Current RFPs",
+    "expected_relevant": true,
+    "expected_type": "new_rfp",
+    "diff": {
+      "page_id": "eval_1",
+      "school_name": "Kent ISD",
+      "page_url": "https://www.kentisd.org/purchasing/rfps",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T09:00:00Z",
+      "added_lines": ["2026 KCTC-E A Wing Mechanical Improvements SIGMA VSS ID: 270000000446"],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": [],
+      "full_contents": "Purchasing Department\nCurrent RFPs\n2026 KCTC-E A Wing Mechanical Improvements SIGMA VSS ID: 270000000446\n2026 District Printing Services SIGMA VSS ID: 270000000412\nClosed RFPs\n2025 Roof Replacement"
+    }
+  },
+  {
+    "name": "East Noble — E-Rate 470 Internet Service Listing",
+    "expected_relevant": true,
+    "expected_type": "new_rfp",
+    "diff": {
+      "page_id": "eval_2",
+      "school_name": "East Noble School Corp",
+      "page_url": "https://www.eastnoble.net/documents/legal-notices/request-for-proposals/287886",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T09:00:00Z",
+      "added_lines": [
+        "RFP Cat1 FY2027 TT CLC Internet Service 470 270002080",
+        "RFP CAT2 FY2027 Elementary Switches 470 270002082"
+      ],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": [],
+      "full_contents": "Legal Notices - Request for Proposals\nName\nType\nSize\nRFP Cat1 FY2027 TT CLC Internet Service 470 270002080\npdf\n271 KB\nRFP CAT2 FY2027 Elementary Switches 470 270002082\npdf\n328 KB"
+    }
+  },
+  {
+    "name": "Graham County — CMAR / GC New RFP",
+    "expected_relevant": true,
+    "expected_type": "new_rfp",
+    "diff": {
+      "page_id": "eval_3",
+      "school_name": "Graham County Special Services",
+      "page_url": "https://graham.edu/bids",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T09:00:00Z",
+      "added_lines": ["RFP #2027-03 Construction Manager at Risk / General Contractor Due Feb 14, 2027"],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": [],
+      "full_contents": "Active Solicitations\nRFP #2027-03 Construction Manager at Risk / General Contractor Due Feb 14, 2027"
+    }
+  },
+  {
+    "name": "Gering Public Schools — New Abatement ITB",
+    "expected_relevant": true,
+    "expected_type": "new_rfp",
+    "diff": {
+      "page_id": "eval_4",
+      "school_name": "Gering Public Schools",
+      "page_url": "https://geringschools.net/bids",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T09:00:00Z",
+      "added_lines": ["ITB-2027-08 Middle School Floor Abatement, Demolition, and Replacement"],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": [],
+      "full_contents": "Open Bids\nITB-2027-08 Middle School Floor Abatement, Demolition, and Replacement\nPre-bid walkthrough: Jan 12, 2027"
+    }
+  },
+  {
+    "name": "Henry County — Due Date Extended",
+    "expected_relevant": true,
+    "expected_type": "due_date_changed",
+    "diff": {
+      "page_id": "eval_5",
+      "school_name": "Henry County School District",
+      "page_url": "https://henry.k12.ga.us/procurement",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T09:00:00Z",
+      "added_lines": [],
+      "removed_lines": [],
+      "edited_lines": [
+        {
+          "old": "RFP #2027-1027 Addition to Union Grove Middle — Due Date: Jan 10, 2027",
+          "new": "RFP #2027-1027 Addition to Union Grove Middle — Due Date: Jan 24, 2027"
+        }
+      ],
+      "labels": []
+    }
+  },
+  {
+    "name": "Mesa USD — Bid Closing Date Changed",
+    "expected_relevant": true,
+    "expected_type": "due_date_changed",
+    "diff": {
+      "page_id": "eval_6",
+      "school_name": "Mesa Unified School District",
+      "page_url": "https://mpsaz.org/purchasing",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T09:00:00Z",
+      "added_lines": ["Bid #27-014 Student Transportation Fleet — Closing Date changed to Feb 5, 2027 at 2:00 PM"],
+      "removed_lines": ["Bid #27-014 Student Transportation Fleet — Closing Date: Jan 22, 2027 at 2:00 PM"],
+      "edited_lines": [],
+      "labels": []
+    }
+  },
+  {
+    "name": "Gananda CSD — Awarded Contract",
+    "expected_relevant": true,
+    "expected_type": "closed_or_awarded",
+    "diff": {
+      "page_id": "eval_7",
+      "school_name": "Gananda Central School District",
+      "page_url": "https://gananda.org/rfps",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T09:00:00Z",
+      "added_lines": ["RFP #2026-18 Roof Replacement — AWARDED to ABC Roofing ($415,000)"],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    }
+  },
+  {
+    "name": "Garvey SD — Addendum #2 Posted",
+    "expected_relevant": true,
+    "expected_type": "addendum",
+    "diff": {
+      "page_id": "eval_8",
+      "school_name": "Garvey School District",
+      "page_url": "https://garvey.edu/bids",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T09:00:00Z",
+      "added_lines": ["Addendum #2 posted for Bid #2027-04 Cafeteria HVAC Upgrade"],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    }
+  },
+  {
+    "name": "Oakridge Schools — RFP Removed",
+    "expected_relevant": true,
+    "expected_type": "removed",
+    "diff": {
+      "page_id": "eval_9",
+      "school_name": "Oakridge Public Schools",
+      "page_url": "https://oakridgeschools.org/bids",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T09:00:00Z",
+      "added_lines": [],
+      "removed_lines": ["ITB #2026-55 Athletic Field Turf Replacement Due Jan 18, 2027"],
+      "edited_lines": [],
+      "labels": [],
+      "full_contents": "Open Bids\nITB #2026-60 Classroom Furniture"
+    }
+  },
+  {
+    "name": "Riverside USD — Solicitation Status Changed to Closed",
+    "expected_relevant": true,
+    "expected_type": "closed_or_awarded",
+    "diff": {
+      "page_id": "eval_10",
+      "school_name": "Riverside Unified School District",
+      "page_url": "https://riversideunified.org/purchasing",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T09:00:00Z",
+      "added_lines": [],
+      "removed_lines": [],
+      "edited_lines": [
+        {
+          "old": "RFQ #2026-12 Architectural Design Services — Status: Open",
+          "new": "RFQ #2026-12 Architectural Design Services — Status: Closed"
+        }
+      ],
+      "labels": []
+    }
+  },
+  {
+    "name": "Irrelevant — Varsity Basketball News",
+    "expected_relevant": false,
+    "expected_type": "not_relevant",
+    "diff": {
+      "page_id": "eval_11",
+      "school_name": "Northview High School",
+      "page_url": "https://northview.edu/news",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T09:00:00Z",
+      "added_lines": ["Varsity Boys Basketball defeats Westside 64-58 in overtime!"],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    }
+  },
+  {
+    "name": "Irrelevant — School Board Meeting Agenda",
+    "expected_relevant": false,
+    "expected_type": "not_relevant",
+    "diff": {
+      "page_id": "eval_12",
+      "school_name": "Kankakee School District 111",
+      "page_url": "https://ksd111.org/board",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T09:00:00Z",
+      "added_lines": ["Regular Board of Education Meeting Agenda — December 15, 2026 at 6:00 PM"],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    }
+  },
+  {
+    "name": "Irrelevant — Cafeteria Lunch Menu",
+    "expected_relevant": false,
+    "expected_type": "not_relevant",
+    "diff": {
+      "page_id": "eval_13",
+      "school_name": "Lakewood Township School District",
+      "page_url": "https://lakewoodpiners.org/lunch",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T09:00:00Z",
+      "added_lines": ["January 2027 Elementary Breakfast and Lunch Menu PDF"],
+      "removed_lines": ["December 2026 Elementary Breakfast and Lunch Menu PDF"],
+      "edited_lines": [],
+      "labels": []
+    }
+  },
+  {
+    "name": "Irrelevant — No Active RFPs Boilerplate",
+    "expected_relevant": false,
+    "expected_type": "not_relevant",
+    "diff": {
+      "page_id": "eval_14",
+      "school_name": "Middletown City School District",
+      "page_url": "https://middletowncityschools.org/rfps",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T09:00:00Z",
+      "added_lines": ["At this time there are no active Requests for Proposals."],
+      "removed_lines": [],
+      "edited_lines": [],
+      "labels": []
+    }
+  },
+  {
+    "name": "Noise Filter — DemandStar Planholder Count",
+    "expected_relevant": false,
+    "expected_type": "filtered_noise",
+    "diff": {
+      "page_id": "eval_15",
+      "school_name": "Leon County Schools",
+      "page_url": "https://demandstar.com/leon",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T09:00:00Z",
+      "added_lines": ["#Planholders: 13", "Broadcast: 12/09/2026 09:00 AM EST"],
+      "removed_lines": ["#Planholders: 12"],
+      "edited_lines": [],
+      "labels": []
+    }
+  },
+  {
+    "name": "Noise Filter — Footer Copyright Year",
+    "expected_relevant": false,
+    "expected_type": "filtered_noise",
+    "diff": {
+      "page_id": "eval_16",
+      "school_name": "Duval County Public Schools",
+      "page_url": "https://duvalschools.org/purchasing",
+      "pagecrawl_link": "",
+      "detected_at": "2026-12-09T09:00:00Z",
+      "added_lines": ["Copyright 2027 Duval County Public Schools. All rights reserved."],
+      "removed_lines": ["Copyright 2026 Duval County Public Schools. All rights reserved."],
+      "edited_lines": [],
+      "labels": []
+    }
+  }
+]
