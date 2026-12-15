@@ -34,8 +34,13 @@ export function JobsTab({
       if (!res.ok || json.ok === false) {
         throw new Error(String(json.error || `Job action failed (HTTP ${res.status})`));
       }
-      setMessage(JSON.stringify(json.result ?? json));
+      const resObj = (json.result ?? json) as Record<string, unknown>;
+      setMessage(typeof resObj.message === "string" ? resObj.message : JSON.stringify(resObj));
       reload();
+      if (json.background) {
+        setTimeout(() => reload(), 3000);
+        setTimeout(() => reload(), 8000);
+      }
     });
   }
 
@@ -121,10 +126,17 @@ export function JobsTab({
                     throw new Error(String(data.error || `Sync now failed (HTTP ${res.status})`));
                   }
                   const s = (data.result ?? {}) as Record<string, unknown>;
-                  setMessage(
-                    `Sync now complete: fetched=${String(s.checksFetched ?? 0)}, new=${String(s.newChecks ?? 0)}, alreadyKnown=${String(s.alreadyKnown ?? 0)}, enqueued=${String(s.enqueued ?? 0)}, errors=${String(s.errorsCount ?? 0)}`
-                  );
-                  reload();
+                  if (data.background && typeof s.message === "string") {
+                    setMessage(s.message);
+                    reload();
+                    setTimeout(() => reload(), 3000);
+                    setTimeout(() => reload(), 8000);
+                  } else {
+                    setMessage(
+                      `Sync now complete: fetched=${String(s.checksFetched ?? 0)}, new=${String(s.newChecks ?? 0)}, alreadyKnown=${String(s.alreadyKnown ?? 0)}, enqueued=${String(s.enqueued ?? 0)}, errors=${String(s.errorsCount ?? 0)}`
+                    );
+                    reload();
+                  }
                 })
               }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white rounded-md cursor-pointer"

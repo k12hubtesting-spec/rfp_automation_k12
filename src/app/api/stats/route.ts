@@ -32,14 +32,15 @@ export async function GET(req: NextRequest) {
   const includeHidden = (authCheck.policy.teamWideAccess || authCheck.effectiveRole === "admin") && sp.get("includeHidden") === "true";
 
   const isMemberRestricted = authCheck.effectiveRole === "member" || authCheck.user.role === "member";
+  const [resolvedAssignee, allowedIds] = await Promise.all([
+    isMemberRestricted ? lookupUserAssigneeName(authCheck.user) : Promise.resolve(null),
+    getAllowedConnectionIds(authCheck.user, requestedOwnerId, authCheck.policy),
+  ]);
   let effectiveAssignee = requestedAssignee && requestedAssignee.toLowerCase() !== "all" ? requestedAssignee : "";
-  if (isMemberRestricted) {
-    const resolved = await lookupUserAssigneeName(authCheck.user);
+  if (isMemberRestricted && resolvedAssignee) {
     effectiveAssignee =
-      resolved.assigneeName ?? (resolved.hasAssigneesConfigured ? "__unassigned_none__" : "");
+      resolvedAssignee.assigneeName ?? (resolvedAssignee.hasAssigneesConfigured ? "__unassigned_none__" : "");
   }
-
-  const allowedIds = await getAllowedConnectionIds(authCheck.user, requestedOwnerId, authCheck.policy);
   const changeScope = connectionOrSharedScopeCondition(schema.rfpChanges.connectionId, allowedIds);
   const schoolScope = connectionScopeCondition(schema.schools.connectionId, allowedIds);
 
@@ -101,66 +102,21 @@ export async function GET(req: NextRequest) {
   ];
   if (schoolScope) errConds.push(schoolScope);
 
-  const [
-    [todayRow],
-    [updatedTodayRow],
-    [newRfpsRow],
-    [closingSoonRow],
-    [needsReviewRow],
-    [errorsRow],
-  ] = await Promise.all([
+  const visibleSql =
+    visibleChangeConds.length > 0 ? and(...visibleChangeConds) : sql`true`;
+
+  const [[changeAggRow], [errorsRow]] = await Promise.all([
     db
-      .select({ count: sql<number>`COUNT(DISTINCT ${groupKeySql})::int` })
+      .select({
+        changesToday: sql<number>`COUNT(DISTINCT CASE WHEN ${visibleSql} AND ${schema.rfpChanges.changeType} = 'new_rfp' AND ${schema.rfpChanges.needsReview} = false AND ${schema.rfpChanges.detectedAt} >= ${startOfToday} THEN ${groupKeySql} END)::int`,
+        updatedToday: sql<number>`COUNT(DISTINCT CASE WHEN ${visibleSql} AND ${inArray(schema.rfpChanges.changeType, [...SHOWN_UPDATE_CHANGE_TYPES])} AND ${schema.rfpChanges.needsReview} = false AND ${schema.rfpChanges.detectedAt} >= ${startOfToday} THEN ${groupKeySql} END)::int`,
+        newRfpsThisWeek: sql<number>`COUNT(DISTINCT CASE WHEN ${visibleSql} AND ${schema.rfpChanges.changeType} = 'new_rfp' AND ${schema.rfpChanges.detectedAt} >= ${sevenDaysAgo} THEN ${groupKeySql} END)::int`,
+        closingSoon: sql<number>`COUNT(DISTINCT CASE WHEN ${visibleSql} AND ${inArray(schema.rfpChanges.changeType, [...DEFAULT_VISIBLE_CHANGE_TYPES])} AND ${schema.rfpChanges.needsReview} = false AND ${schema.rfpChanges.dueDateParsed} >= ${todayIso} AND ${schema.rfpChanges.dueDateParsed} <= ${sevenDaysAheadIso} THEN ${groupKeySql} END)::int`,
+        needsReviewCount: sql<number>`COUNT(*) FILTER (WHERE ${schema.rfpChanges.needsReview} = true)::int`,
+      })
       .from(schema.rfpChanges)
       .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
-      .where(
-        and(
-          ...visibleChangeConds,
-          eq(schema.rfpChanges.changeType, "new_rfp"),
-          eq(schema.rfpChanges.needsReview, false),
-          gte(schema.rfpChanges.detectedAt, startOfToday)
-        )
-      ),
-    db
-      .select({ count: sql<number>`COUNT(DISTINCT ${groupKeySql})::int` })
-      .from(schema.rfpChanges)
-      .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
-      .where(
-        and(
-          ...visibleChangeConds,
-          inArray(schema.rfpChanges.changeType, [...SHOWN_UPDATE_CHANGE_TYPES]),
-          eq(schema.rfpChanges.needsReview, false),
-          gte(schema.rfpChanges.detectedAt, startOfToday)
-        )
-      ),
-    db
-      .select({ count: sql<number>`COUNT(DISTINCT ${groupKeySql})::int` })
-      .from(schema.rfpChanges)
-      .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
-      .where(
-        and(
-          ...visibleChangeConds,
-          eq(schema.rfpChanges.changeType, "new_rfp"),
-          gte(schema.rfpChanges.detectedAt, sevenDaysAgo)
-        )
-      ),
-    db
-      .select({ count: sql<number>`COUNT(DISTINCT ${groupKeySql})::int` })
-      .from(schema.rfpChanges)
-      .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
-      .where(
-        and(
-          ...visibleChangeConds,
-          inArray(schema.rfpChanges.changeType, [...DEFAULT_VISIBLE_CHANGE_TYPES]),
-          eq(schema.rfpChanges.needsReview, false),
-          sql`${schema.rfpChanges.dueDateParsed} >= ${todayIso} AND ${schema.rfpChanges.dueDateParsed} <= ${sevenDaysAheadIso}`
-        )
-      ),
-    db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(schema.rfpChanges)
-      .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
-      .where(and(...baseChangeConds, eq(schema.rfpChanges.needsReview, true))),
+      .where(and(...baseChangeConds)),
     db
       .select({ count: sql<number>`count(*)::int` })
       .from(schema.schools)
@@ -168,11 +124,11 @@ export async function GET(req: NextRequest) {
   ]);
 
   return NextResponse.json({
-    changesToday: todayRow?.count ?? 0,
-    updatedToday: updatedTodayRow?.count ?? 0,
-    newRfpsThisWeek: newRfpsRow?.count ?? 0,
-    closingSoon: closingSoonRow?.count ?? 0,
-    needsReviewCount: needsReviewRow?.count ?? 0,
+    changesToday: changeAggRow?.changesToday ?? 0,
+    updatedToday: changeAggRow?.updatedToday ?? 0,
+    newRfpsThisWeek: changeAggRow?.newRfpsThisWeek ?? 0,
+    closingSoon: changeAggRow?.closingSoon ?? 0,
+    needsReviewCount: changeAggRow?.needsReviewCount ?? 0,
     errorPagesCount: errorsRow?.count ?? 0,
   });
 }

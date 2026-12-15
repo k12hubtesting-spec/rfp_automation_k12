@@ -67,7 +67,7 @@ export async function GET(req: NextRequest) {
         processedAt: schema.processingLog.processedAt,
         outcome: schema.processingLog.outcome,
         details: schema.processingLog.details,
-        rawBody: schema.webhookEvents.rawBody,
+        markdownDiff: sql<string>`LEFT(COALESCE(${schema.webhookEvents.parsedBody}->>'markdown_difference', ''), 2000)`,
       })
       .from(schema.processingLog)
       .innerJoin(schema.schools, eq(schema.processingLog.schoolId, schema.schools.id))
@@ -101,16 +101,19 @@ export async function GET(req: NextRequest) {
       };
     }),
     ...plRows.map((p) => {
-      let mdSnippet = "";
-      try {
-        const parsed = JSON.parse(p.rawBody ?? "{}") as { markdown_difference?: string };
-        mdSnippet = (parsed.markdown_difference ?? "")
-          .split(/\r?\n/)
-          .filter((l) => /[~*]/.test(l))
-          .slice(0, 6)
-          .join(" | ")
-          .slice(0, 300);
-      } catch {}
+      let md = p.markdownDiff ?? "";
+      if (!md && (p as { rawBody?: string }).rawBody) {
+        try {
+          const parsed = JSON.parse((p as { rawBody?: string }).rawBody ?? "{}") as { markdown_difference?: string };
+          md = parsed.markdown_difference ?? "";
+        } catch {}
+      }
+      const mdSnippet = md
+        .split(/\r?\n/)
+        .filter((l) => /[~*]/.test(l))
+        .slice(0, 6)
+        .join(" | ")
+        .slice(0, 300);
       const reason = p.details || p.outcome;
       return {
         refKind: "processing_log" as const,

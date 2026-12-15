@@ -57,7 +57,8 @@ export async function GET(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  const [updateHistory, assigneeName] = await Promise.all([
+  const isMemberRestricted = authCheck.effectiveRole === "member" || authCheck.user.role === "member";
+  const [updateHistory, assigneeName, memberAssigneeInfo] = await Promise.all([
     row.change.rfpRowId
       ? db
           .select({
@@ -75,17 +76,15 @@ export async function GET(
           .orderBy(asc(schema.rfpChanges.detectedAt), asc(schema.rfpChanges.id))
       : Promise.resolve([]),
     lookupAssigneeNameForChange(row.change.id, row.change.rfpRowId),
+    isMemberRestricted ? lookupUserAssigneeName(authCheck.user) : Promise.resolve(null),
   ]);
-  const isMemberRestricted = authCheck.effectiveRole === "member" || authCheck.user.role === "member";
   const isFilteredOrReviewableUnassigned =
     row.change.needsReview ||
     ["not_relevant", "filtered_noise"].includes(row.change.changeType) ||
     !(DEFAULT_VISIBLE_CHANGE_TYPES as readonly string[]).includes(row.change.changeType) ||
     isDueDatePastIst(row.change.dueDate);
-  if (isMemberRestricted && !isFilteredOrReviewableUnassigned) {
-    const { assigneeName: memberAssignee, hasAssigneesConfigured } = await lookupUserAssigneeName(
-      authCheck.user
-    );
+  if (isMemberRestricted && !isFilteredOrReviewableUnassigned && memberAssigneeInfo) {
+    const { assigneeName: memberAssignee, hasAssigneesConfigured } = memberAssigneeInfo;
     if (hasAssigneesConfigured) {
       if (
         !memberAssignee ||

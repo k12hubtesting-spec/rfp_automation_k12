@@ -12,7 +12,10 @@ export function getPool(): Pool {
     const env = getEnv({ requireAuth: false, requireDb: true });
     globalForDb.pgPool = new Pool({
       connectionString: env.DATABASE_URL,
-      max: 15,
+      max: process.env.VERCEL ? 5 : 15,
+      idleTimeoutMillis: 20_000,
+      connectionTimeoutMillis: 10_000,
+      keepAlive: true,
     });
   }
   return globalForDb.pgPool;

@@ -171,7 +171,12 @@ export function computeAssignmentCanonicalIdentity(params: {
   return `sc:${normSchool}:${baseKey}`;
 }
 
+let assignmentDefaultsEnsured = false;
+
 export async function ensureAssignmentDefaults(): Promise<void> {
+  if (process.env.NODE_ENV !== "test" && assignmentDefaultsEnsured) {
+    return;
+  }
   const db = getDb();
   await db
     .insert(schema.assignmentSettings)
@@ -188,6 +193,9 @@ export async function ensureAssignmentDefaults(): Promise<void> {
         { name: "priyansh", tabName: "priyansh", sortOrder: 3, isActive: true },
       ])
       .onConflictDoNothing();
+  }
+  if (process.env.NODE_ENV !== "test") {
+    assignmentDefaultsEnsured = true;
   }
 }
 

@@ -20,7 +20,7 @@ export const DEFAULT_ACCESS_POLICY: AccessPolicyData = {
 export const PREVIEW_MEMBER_COOKIE = "rfp_preview_member";
 
 let cachedAccessPolicy: { loadedAt: number; value: AccessPolicyData } | null = null;
-const ACCESS_POLICY_TTL_MS = 30_000;
+const ACCESS_POLICY_TTL_MS = 60_000;
 
 export function invalidateAccessPolicyCache(): void {
   cachedAccessPolicy = null;

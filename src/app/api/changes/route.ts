@@ -1,5 +1,5 @@
 import { after, NextRequest, NextResponse } from "next/server";
-import { and, asc, desc, eq, gte, ilike, inArray, isNull, lte, or, sql, SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ilike, inArray, isNull, lte, notInArray, or, sql, SQL } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import {
   connectionOrSharedScopeCondition,
@@ -74,7 +74,10 @@ export async function GET(req: NextRequest) {
 
   const sp = req.nextUrl.searchParams;
   const requestedOwnerId = sp.get("ownerId") ? Number(sp.get("ownerId")) : null;
-  const allowedIds = await getAllowedConnectionIds(user, requestedOwnerId, policy);
+  const [allowedIds, assigneesList] = await Promise.all([
+    getAllowedConnectionIds(user, requestedOwnerId, policy),
+    loadActiveAssigneesCached(),
+  ]);
   const scopeCond = connectionOrSharedScopeCondition(schema.rfpChanges.connectionId, allowedIds);
   const from = sp.get("from");
   const to = sp.get("to");
@@ -110,7 +113,6 @@ export async function GET(req: NextRequest) {
 
   const db = getDb();
 
-  const assigneesList = await loadActiveAssigneesCached();
   const currentUserAssigneeName = resolveAssigneeNameForUser(assigneesList, {
     userId: user.userId,
     email: user.email,
@@ -318,9 +320,41 @@ export async function GET(req: NextRequest) {
   let entries: Array<Record<string, unknown>> = [];
 
   if (groupKeys.length > 0) {
-    const childCond = whereClause
-      ? and(whereClause, inArray(groupKeySql, groupKeys))
-      : inArray(groupKeySql, groupKeys);
+    // Extract exact school IDs and IST day bounds from the paged groupKeys so Postgres can use indexes cleanly
+    const pagedSchoolIds: number[] = [];
+    let allGroupsHaveSchoolId = true;
+    let minDay = "";
+    let maxDay = "";
+    for (const gk of groupKeys) {
+      const sep = gk.indexOf("|");
+      const prefix = sep >= 0 ? gk.slice(0, sep) : gk;
+      const day = sep >= 0 ? gk.slice(sep + 1) : "";
+      if (prefix.startsWith("school:")) {
+        const sid = Number(prefix.slice("school:".length));
+        if (Number.isInteger(sid) && sid > 0) pagedSchoolIds.push(sid);
+        else allGroupsHaveSchoolId = false;
+      } else {
+        allGroupsHaveSchoolId = false;
+      }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+        if (!minDay || day < minDay) minDay = day;
+        if (!maxDay || day > maxDay) maxDay = day;
+      }
+    }
+
+    const indexHints: SQL[] = [inArray(groupKeySql, groupKeys)];
+    if (allGroupsHaveSchoolId && pagedSchoolIds.length > 0) {
+      indexHints.push(inArray(schema.rfpChanges.schoolId, pagedSchoolIds));
+    }
+    if (minDay && maxDay) {
+      // ±1 day buffer around UTC ensures IST day boundaries are always included
+      const minBound = new Date(Date.parse(`${minDay}T00:00:00Z`) - 24 * 3600_000);
+      const maxBound = new Date(Date.parse(`${maxDay}T23:59:59Z`) + 24 * 3600_000);
+      if (!Number.isNaN(minBound.getTime())) indexHints.push(gte(schema.rfpChanges.detectedAt, minBound));
+      if (!Number.isNaN(maxBound.getTime())) indexHints.push(lte(schema.rfpChanges.detectedAt, maxBound));
+    }
+
+    const childCond = whereClause ? and(whereClause, ...indexHints) : and(...indexHints);
 
     const childRows = await db
       .select({
@@ -362,14 +396,6 @@ export async function GET(req: NextRequest) {
           user.role === "admin"
             ? sql<string>`COALESCE(${schema.users.email}, '')`
             : sql<string>`''`,
-        assigneeName: sql<string>`COALESCE((
-          SELECT ra.assignee_name FROM rfp_assignments ra
-          WHERE (ra.rfp_change_id = ${schema.rfpChanges.id}
-            OR (${schema.rfpChanges.rfpRowId} IS NOT NULL AND ra.rfp_row_id = ${schema.rfpChanges.rfpRowId}))
-            AND ra.status NOT IN ('withdrawn', 'reassigned')
-          ORDER BY ra.assigned_at DESC
-          LIMIT 1
-        ), '')`,
       })
       .from(schema.rfpChanges)
       .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
@@ -382,10 +408,52 @@ export async function GET(req: NextRequest) {
       .where(childCond)
       .orderBy(desc(schema.rfpChanges.detectedAt), desc(schema.rfpChanges.id));
 
+    // Batch-resolve active assignees in 1 query instead of N correlated subqueries
+    const assigneeByChangeId = new Map<number, string>();
+    const assigneeByRfpRowId = new Map<number, string>();
+    if (childRows.length > 0 && schema.rfpAssignments) {
+      try {
+        const changeIds = childRows.map((r) => r.id);
+        const rfpRowIds = Array.from(
+          new Set(childRows.map((r) => r.rfpRowId).filter((v): v is number => v != null))
+        );
+        const assignRows = await db
+          .select({
+            rfpChangeId: schema.rfpAssignments.rfpChangeId,
+            rfpRowId: schema.rfpAssignments.rfpRowId,
+            assigneeName: schema.rfpAssignments.assigneeName,
+          })
+          .from(schema.rfpAssignments)
+          .where(
+            and(
+              notInArray(schema.rfpAssignments.status, ["withdrawn", "reassigned"]),
+              rfpRowIds.length > 0
+                ? or(
+                    inArray(schema.rfpAssignments.rfpChangeId, changeIds),
+                    inArray(schema.rfpAssignments.rfpRowId, rfpRowIds)
+                  )
+                : inArray(schema.rfpAssignments.rfpChangeId, changeIds)
+            )
+          )
+          .orderBy(desc(schema.rfpAssignments.assignedAt));
+        for (const a of assignRows) {
+          if (a.rfpChangeId != null && !assigneeByChangeId.has(a.rfpChangeId)) {
+            assigneeByChangeId.set(a.rfpChangeId, a.assigneeName);
+          }
+          if (a.rfpRowId != null && !assigneeByRfpRowId.has(a.rfpRowId)) {
+            assigneeByRfpRowId.set(a.rfpRowId, a.assigneeName);
+          }
+        }
+      } catch {
+        // Non-fatal fallback
+      }
+    }
+
     const byGroup = new Map<
       string,
       Array<
         Omit<(typeof childRows)[number], "rawAdded" | "rawEdited" | "rawRemoved"> & {
+          assigneeName: string;
           isPastDue: boolean;
           updateOneLiner: string;
           changedLinesPreview: string[];
@@ -401,26 +469,35 @@ export async function GET(req: NextRequest) {
       const preview: string[] = [];
       if (Array.isArray(addedLines)) {
         for (const l of addedLines) {
+          if (preview.length >= 5) break;
           const t = String(l ?? "").trim();
           if (t) preview.push(`+ ${t.slice(0, 140)}`);
         }
       }
-      if (Array.isArray(editedLines)) {
+      if (Array.isArray(editedLines) && preview.length < 5) {
         for (const e of editedLines as Array<{ old?: string; new?: string }>) {
+          if (preview.length >= 5) break;
           const t = `${String(e?.old ?? "").trim()} -> ${String(e?.new ?? "").trim()}`.trim();
           if (t && t !== "->") preview.push(`~ ${t.slice(0, 140)}`);
         }
       }
-      if (Array.isArray(removedLines)) {
+      if (Array.isArray(removedLines) && preview.length < 5) {
         for (const l of removedLines) {
+          if (preview.length >= 5) break;
           const t = String(l ?? "").trim();
           if (t) preview.push(`- ${t.slice(0, 140)}`);
         }
       }
       const { rawAdded: _a, rawEdited: _e, rawRemoved: _r, ...rest } = r;
+      const resolvedAssignee =
+        (r as { assigneeName?: string }).assigneeName ||
+        assigneeByChangeId.get(r.id) ||
+        (r.rfpRowId != null ? assigneeByRfpRowId.get(r.rfpRowId) : undefined) ||
+        "";
       const list = byGroup.get(r.groupKey) ?? [];
       list.push({
         ...rest,
+        assigneeName: resolvedAssignee,
         isPastDue: pastDue,
         updateOneLiner: formatUpdateSummaryLine(r),
         changedLinesPreview: preview.slice(0, 5),

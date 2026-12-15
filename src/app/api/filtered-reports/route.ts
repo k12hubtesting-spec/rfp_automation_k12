@@ -340,7 +340,7 @@ export async function GET(req: NextRequest) {
         linkedChangeIds: schema.checkLedger.linkedChangeIds,
         adminPreserved: schema.checkLedger.adminPreserved,
         webhookEventId: schema.checkLedger.webhookEventId,
-        markdownDiff: sql<string>`COALESCE(${schema.webhookEvents.parsedBody}->>'markdown_difference', ${schema.webhookEvents.parsedBody}->>'human_difference', '')`,
+        markdownDiff: sql<string>`LEFT(COALESCE(${schema.webhookEvents.parsedBody}->>'markdown_difference', ${schema.webhookEvents.parsedBody}->>'human_difference', ''), 2500)`,
       })
       .from(schema.checkLedger)
       .leftJoin(schema.schools, eq(schema.checkLedger.schoolId, schema.schools.id))

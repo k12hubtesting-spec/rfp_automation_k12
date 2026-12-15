@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
@@ -19,7 +19,7 @@ import {
   sendWebhookTestForConnection,
   updateWebhookUrlToCurrentHost,
 } from "@/lib/pagecrawl/webhookWatchdog";
-import { drainPendingWebhooks } from "@/lib/queue/serverlessWorker";
+import { drainPendingWebhooks, shouldProcessWebhookInline } from "@/lib/queue/serverlessWorker";
 import { recoverStuckProcessingEvents } from "@/lib/queue/recovery";
 import { flushPendingAssignmentsToSheet } from "@/lib/sheets/assign";
 
@@ -262,6 +262,7 @@ export async function GET(req: NextRequest) {
         watchdogAutoSyncInFlight = runWebhookWatchdog({
           triggerSource: "manual",
           runCatchup: false,
+          skipPageList: true,
           fallbackBaseUrl: baseUrlRaw,
         }).finally(() => {
           watchdogAutoSyncInFlight = null;
@@ -369,20 +370,72 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
   }
 
+  const runAsync = shouldProcessWebhookInline();
+
   try {
     if (parsed.data.action === "replay") {
       const result = await processWebhookEvent(parsed.data.webhookEventId);
       return NextResponse.json({ ok: true, result });
     }
     if (parsed.data.action === "sheet_sync") {
+      if (runAsync) {
+        try {
+          after(async () => {
+            await runSheetSync().catch((err) => console.error("[jobs] sheet_sync failed:", err));
+          });
+          return NextResponse.json({
+            ok: true,
+            background: true,
+            result: { message: "Sheet sync started in background." },
+          });
+        } catch {
+          // fallback if outside request scope
+        }
+      }
       const result = await runSheetSync();
       return NextResponse.json({ ok: true, result });
     }
     if (parsed.data.action === "sync_now") {
+      if (runAsync) {
+        try {
+          after(async () => {
+            await runCatchupSync({ jobType: "catchup_sync" }).catch((err) =>
+              console.error("[jobs] sync_now failed:", err)
+            );
+          });
+          return NextResponse.json({
+            ok: true,
+            background: true,
+            result: { message: "Catch-up sync started in background — refreshing shortly." },
+          });
+        } catch {
+          // fallback if outside request scope
+        }
+      }
       const result = await runCatchupSync({ jobType: "catchup_sync" });
       return NextResponse.json({ ok: true, result });
     }
     if (parsed.data.action === "process_pending") {
+      if (runAsync) {
+        try {
+          after(async () => {
+            try {
+              await recoverStuckProcessingEvents(10, false);
+              await drainPendingWebhooks(20);
+              await flushPendingAssignmentsToSheet({ includeFailed: false });
+            } catch (err) {
+              console.error("[jobs] process_pending failed:", err);
+            }
+          });
+          return NextResponse.json({
+            ok: true,
+            background: true,
+            result: { message: "Processing pending events in background — refreshing shortly." },
+          });
+        } catch {
+          // fallback if outside request scope
+        }
+      }
       const recovered = await recoverStuckProcessingEvents(10, false);
       const drain = await drainPendingWebhooks(20);
       const sheetFlush = await flushPendingAssignmentsToSheet({ includeFailed: false }).catch(
@@ -401,8 +454,23 @@ export async function POST(req: NextRequest) {
     if (parsed.data.action === "check_webhook") {
       const result = await runWebhookWatchdog({
         triggerSource: "manual",
+        runCatchup: false,
+        skipPageList: true,
         fallbackBaseUrl: req.nextUrl.origin,
       });
+      if (runAsync) {
+        try {
+          after(async () => {
+            await runWebhookWatchdog({
+              triggerSource: "manual",
+              runCatchup: true,
+              fallbackBaseUrl: req.nextUrl.origin,
+            }).catch(() => null);
+          });
+        } catch {
+          // ignore
+        }
+      }
       return NextResponse.json({ ok: true, result });
     }
     if (parsed.data.action === "send_webhook_test") {
@@ -413,9 +481,36 @@ export async function POST(req: NextRequest) {
       const result = await updateWebhookUrlToCurrentHost(
         parsed.data.connectionId,
         undefined,
-        req.nextUrl.origin
+        req.nextUrl.origin,
+        { deferTest: runAsync }
       );
+      if (runAsync && result.ok) {
+        const connectionId = parsed.data.connectionId;
+        try {
+          after(async () => {
+            await sendWebhookTestForConnection(connectionId).catch(() => null);
+          });
+        } catch {
+          // ignore
+        }
+      }
       return NextResponse.json({ ok: result.ok, result });
+    }
+    if (runAsync) {
+      try {
+        after(async () => {
+          await runDailyReconciliation().catch((err) =>
+            console.error("[jobs] reconciliation failed:", err)
+          );
+        });
+        return NextResponse.json({
+          ok: true,
+          background: true,
+          result: { message: "Daily reconciliation started in background." },
+        });
+      } catch {
+        // fallback if outside request scope
+      }
     }
     const result = await runDailyReconciliation();
     return NextResponse.json({ ok: true, result });

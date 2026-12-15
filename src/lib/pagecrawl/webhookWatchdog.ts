@@ -140,6 +140,7 @@ export async function runWebhookWatchdog(options: {
   injectedClient?: PageCrawlClient;
   staleHoursThreshold?: number;
   runCatchup?: boolean;
+  skipPageList?: boolean;
   triggerSource?: "startup" | "scheduled" | "manual";
   fallbackBaseUrl?: string;
 } = {}): Promise<WatchdogRunResult> {
@@ -160,42 +161,37 @@ export async function runWebhookWatchdog(options: {
     const client = options.injectedClient ?? (await getConnectionClient(conn));
     const alerts: WatchdogAlert[] = [];
 
-    // Find last accepted live webhook for this connection
+    // Fetch last accepted timestamp and previous watchdog state in parallel
     let lastAccepted: Date | null = null;
-    try {
-      const [attRow] = await db
+    const [attResult, evResult, prevStateResult] = await Promise.all([
+      db
         .select({ attemptedAt: schema.webhookAttempts.attemptedAt })
         .from(schema.webhookAttempts)
         .where(
           sql`${schema.webhookAttempts.connectionId} = ${conn.id} AND ${schema.webhookAttempts.result} = 'accepted'`
         )
         .orderBy(desc(schema.webhookAttempts.attemptedAt))
-        .limit(1);
-      if (attRow?.attemptedAt) lastAccepted = attRow.attemptedAt;
-    } catch {
-      // ignore
-    }
-    if (!lastAccepted) {
-      try {
-        const [evRow] = await db
-          .select({ receivedAt: schema.webhookEvents.receivedAt })
-          .from(schema.webhookEvents)
-          .where(
-            sql`${schema.webhookEvents.connectionId} = ${conn.id} AND (${schema.webhookEvents.headers} ? 'x-pagecrawl-signature' OR ${schema.webhookEvents.headers} ? 'X-PageCrawl-Signature')`
-          )
-          .orderBy(desc(schema.webhookEvents.receivedAt))
-          .limit(1);
-        if (evRow?.receivedAt) lastAccepted = evRow.receivedAt;
-      } catch {
-        // ignore
-      }
-    }
-
-    const [prevState] = await db
-      .select()
-      .from(schema.webhookWatchdogState)
-      .where(eq(schema.webhookWatchdogState.connectionId, conn.id))
-      .limit(1);
+        .limit(1)
+        .catch(() => []),
+      db
+        .select({ receivedAt: schema.webhookEvents.receivedAt })
+        .from(schema.webhookEvents)
+        .where(
+          sql`${schema.webhookEvents.connectionId} = ${conn.id} AND (${schema.webhookEvents.headers} ? 'x-pagecrawl-signature' OR ${schema.webhookEvents.headers} ? 'X-PageCrawl-Signature')`
+        )
+        .orderBy(desc(schema.webhookEvents.receivedAt))
+        .limit(1)
+        .catch(() => []),
+      db
+        .select()
+        .from(schema.webhookWatchdogState)
+        .where(eq(schema.webhookWatchdogState.connectionId, conn.id))
+        .limit(1)
+        .catch(() => []),
+    ]);
+    if (attResult[0]?.attemptedAt) lastAccepted = attResult[0].attemptedAt;
+    else if (evResult[0]?.receivedAt) lastAccepted = evResult[0].receivedAt;
+    const prevState = prevStateResult[0];
 
     let hookExists = false;
     let hookId = "";
@@ -337,23 +333,31 @@ export async function runWebhookWatchdog(options: {
 
         // Check if PageCrawl has recent changes while no live webhook arrived in N hours
         let newestPcMs = 0;
-        try {
-          const pages = await client.listPages();
+        let newestLedger: { receivedAt: Date } | undefined;
+        if (!options.skipPageList) {
+          const [pages, ledgerRows] = await Promise.all([
+            client.listPages().catch(() => []),
+            db
+              .select({ receivedAt: schema.checkLedger.receivedAt })
+              .from(schema.checkLedger)
+              .orderBy(desc(schema.checkLedger.receivedAt))
+              .limit(1),
+          ]);
+          newestLedger = ledgerRows[0];
           for (const p of pages) {
             if (p.last_changed_at) {
               const t = Date.parse(p.last_changed_at);
               if (Number.isFinite(t) && t > newestPcMs) newestPcMs = t;
             }
           }
-        } catch {
-          // non-fatal if listPages fails or rate-limits
+        } else {
+          const [ledgerRow] = await db
+            .select({ receivedAt: schema.checkLedger.receivedAt })
+            .from(schema.checkLedger)
+            .orderBy(desc(schema.checkLedger.receivedAt))
+            .limit(1);
+          newestLedger = ledgerRow;
         }
-
-        const [newestLedger] = await db
-          .select({ receivedAt: schema.checkLedger.receivedAt })
-          .from(schema.checkLedger)
-          .orderBy(desc(schema.checkLedger.receivedAt))
-          .limit(1);
 
         if (newestPcMs > 0) {
           const ourNewestMs = newestLedger?.receivedAt?.getTime() ?? 0;
@@ -539,7 +543,8 @@ export async function sendWebhookTestForConnection(
 export async function updateWebhookUrlToCurrentHost(
   connectionId: number,
   injectedClient?: PageCrawlClient,
-  fallbackBaseUrl?: string
+  fallbackBaseUrl?: string,
+  options: { deferTest?: boolean } = {}
 ): Promise<{ ok: boolean; message: string; host?: string }> {
   const db = getDb();
   const baseUrl = getExpectedPublicBaseUrl(fallbackBaseUrl);
@@ -564,20 +569,80 @@ export async function updateWebhookUrlToCurrentHost(
 
   const targetUrl = `${baseUrl}/api/webhooks/pagecrawl/${conn.webhookToken}`;
   await client.updateHook(hook.id, { target_url: targetUrl, is_active: true });
-  const testRes = await client.testHook(hook.id);
 
-  await db.insert(schema.webhookWatchdogLogs).values({
-    connectionId,
-    logKind: "url_update",
-    severity: testRes.ok ? "info" : "warning",
-    message: `Updated webhook target host to ${expectedHost} and enabled hook (test: ${testRes.ok ? "ok" : testRes.message}).`,
-  });
+  const now = new Date();
+  let testRes: { ok: boolean; message: string } | null = null;
+  if (!options.deferTest) {
+    testRes = await client.testHook(hook.id);
+  }
 
-  await runWebhookWatchdog({ injectedClient, runCatchup: false, triggerSource: "manual", fallbackBaseUrl });
+  const alerts: WatchdogAlert[] =
+    testRes && !testRes.ok
+      ? [{ code: "test_failed", severity: "warning", message: `Last webhook test failed: ${testRes.message}` }]
+      : [];
+
+  await Promise.all([
+    db.insert(schema.webhookWatchdogLogs).values({
+      connectionId,
+      logKind: "url_update",
+      severity: !testRes || testRes.ok ? "info" : "warning",
+      message: testRes
+        ? `Updated webhook target host to ${expectedHost} and enabled hook (test: ${testRes.ok ? "ok" : testRes.message}).`
+        : `Updated webhook target host to ${expectedHost} and enabled hook (live test queued).`,
+    }),
+    db
+      .insert(schema.webhookWatchdogState)
+      .values({
+        connectionId,
+        checkedAt: now,
+        hookId: hook.id,
+        hookExists: true,
+        hookActive: true,
+        hookHost: expectedHost,
+        expectedHost,
+        hostMatches: true,
+        eventsSubscribed: hook.events ?? [],
+        lastPcStatus: "active",
+        ...(testRes
+          ? {
+              lastTestAt: now,
+              lastTestOk: testRes.ok,
+              lastTestError: testRes.ok ? "" : testRes.message,
+            }
+          : {}),
+        alerts,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: schema.webhookWatchdogState.connectionId,
+        set: {
+          checkedAt: now,
+          hookId: hook.id,
+          hookExists: true,
+          hookActive: true,
+          hookHost: expectedHost,
+          expectedHost,
+          hostMatches: true,
+          eventsSubscribed: hook.events ?? [],
+          lastPcStatus: "active",
+          ...(testRes
+            ? {
+                lastTestAt: now,
+                lastTestOk: testRes.ok,
+                lastTestError: testRes.ok ? "" : testRes.message,
+              }
+            : {}),
+          alerts,
+          updatedAt: now,
+        },
+      }),
+  ]);
 
   return {
     ok: true,
     host: expectedHost,
-    message: `Webhook host updated to ${expectedHost} and enabled (test: ${testRes.ok ? "ok" : testRes.message}).`,
+    message: testRes
+      ? `Webhook host updated to ${expectedHost} and enabled (test: ${testRes.ok ? "ok" : testRes.message}).`
+      : `Webhook host updated to ${expectedHost} and enabled; live test running in background.`,
   };
 }

@@ -373,9 +373,32 @@ export async function runCatchupSync(options: {
       const slice = options.maxPages ? changedPages.slice(0, options.maxPages) : changedPages;
       checkedPages += slice.length;
 
-      for (const page of slice) {
+      // Fetch page histories concurrently in batches of 5 instead of sequentially
+      const pageHistories: Array<{ page: (typeof slice)[number]; history: Awaited<ReturnType<typeof client.getPageHistory>> }> = [];
+      for (let i = 0; i < slice.length; i += 5) {
+        const batch = slice.slice(i, i + 5);
+        const batchResults = await Promise.all(
+          batch.map(async (page) => {
+            try {
+              const history = await client.getPageHistory(page.id, 10);
+              return { page, history };
+            } catch (err) {
+              errorsCount++;
+              console.error(
+                `[${jobType}] Error fetching page ${page.id}:`,
+                err instanceof Error ? err.message : err
+              );
+              return null;
+            }
+          })
+        );
+        for (const r of batchResults) {
+          if (r) pageHistories.push(r);
+        }
+      }
+
+      for (const { page, history } of pageHistories) {
         try {
-          const history = await client.getPageHistory(page.id, 10);
           for (const check of history) {
             const checkTs = Date.parse(check.changed_at);
             if (!Number.isFinite(checkTs) || checkTs < sinceMs) continue;
