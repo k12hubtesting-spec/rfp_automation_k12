@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { decryptSecret } from "@/lib/crypto";
@@ -7,8 +7,13 @@ import { computeWebhookDedupeKey } from "@/lib/pagecrawl/parsePayload";
 import { recordPayloadInCheckLedger } from "@/lib/pagecrawl/checkLedger";
 import { classifySignatureFailure, recordWebhookAttempt } from "@/lib/pagecrawl/webhookAttempts";
 import { getBoss, QUEUE_NAMES } from "@/lib/queue/boss";
+import {
+  processPendingWebhookSafe,
+  shouldProcessWebhookInline,
+} from "@/lib/queue/serverlessWorker";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 export async function POST(
   req: NextRequest,
@@ -133,6 +138,20 @@ export async function POST(
     );
   } catch (err) {
     console.error(`[webhook:${conn.id}] Stored event #${webhookEventId} but failed to enqueue:`, err);
+  }
+
+  if (shouldProcessWebhookInline()) {
+    try {
+      after(async () => {
+        try {
+          await processPendingWebhookSafe(webhookEventId);
+        } catch (err) {
+          console.error(`[webhook:${conn.id}] Inline after() failed for event #${webhookEventId}:`, err);
+        }
+      });
+    } catch {
+      // Outside Next.js request scope (e.g. unit tests)
+    }
   }
 
   return NextResponse.json({ ok: true, webhookEventId, dedupeKey }, { status: 200 });

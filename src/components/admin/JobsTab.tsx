@@ -434,39 +434,53 @@ export function JobsTab({
                   <div className="text-xs text-amber-700 mt-0.5">{queueStatus.pauseReason}</div>
                 )}
             </div>
-            <button
-              disabled={isActionBusy("toggle_queue")}
-              onClick={() =>
-                void runAction("toggle_queue", async () => {
-                  const res = await fetch("/api/admin/queue", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                      action: queueStatus.isPaused ? "resume" : "pause",
-                    }),
-                  });
-                  if (!res.ok) {
-                    const j = await readApiJson(res);
-                    throw new Error(
-                      String(j.error || `Queue toggle failed (HTTP ${res.status})`)
-                    );
-                  }
-                  reload();
-                })
-              }
-              className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md disabled:opacity-50 cursor-pointer ${
-                queueStatus.isPaused
-                  ? "bg-emerald-600 text-white"
-                  : "bg-amber-100 text-amber-900"
-              }`}
-            >
-              {isActionBusy("toggle_queue") && <Loader2 className="w-3 h-3 animate-spin" />}
-              {isActionBusy("toggle_queue")
-                ? "Updating..."
-                : queueStatus.isPaused
-                  ? "Resume Queue"
-                  : "Pause Queue"}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                disabled={isActionBusy("process_pending")}
+                onClick={() => triggerJobAction({ action: "process_pending" }, "process_pending")}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-sky-600 hover:bg-sky-700 text-white rounded-md disabled:opacity-50 cursor-pointer"
+              >
+                {isActionBusy("process_pending") ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <Play className="w-3 h-3" />
+                )}
+                {isActionBusy("process_pending") ? "Processing..." : "Process Pending Now"}
+              </button>
+              <button
+                disabled={isActionBusy("toggle_queue")}
+                onClick={() =>
+                  void runAction("toggle_queue", async () => {
+                    const res = await fetch("/api/admin/queue", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        action: queueStatus.isPaused ? "resume" : "pause",
+                      }),
+                    });
+                    if (!res.ok) {
+                      const j = await readApiJson(res);
+                      throw new Error(
+                        String(j.error || `Queue toggle failed (HTTP ${res.status})`)
+                      );
+                    }
+                    reload();
+                  })
+                }
+                className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md disabled:opacity-50 cursor-pointer ${
+                  queueStatus.isPaused
+                    ? "bg-emerald-600 text-white"
+                    : "bg-amber-100 text-amber-900"
+                }`}
+              >
+                {isActionBusy("toggle_queue") && <Loader2 className="w-3 h-3 animate-spin" />}
+                {isActionBusy("toggle_queue")
+                  ? "Updating..."
+                  : queueStatus.isPaused
+                    ? "Resume Queue"
+                    : "Pause Queue"}
+              </button>
+            </div>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
             <div className="p-2.5 bg-slate-50 rounded border border-slate-200">

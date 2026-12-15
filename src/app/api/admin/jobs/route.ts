@@ -17,8 +17,12 @@ import {
   sendWebhookTestForConnection,
   updateWebhookUrlToCurrentHost,
 } from "@/lib/pagecrawl/webhookWatchdog";
+import { drainPendingWebhooks } from "@/lib/queue/serverlessWorker";
+import { recoverStuckProcessingEvents } from "@/lib/queue/recovery";
+import { flushPendingAssignmentsToSheet } from "@/lib/sheets/assign";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
   const authCheck = await requireMemberOrAdminApi(req);
@@ -280,6 +284,7 @@ const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("sheet_sync") }),
   z.object({ action: z.literal("reconciliation") }),
   z.object({ action: z.literal("sync_now") }),
+  z.object({ action: z.literal("process_pending") }),
   z.object({ action: z.literal("check_webhook") }),
   z.object({ action: z.literal("send_webhook_test"), connectionId: z.number().int().positive() }),
   z.object({ action: z.literal("update_webhook_url"), connectionId: z.number().int().positive() }),
@@ -307,6 +312,22 @@ export async function POST(req: NextRequest) {
       if (parsed.data.action === "sync_now") {
         const result = await runCatchupSync({ jobType: "catchup_sync" });
         return NextResponse.json({ ok: true, result });
+      }
+      if (parsed.data.action === "process_pending") {
+        const recovered = await recoverStuckProcessingEvents(10, false);
+        const drain = await drainPendingWebhooks(20);
+        const sheetFlush = await flushPendingAssignmentsToSheet({ includeFailed: false }).catch(
+          (err) => ({
+            written: 0,
+            failed: 0,
+            skipped: false,
+            reason: err instanceof Error ? err.message : String(err),
+          })
+        );
+        return NextResponse.json({
+          ok: true,
+          result: { recoveredIds: recovered.recoveredIds, drain, sheetFlush },
+        });
       }
       if (parsed.data.action === "check_webhook") {
         const result = await runWebhookWatchdog({

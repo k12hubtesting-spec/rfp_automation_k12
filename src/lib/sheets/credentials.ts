@@ -15,10 +15,28 @@ function stripOuterQuotes(val: string): string {
   return val;
 }
 
+function tryDecodeBase64Json(val: string): string | null {
+  if (!/^[A-Za-z0-9+/=\r\n_-]+$/.test(val) || val.length < 40) return null;
+  try {
+    const normalized = val.replace(/-/g, "+").replace(/_/g, "/").replace(/\s+/g, "");
+    const decoded = Buffer.from(normalized, "base64").toString("utf8").trim();
+    if (decoded.startsWith("{") && decoded.includes("private_key")) {
+      return decoded;
+    }
+  } catch {
+    // not valid base64 JSON
+  }
+  return null;
+}
+
 function readCredentialSource(rawValue: string, sourceLabel: string): string {
   const unquoted = stripOuterQuotes(rawValue);
   if (unquoted.startsWith("{")) {
     return unquoted;
+  }
+  const base64Json = tryDecodeBase64Json(unquoted);
+  if (base64Json) {
+    return base64Json;
   }
   if (!fs.existsSync(rawValue)) {
     throw new Error(`${sourceLabel} is missing or unreadable`);
@@ -28,6 +46,36 @@ function readCredentialSource(rawValue: string, sourceLabel: string): string {
   } catch {
     throw new Error(`${sourceLabel} could not be read`);
   }
+}
+
+function parseCredentialJson(rawJson: string, sourceLabel: string): Record<string, unknown> {
+  const attempts = [
+    rawJson,
+    // Handle JSON pasted into env UIs where \n inside "private_key" became literal newlines
+    rawJson.replace(/\r?\n/g, (match, offset: number, full: string) => {
+      const before = full.slice(0, offset);
+      const quoteCount = (before.match(/(?<!\\)"/g) ?? []).length;
+      return quoteCount % 2 === 1 ? "\\n" : match;
+    }),
+  ];
+
+  for (const candidate of attempts) {
+    try {
+      const first = JSON.parse(candidate) as unknown;
+      if (typeof first === "string" && first.trim().startsWith("{")) {
+        const inner = JSON.parse(first) as unknown;
+        if (inner && typeof inner === "object" && !Array.isArray(inner)) {
+          return inner as Record<string, unknown>;
+        }
+      } else if (first && typeof first === "object" && !Array.isArray(first)) {
+        return first as Record<string, unknown>;
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+
+  throw new Error(`${sourceLabel} does not contain valid JSON`);
 }
 
 /**
@@ -50,20 +98,7 @@ export function loadGoogleServiceAccountCredentials(): LoadedGoogleCredentials |
   }
 
   const rawJson = readCredentialSource(rawInput, sourceLabel);
-
-  let parsed: Record<string, unknown>;
-  try {
-    const first = JSON.parse(rawJson) as unknown;
-    if (typeof first === "string" && first.trim().startsWith("{")) {
-      parsed = JSON.parse(first) as Record<string, unknown>;
-    } else if (first && typeof first === "object" && !Array.isArray(first)) {
-      parsed = first as Record<string, unknown>;
-    } else {
-      throw new Error("Unexpected JSON root");
-    }
-  } catch {
-    throw new Error(`${sourceLabel} does not contain valid JSON`);
-  }
+  const parsed = parseCredentialJson(rawJson, sourceLabel);
 
   const clientEmail = typeof parsed.client_email === "string" ? parsed.client_email.trim() : "";
   const rawPrivateKey = typeof parsed.private_key === "string" ? parsed.private_key.trim() : "";

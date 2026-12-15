@@ -12,6 +12,7 @@ export default auth((req) => {
     pathname.startsWith("/api/auth") ||
     pathname === "/api/webhooks/pagecrawl" ||
     pathname.startsWith("/api/webhooks/pagecrawl/") ||
+    pathname.startsWith("/api/cron/") ||
     pathname.startsWith("/_next") ||
     pathname === "/favicon.ico"
   ) {

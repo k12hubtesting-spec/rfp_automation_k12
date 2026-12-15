@@ -1,6 +1,7 @@
 import { asc, inArray } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { getBoss, QUEUE_NAMES } from "@/lib/queue/boss";
+import { shouldProcessWebhookInline } from "@/lib/queue/serverlessWorker";
 import { assignRfpChangeIfEligible, flushPendingAssignmentsToSheet } from "./assign";
 
 export interface TriggerAssignmentResult {
@@ -81,7 +82,8 @@ export async function triggerAssignmentForChangesDetailed(
   let sheetSkippedReason: string | undefined;
   let sheetError: string | undefined;
 
-  if (options.flushNow && (assignedCount > 0 || assignments.some((a) => a.status === "pending_write"))) {
+  const shouldFlushNow = options.flushNow ?? shouldProcessWebhookInline();
+  if (shouldFlushNow && (assignedCount > 0 || assignments.some((a) => a.status === "pending_write"))) {
     try {
       const flushRes = await flushPendingAssignmentsToSheet();
       sheetWritten = flushRes.written;
@@ -99,7 +101,7 @@ export async function triggerAssignmentForChangesDetailed(
     }
   }
 
-  if (assignedCount > 0 && (!options.flushNow || Boolean(sheetError))) {
+  if (assignedCount > 0 && (!shouldFlushNow || Boolean(sheetError))) {
     try {
       const boss = await getBoss();
       await boss.send(
