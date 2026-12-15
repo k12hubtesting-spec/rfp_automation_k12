@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { requireAdminApi } from "@/lib/api-auth";
 import { encryptSecret } from "@/lib/crypto";
+import { runWebhookWatchdog } from "@/lib/pagecrawl/webhookWatchdog";
 
 const patchConnSchema = z.object({
   name: z.string().min(1).max(120).optional(),
@@ -12,6 +13,7 @@ const patchConnSchema = z.object({
   workspaceId: z.string().optional(),
   webhookSecret: z.string().optional(),
   isActive: z.boolean().optional(),
+  syncFromEnv: z.boolean().optional(),
 });
 
 export async function PATCH(
@@ -34,6 +36,23 @@ export async function PATCH(
   }
 
   const updates: Partial<typeof schema.pagecrawlConnections.$inferInsert> = {};
+  if (parsed.data.syncFromEnv) {
+    const envApiKey = (process.env.PAGECRAWL_API_KEY ?? "").trim();
+    const envWorkspaceId = (process.env.PAGECRAWL_WORKSPACE_ID ?? "").trim();
+    const envSecret = (process.env.PAGECRAWL_WEBHOOK_SECRET ?? "").trim();
+    if (!envApiKey && !envWorkspaceId) {
+      return NextResponse.json(
+        { error: "PAGECRAWL_API_KEY and PAGECRAWL_WORKSPACE_ID are not set in environment." },
+        { status: 400 }
+      );
+    }
+    if (envApiKey) updates.apiKeyEnc = encryptSecret(envApiKey);
+    if (envWorkspaceId) updates.workspaceId = envWorkspaceId;
+    if (envSecret) {
+      updates.webhookSecretEnc = encryptSecret(envSecret);
+      updates.webhookSecretUpdatedAt = new Date();
+    }
+  }
   if (parsed.data.name !== undefined) updates.name = parsed.data.name.trim();
   if (parsed.data.ownerUserId !== undefined) updates.ownerUserId = parsed.data.ownerUserId;
   if (parsed.data.workspaceId !== undefined) updates.workspaceId = parsed.data.workspaceId.trim();
@@ -51,13 +70,24 @@ export async function PATCH(
     .update(schema.pagecrawlConnections)
     .set(updates)
     .where(eq(schema.pagecrawlConnections.id, connId))
-    .returning({ id: schema.pagecrawlConnections.id });
+    .returning({
+      id: schema.pagecrawlConnections.id,
+      workspaceId: schema.pagecrawlConnections.workspaceId,
+    });
 
   if (!updated) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  return NextResponse.json({ ok: true, id: updated.id });
+  if (updates.apiKeyEnc !== undefined || updates.workspaceId !== undefined) {
+    await runWebhookWatchdog({
+      triggerSource: "manual",
+      runCatchup: false,
+      fallbackBaseUrl: req.nextUrl.origin,
+    }).catch(() => null);
+  }
+
+  return NextResponse.json({ ok: true, id: updated.id, workspaceId: updated.workspaceId });
 }
 
 export async function DELETE(

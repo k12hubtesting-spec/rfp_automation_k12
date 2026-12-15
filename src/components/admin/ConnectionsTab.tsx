@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, Copy, Download, Loader2, Plus } from "lucide-react";
+import { CheckCircle2, Copy, Download, Loader2, Plus, RefreshCw } from "lucide-react";
 import { PasswordInput } from "@/components/PasswordInput";
 import { formatIstDate } from "@/lib/formatDate";
 import {
@@ -30,6 +30,8 @@ export function ConnectionsTab({
   const [connWorkspaceId, setConnWorkspaceId] = useState("");
   const [connWebhookSecret, setConnWebhookSecret] = useState("");
   const [secretDrafts, setSecretDrafts] = useState<Record<number, string>>({});
+  const [workspaceDrafts, setWorkspaceDrafts] = useState<Record<number, string>>({});
+  const [apiKeyDrafts, setApiKeyDrafts] = useState<Record<number, string>>({});
   const [workspaces, setWorkspaces] = useState<Array<{ id: string; name: string }>>([]);
 
   useEffect(() => {
@@ -115,6 +117,60 @@ export function ConnectionsTab({
           typeof j.error === "string"
             ? j.error
             : `Failed to update webhook secret for connection #${id}`,
+          true
+        );
+      }
+    });
+  }
+
+  function updateConnectionCredentials(id: number) {
+    const newWs = (workspaceDrafts[id] ?? "").trim();
+    const newApiKey = (apiKeyDrafts[id] ?? "").trim();
+    if (!newWs && !newApiKey) return;
+    void runAction(`update_creds_${id}`, async () => {
+      setMessage("");
+      const payload: Record<string, string> = {};
+      if (newWs) payload.workspaceId = newWs;
+      if (newApiKey) payload.apiKey = newApiKey;
+      const res = await fetch(`/api/admin/connections/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const j = await readApiJson(res);
+      if (res.ok) {
+        setWorkspaceDrafts((prev) => ({ ...prev, [id]: "" }));
+        setApiKeyDrafts((prev) => ({ ...prev, [id]: "" }));
+        setMessage(`Updated credentials for connection #${id} (Workspace: ${String(j.workspaceId ?? newWs)})`);
+        reload();
+      } else {
+        setMessage(
+          typeof j.error === "string"
+            ? j.error
+            : `Failed to update credentials for connection #${id}`,
+          true
+        );
+      }
+    });
+  }
+
+  function syncConnectionFromEnv(id: number) {
+    void runAction(`sync_env_${id}`, async () => {
+      setMessage("");
+      const res = await fetch(`/api/admin/connections/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ syncFromEnv: true }),
+      });
+      const j = await readApiJson(res);
+      if (res.ok) {
+        setMessage(`Synced connection #${id} from environment (Workspace: ${String(j.workspaceId ?? "default")})`);
+        reload();
+      } else {
+        setMessage(
+          typeof j.error === "string"
+            ? j.error
+            : `Failed to sync connection #${id} from environment`,
           true
         );
       }
@@ -263,7 +319,20 @@ export function ConnectionsTab({
                     {c.credentialSource ?? "database"}
                   </span>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    disabled={isActionBusy(`sync_env_${c.id}`)}
+                    onClick={() => syncConnectionFromEnv(c.id)}
+                    title="Overwrite this connection's API Key, Workspace ID, and Webhook Secret from current server env vars"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 disabled:opacity-50 rounded cursor-pointer"
+                  >
+                    {isActionBusy(`sync_env_${c.id}`) ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    )}{" "}
+                    {isActionBusy(`sync_env_${c.id}`) ? "Syncing..." : "Sync from .env"}
+                  </button>
                   <button
                     disabled={isActionBusy(`test_conn_${c.id}`)}
                     onClick={() => testConnection(c.id)}
@@ -324,6 +393,41 @@ export function ConnectionsTab({
                     <Loader2 className="w-3 h-3 animate-spin" />
                   )}
                   {isActionBusy(`update_secret_${c.id}`) ? "Updating..." : "Update Webhook Secret"}
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <input
+                  type="text"
+                  value={workspaceDrafts[c.id] ?? ""}
+                  onChange={(e) =>
+                    setWorkspaceDrafts((prev) => ({ ...prev, [c.id]: e.target.value }))
+                  }
+                  placeholder={`New Workspace ID (current: ${c.workspaceId || "default"})`}
+                  className="w-60 px-2.5 py-1.5 border border-slate-300 rounded text-xs"
+                />
+                <PasswordInput
+                  value={apiKeyDrafts[c.id] ?? ""}
+                  onChange={(e) =>
+                    setApiKeyDrafts((prev) => ({ ...prev, [c.id]: e.target.value }))
+                  }
+                  placeholder="New PageCrawl API Key (optional)"
+                  autoComplete="new-password"
+                  wrapperClassName="w-72"
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded text-xs"
+                />
+                <button
+                  type="button"
+                  disabled={
+                    isActionBusy(`update_creds_${c.id}`) ||
+                    (!(workspaceDrafts[c.id] ?? "").trim() && !(apiKeyDrafts[c.id] ?? "").trim())
+                  }
+                  onClick={() => updateConnectionCredentials(c.id)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-800 text-white rounded text-xs disabled:opacity-40 cursor-pointer"
+                >
+                  {isActionBusy(`update_creds_${c.id}`) && (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  )}
+                  {isActionBusy(`update_creds_${c.id}`) ? "Saving..." : "Update Workspace / Key"}
                 </button>
               </div>
               <div className="flex items-center gap-2 text-xs bg-slate-50 p-2 rounded border border-slate-200">
