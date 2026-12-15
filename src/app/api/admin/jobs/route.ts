@@ -10,10 +10,15 @@ import { getDatasetStatsFromDb } from "@/lib/dataset/labelledDataset";
 import { checkLedgerInvariants } from "@/lib/pagecrawl/checkLedger";
 import { getGeminiLimiterStatus } from "@/lib/pipeline/geminiLimiter";
 import {
+  extractSafeHost,
+  getExpectedPublicBaseUrl,
+  reconcileWatchdogStateForHost,
   runWebhookWatchdog,
   sendWebhookTestForConnection,
   updateWebhookUrlToCurrentHost,
 } from "@/lib/pagecrawl/webhookWatchdog";
+
+export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   const authCheck = await requireMemberOrAdminApi(req);
@@ -162,7 +167,8 @@ export async function GET(req: NextRequest) {
       : null;
 
   const webPort = req?.nextUrl.port || process.env.PORT || process.env.APP_PORT || "3000";
-  const baseUrlRaw = (process.env.PUBLIC_BASE_URL || process.env.APP_URL || "http://localhost:3000").trim();
+  const baseUrlRaw = getExpectedPublicBaseUrl(req?.nextUrl.origin) || "http://localhost:3000";
+  const currentExpectedHost = extractSafeHost(baseUrlRaw);
   let configuredUrlPort = "";
   try {
     const u = new URL(baseUrlRaw);
@@ -201,6 +207,10 @@ export async function GET(req: NextRequest) {
     )
     .orderBy(schema.webhookWatchdogState.connectionId);
 
+  const effectiveWatchdogStates = watchdogStates.map((st) =>
+    reconcileWatchdogStateForHost(st, currentExpectedHost)
+  );
+
   const watchdogLogs = await db
     .select()
     .from(schema.webhookWatchdogLogs)
@@ -237,9 +247,9 @@ export async function GET(req: NextRequest) {
     ledgerInvariant,
     limiterStatus,
     watchdog: {
-      states: watchdogStates,
+      states: effectiveWatchdogStates,
       logs: watchdogLogs,
-      anyAlerts: watchdogStates.some((s) => (s.alerts ?? []).length > 0),
+      anyAlerts: effectiveWatchdogStates.some((s) => (s.alerts ?? []).length > 0),
     },
     unreadableSchools,
     syncStatus: {
@@ -291,7 +301,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, result });
   }
   if (parsed.data.action === "check_webhook") {
-    const result = await runWebhookWatchdog({ triggerSource: "manual" });
+    const result = await runWebhookWatchdog({
+      triggerSource: "manual",
+      fallbackBaseUrl: req.nextUrl.origin,
+    });
     return NextResponse.json({ ok: true, result });
   }
   if (parsed.data.action === "send_webhook_test") {
@@ -299,7 +312,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: result.ok, result });
   }
   if (parsed.data.action === "update_webhook_url") {
-    const result = await updateWebhookUrlToCurrentHost(parsed.data.connectionId);
+    const result = await updateWebhookUrlToCurrentHost(
+      parsed.data.connectionId,
+      undefined,
+      req.nextUrl.origin
+    );
     return NextResponse.json({ ok: result.ok, result });
   }
   const result = await runDailyReconciliation();

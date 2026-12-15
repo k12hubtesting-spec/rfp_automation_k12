@@ -30,6 +30,7 @@ interface ConnectionRow {
   credentialSource?: string;
   webhookTokenMasked: string;
   webhookUrl: string;
+  webhookUrlFull?: string;
   isActive: boolean;
   lastImportAt: string | null;
 }
@@ -372,122 +373,122 @@ export default function AdminStatusPage() {
       setTabLoading(true);
       try {
 
-      if (targetTab === "jobs") {
-        const [jRes, qRes] = await Promise.all([
-          fetch("/api/admin/jobs"),
-          fetch("/api/admin/queue"),
-        ]);
-        if (jRes.ok) setJobs(await jRes.json());
-        if (qRes.ok) setQueueStatus(await qRes.json());
-        return;
-      }
-
-      if (targetTab === "connections" && isAdmin) {
-        const needUsers = usersCountRef.current === 0;
-        const [cRes, uRes] = await Promise.all([
-          fetch("/api/admin/connections"),
-          needUsers ? fetch("/api/admin/users") : Promise.resolve(null),
-        ]);
-        if (cRes.ok) {
-          const cData = await cRes.json();
-          const items = cData.items ?? [];
-          connectionsCountRef.current = items.length;
-          setConnections(items);
+        if (targetTab === "jobs") {
+          const [jRes, qRes] = await Promise.all([
+            fetch("/api/admin/jobs", { cache: "no-store" }),
+            fetch("/api/admin/queue", { cache: "no-store" }),
+          ]);
+          if (jRes.ok) setJobs(await jRes.json());
+          if (qRes.ok) setQueueStatus(await qRes.json());
+          return;
         }
-        if (uRes?.ok) {
-          const uData = await uRes.json();
-          const uItems = uData.items ?? [];
-          usersCountRef.current = uItems.length;
-          setUsers(uItems);
-          if (uItems[0]?.id) {
-            setConnOwnerId((prev) => prev || String(uItems[0].id));
+
+        if (targetTab === "connections" && isAdmin) {
+          const needUsers = usersCountRef.current === 0;
+          const [cRes, uRes] = await Promise.all([
+            fetch("/api/admin/connections", { cache: "no-store" }),
+            needUsers ? fetch("/api/admin/users", { cache: "no-store" }) : Promise.resolve(null),
+          ]);
+          if (cRes.ok) {
+            const cData = await cRes.json();
+            const items = cData.items ?? [];
+            connectionsCountRef.current = items.length;
+            setConnections(items);
+          }
+          if (uRes?.ok) {
+            const uData = await uRes.json();
+            const uItems = uData.items ?? [];
+            usersCountRef.current = uItems.length;
+            setUsers(uItems);
+            if (uItems[0]?.id) {
+              setConnOwnerId((prev) => prev || String(uItems[0].id));
+            }
+          }
+          return;
+        }
+
+        if (targetTab === "sources") {
+          const sRes = await fetch("/api/admin/sources");
+          if (sRes.ok) {
+            const sData = await sRes.json();
+            setSources(sData.sources ?? []);
+          }
+          return;
+        }
+
+        if (targetTab === "mailboxes" && isAdmin) {
+          const needConns = connectionsCountRef.current === 0;
+          const [eRes, cRes] = await Promise.all([
+            fetch("/api/admin/email-sources"),
+            needConns ? fetch("/api/admin/connections") : Promise.resolve(null),
+          ]);
+          if (eRes.ok) {
+            const eData = await eRes.json();
+            setEmailSources(eData.emailSources ?? []);
+          }
+          if (cRes?.ok) {
+            const cData = await cRes.json();
+            const items = cData.items ?? [];
+            connectionsCountRef.current = items.length;
+            setConnections(items);
+          }
+          return;
+        }
+
+        if (targetTab === "duplicates") {
+          const dRes = await fetch("/api/admin/duplicates");
+          if (dRes.ok) {
+            const dData = await dRes.json();
+            setDuplicates(dData.items ?? []);
+          }
+          return;
+        }
+
+        if (targetTab === "assignments") {
+          const needUsers = isAdmin && usersCountRef.current === 0;
+          const [aRes, uRes] = await Promise.all([
+            fetch("/api/admin/assignments"),
+            needUsers ? fetch("/api/admin/users") : Promise.resolve(null),
+          ]);
+          if (aRes.ok) {
+            const aData = (await aRes.json()) as AssignmentsAdminData;
+            setAssignmentsData(aData);
+            if (aData.settings?.startFrom) {
+              setStartFromDraft(aData.settings.startFrom.slice(0, 16));
+            }
+          }
+          if (uRes?.ok) {
+            const uData = await uRes.json();
+            const uItems = uData.items ?? [];
+            usersCountRef.current = uItems.length;
+            setUsers(uItems);
+          }
+          return;
+        }
+
+        if (targetTab === "users" && isAdmin) {
+          const uRes = await fetch("/api/admin/users");
+          if (uRes.ok) {
+            const uData = await uRes.json();
+            const uItems = uData.items ?? [];
+            usersCountRef.current = uItems.length;
+            setUsers(uItems);
+            if (uItems[0]?.id) {
+              setConnOwnerId((prev) => prev || String(uItems[0].id));
+            }
+          }
+          return;
+        }
+
+        if (targetTab === "access" && isAdmin) {
+          const accRes = await fetch("/api/admin/access");
+          if (accRes.ok) {
+            const accData = await accRes.json();
+            if (accData.policy) setAccessPolicy(accData.policy);
+            if (Array.isArray(accData.history)) setAccessHistory(accData.history);
+            setPreviewAsMember(Boolean(accData.previewAsMember));
           }
         }
-        return;
-      }
-
-      if (targetTab === "sources") {
-        const sRes = await fetch("/api/admin/sources");
-        if (sRes.ok) {
-          const sData = await sRes.json();
-          setSources(sData.sources ?? []);
-        }
-        return;
-      }
-
-      if (targetTab === "mailboxes" && isAdmin) {
-        const needConns = connectionsCountRef.current === 0;
-        const [eRes, cRes] = await Promise.all([
-          fetch("/api/admin/email-sources"),
-          needConns ? fetch("/api/admin/connections") : Promise.resolve(null),
-        ]);
-        if (eRes.ok) {
-          const eData = await eRes.json();
-          setEmailSources(eData.emailSources ?? []);
-        }
-        if (cRes?.ok) {
-          const cData = await cRes.json();
-          const items = cData.items ?? [];
-          connectionsCountRef.current = items.length;
-          setConnections(items);
-        }
-        return;
-      }
-
-      if (targetTab === "duplicates") {
-        const dRes = await fetch("/api/admin/duplicates");
-        if (dRes.ok) {
-          const dData = await dRes.json();
-          setDuplicates(dData.items ?? []);
-        }
-        return;
-      }
-
-      if (targetTab === "assignments") {
-        const needUsers = isAdmin && usersCountRef.current === 0;
-        const [aRes, uRes] = await Promise.all([
-          fetch("/api/admin/assignments"),
-          needUsers ? fetch("/api/admin/users") : Promise.resolve(null),
-        ]);
-        if (aRes.ok) {
-          const aData = (await aRes.json()) as AssignmentsAdminData;
-          setAssignmentsData(aData);
-          if (aData.settings?.startFrom) {
-            setStartFromDraft(aData.settings.startFrom.slice(0, 16));
-          }
-        }
-        if (uRes?.ok) {
-          const uData = await uRes.json();
-          const uItems = uData.items ?? [];
-          usersCountRef.current = uItems.length;
-          setUsers(uItems);
-        }
-        return;
-      }
-
-      if (targetTab === "users" && isAdmin) {
-        const uRes = await fetch("/api/admin/users");
-        if (uRes.ok) {
-          const uData = await uRes.json();
-          const uItems = uData.items ?? [];
-          usersCountRef.current = uItems.length;
-          setUsers(uItems);
-          if (uItems[0]?.id) {
-            setConnOwnerId((prev) => prev || String(uItems[0].id));
-          }
-        }
-        return;
-      }
-
-      if (targetTab === "access" && isAdmin) {
-        const accRes = await fetch("/api/admin/access");
-        if (accRes.ok) {
-          const accData = await accRes.json();
-          if (accData.policy) setAccessPolicy(accData.policy);
-          if (Array.isArray(accData.history)) setAccessHistory(accData.history);
-          setPreviewAsMember(Boolean(accData.previewAsMember));
-        }
-      }
       } finally {
         setTabLoading(false);
       }
@@ -880,7 +881,15 @@ export default function AdminStatusPage() {
                       <code className="text-slate-800 truncate flex-1">{c.webhookUrl}</code>
                       <button
                         type="button"
-                        onClick={() => navigator.clipboard.writeText(c.webhookUrl)}
+                        onClick={async () => {
+                          const targetUrl = c.webhookUrlFull || c.webhookUrl;
+                          try {
+                            await navigator.clipboard.writeText(targetUrl);
+                            setMessage("Webhook URL copied to clipboard.");
+                          } catch {
+                            setMessage("Failed to copy webhook URL.");
+                          }
+                        }}
                         className="inline-flex items-center gap-1 px-2 py-0.5 bg-white border border-slate-300 rounded cursor-pointer"
                       >
                         <Copy className="w-3 h-3" /> Copy
@@ -1776,27 +1785,24 @@ export default function AdminStatusPage() {
                         <td className="px-5 py-3 font-medium text-slate-900">{u.email}</td>
                         <td className="px-5 py-3">
                           <span
-                            className={`px-2.5 py-0.5 rounded-full text-xs font-semibold capitalize ${
-                              u.role === "admin"
+                            className={`px-2.5 py-0.5 rounded-full text-xs font-semibold capitalize ${u.role === "admin"
                                 ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
                                 : "bg-slate-100 text-slate-700"
-                            }`}
+                              }`}
                           >
                             {u.role}
                           </span>
                         </td>
                         <td className="px-5 py-3">
                           <span
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                              u.isActive
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${u.isActive
                                 ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                                 : "bg-rose-50 text-rose-700 border border-rose-200"
-                            }`}
+                              }`}
                           >
                             <span
-                              className={`w-1.5 h-1.5 rounded-full ${
-                                u.isActive ? "bg-emerald-500" : "bg-rose-500"
-                              }`}
+                              className={`w-1.5 h-1.5 rounded-full ${u.isActive ? "bg-emerald-500" : "bg-rose-500"
+                                }`}
                             />
                             {u.isActive ? "Active" : "Disabled"}
                           </span>
@@ -1816,11 +1822,10 @@ export default function AdminStatusPage() {
                           <button
                             type="button"
                             onClick={() => toggleUserActive(u)}
-                            className={`px-3 py-1.5 text-xs font-medium rounded-lg cursor-pointer transition-colors ${
-                              u.isActive
+                            className={`px-3 py-1.5 text-xs font-medium rounded-lg cursor-pointer transition-colors ${u.isActive
                                 ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200"
                                 : "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200"
-                            }`}
+                              }`}
                           >
                             {u.isActive ? "Disable" : "Enable"}
                           </button>
@@ -2188,8 +2193,8 @@ export default function AdminStatusPage() {
                             )}
                           </div>
                           <div className="text-slate-600 flex flex-wrap gap-3">
-                            <span>Hook host: <strong>{st.hookHost || "—"}</strong></span>
-                            <span>Expected host: <strong>{st.expectedHost || "—"}</strong></span>
+                            <span>Hook host (PageCrawl.io): <strong>{st.hookHost || "—"}</strong></span>
+                            <span>Expected host (from env): <strong>{st.expectedHost || "—"}</strong></span>
                             <span>Status: <strong>{st.lastPcStatus || "—"}</strong></span>
                             <span>Events: <strong>{(st.eventsSubscribed ?? []).join(", ") || "—"}</strong></span>
                           </div>

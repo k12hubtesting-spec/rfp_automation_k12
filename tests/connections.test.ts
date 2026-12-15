@@ -10,6 +10,22 @@ let mockConnectionRow: {
 } | null = null;
 let mockAllowedConnections: Array<{ id: number }> = [];
 let mockChangeRow: Record<string, unknown> | null = null;
+let mockAdminConnectionRows: Array<{
+  conn: {
+    id: number;
+    name: string;
+    ownerUserId: number;
+    workspaceId: string;
+    apiKeyEnc: string;
+    webhookSecretEnc: string;
+    webhookSecretUpdatedAt: Date | null;
+    webhookToken: string;
+    isActive: boolean;
+    lastImportAt: Date | null;
+    createdAt: Date;
+  };
+  ownerEmail: string;
+}> = [];
 
 vi.mock("@/auth", () => ({
   auth: async () => mockSession,
@@ -50,6 +66,7 @@ vi.mock("@/db", () => ({
               limit: async () => (mockChangeRow ? [mockChangeRow] : []),
             }),
           }),
+          orderBy: async () => mockAdminConnectionRows,
         }),
       }),
     }),
@@ -71,6 +88,7 @@ vi.mock("@/db", () => ({
       rfpRowId: "rfp_row_id",
     },
     schools: { id: "id", name: "name", pageUrl: "page_url", pagecrawlLink: "pagecrawl_link" },
+    users: { id: "id", email: "email" },
     rfps: { id: "id" },
     webhookEvents: { id: "id" },
   },
@@ -82,6 +100,7 @@ vi.mock("@/lib/queue/boss", () => ({
 
 import { POST as postTokenWebhook } from "@/app/api/webhooks/pagecrawl/[webhook_token]/route";
 import { GET as getAdminUsers } from "@/app/api/admin/users/route";
+import { GET as getAdminConnections } from "@/app/api/admin/connections/route";
 import { GET as getChangeById } from "@/app/api/changes/[id]/route";
 import { getAllowedConnectionIds } from "@/lib/api-auth";
 
@@ -94,6 +113,7 @@ describe("Part D: Encryption, Per-Connection Webhooks & Isolation", () => {
     mockConnectionRow = null;
     mockAllowedConnections = [];
     mockChangeRow = null;
+    mockAdminConnectionRows = [];
   });
 
   afterEach(() => {
@@ -158,5 +178,51 @@ describe("Part D: Encryption, Per-Connection Webhooks & Isolation", () => {
       params: Promise.resolve({ id: "99" }),
     });
     expect(changeRes.status).toBe(404);
+  });
+
+  it("returns masked webhookUrl for display and unmasked webhookUrlFull for copy", async () => {
+    const prevAppUrl = process.env.APP_URL;
+    const prevPublic = process.env.PUBLIC_BASE_URL;
+    try {
+      delete process.env.PUBLIC_BASE_URL;
+      process.env.APP_URL = "https://rfpautomationk12.vercel.app/";
+      mockSession = { user: { id: "1", email: "admin@example.com", role: "admin" } };
+      mockAdminConnectionRows = [
+        {
+          conn: {
+            id: 1,
+            name: "Default",
+            ownerUserId: 1,
+            workspaceId: "ws_1",
+            apiKeyEnc: "",
+            webhookSecretEnc: "",
+            webhookSecretUpdatedAt: null,
+            webhookToken: "tok_secret_abcdef1234",
+            isActive: true,
+            lastImportAt: null,
+            createdAt: new Date(),
+          },
+          ownerEmail: "admin@example.com",
+        },
+      ];
+
+      const res = await getAdminConnections(
+        new NextRequest("https://rfpautomationk12.vercel.app/api/admin/connections")
+      );
+      expect(res.status).toBe(200);
+      const data = await res.json();
+      expect(data.items).toHaveLength(1);
+      expect(data.items[0].webhookUrl).toBe(
+        "https://rfpautomationk12.vercel.app/api/webhooks/pagecrawl/••••1234"
+      );
+      expect(data.items[0].webhookUrlFull).toBe(
+        "https://rfpautomationk12.vercel.app/api/webhooks/pagecrawl/tok_secret_abcdef1234"
+      );
+    } finally {
+      if (prevAppUrl === undefined) delete process.env.APP_URL;
+      else process.env.APP_URL = prevAppUrl;
+      if (prevPublic === undefined) delete process.env.PUBLIC_BASE_URL;
+      else process.env.PUBLIC_BASE_URL = prevPublic;
+    }
   });
 });

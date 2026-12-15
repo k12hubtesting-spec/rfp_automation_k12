@@ -9,6 +9,9 @@ import {
   generateWebhookToken,
   maskSecret,
 } from "@/lib/crypto";
+import { getExpectedPublicBaseUrl } from "@/lib/pagecrawl/webhookWatchdog";
+
+export const dynamic = "force-dynamic";
 
 const createConnSchema = z.object({
   name: z.string().min(1).max(120),
@@ -20,9 +23,10 @@ const createConnSchema = z.object({
 
 function formatConnectionRow(
   conn: typeof schema.pagecrawlConnections.$inferSelect,
-  ownerEmail: string
+  ownerEmail: string,
+  fallbackBaseUrl?: string
 ) {
-  const appUrl = (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
+  const appUrl = getExpectedPublicBaseUrl(fallbackBaseUrl) || "http://localhost:3000";
   let apiKeyMasked = "";
   let webhookSecretMasked = "";
   try {
@@ -48,13 +52,14 @@ function formatConnectionRow(
     credentialSource: "database" as const,
     webhookTokenMasked: maskSecret(conn.webhookToken),
     webhookUrl: `${appUrl}/api/webhooks/pagecrawl/${maskSecret(conn.webhookToken)}`,
+    webhookUrlFull: `${appUrl}/api/webhooks/pagecrawl/${conn.webhookToken}`,
     isActive: conn.isActive,
     lastImportAt: conn.lastImportAt,
     createdAt: conn.createdAt,
   };
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   const authCheck = await requireAdminApi();
   if (!authCheck.ok) return authCheck.response;
 
@@ -69,7 +74,7 @@ export async function GET() {
     .orderBy(asc(schema.pagecrawlConnections.id));
 
   return NextResponse.json({
-    items: rows.map((r) => formatConnectionRow(r.conn, r.ownerEmail)),
+    items: rows.map((r) => formatConnectionRow(r.conn, r.ownerEmail, req.nextUrl.origin)),
   });
 }
 
@@ -110,7 +115,7 @@ export async function POST(req: NextRequest) {
     .returning();
 
   return NextResponse.json(
-    { connection: formatConnectionRow(created, owner.email) },
+    { connection: formatConnectionRow(created, owner.email, req.nextUrl.origin) },
     { status: 201 }
   );
 }

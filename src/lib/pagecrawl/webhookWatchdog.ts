@@ -15,12 +15,52 @@ export function extractSafeHost(urlStr: string): string {
   }
 }
 
-export function getExpectedPublicBaseUrl(): string {
-  return (process.env.PUBLIC_BASE_URL || process.env.APP_URL || "").trim().replace(/\/+$/, "");
+export function getExpectedPublicBaseUrl(fallbackBaseUrl?: string): string {
+  const envUrl = (process.env.PUBLIC_BASE_URL || process.env.APP_URL || "").trim();
+  if (envUrl) return envUrl.replace(/\/+$/, "");
+  return (fallbackBaseUrl || "").trim().replace(/\/+$/, "");
 }
 
-export function getExpectedPublicHost(): string {
-  return extractSafeHost(getExpectedPublicBaseUrl());
+export function getExpectedPublicHost(fallbackBaseUrl?: string): string {
+  return extractSafeHost(getExpectedPublicBaseUrl(fallbackBaseUrl));
+}
+
+  /**
+   * Reconciles a persisted watchdog state row against the current server's expected host
+   * so stale DB state from another environment (e.g. local worker) doesn't hide a host mismatch.
+   */
+  export function reconcileWatchdogStateForHost<
+    T extends {
+      hookExists: boolean;
+      hookHost: string;
+      expectedHost: string;
+      hostMatches: boolean;
+      alerts: WatchdogAlert[] | null;
+    },
+  >(state: T, currentExpectedHost: string): T {
+    const effectiveExpectedHost = currentExpectedHost || state.expectedHost;
+    const effectiveHostMatches = state.hookExists
+      ? Boolean(state.hookHost && effectiveExpectedHost && state.hookHost === effectiveExpectedHost)
+      : state.hostMatches;
+    const filteredAlerts = (state.alerts ?? []).filter((a) => a.code !== "host_mismatch");
+    const effectiveAlerts: WatchdogAlert[] =
+      state.hookExists && effectiveExpectedHost && state.hookHost && !effectiveHostMatches
+        ? [
+          {
+            code: "host_mismatch",
+            severity: "error",
+            message: `Webhook host (${state.hookHost}) does not match current app host (${effectiveExpectedHost}).`,
+          },
+          ...filteredAlerts,
+        ]
+        : filteredAlerts;
+
+  return {
+    ...state,
+    expectedHost: effectiveExpectedHost,
+    hostMatches: effectiveHostMatches,
+    alerts: effectiveAlerts,
+  };
 }
 
 export interface ConnectionWatchdogResult {
@@ -72,10 +112,11 @@ export async function runWebhookWatchdog(options: {
   staleHoursThreshold?: number;
   runCatchup?: boolean;
   triggerSource?: "startup" | "scheduled" | "manual";
+  fallbackBaseUrl?: string;
 } = {}): Promise<WatchdogRunResult> {
   const db = getDb();
   const staleHours = options.staleHoursThreshold ?? Number(process.env.WEBHOOK_STALE_HOURS || "3");
-  const expectedHost = getExpectedPublicHost();
+  const expectedHost = getExpectedPublicHost(options.fallbackBaseUrl);
   const now = new Date();
 
   const conns = await db
@@ -218,7 +259,7 @@ export async function runWebhookWatchdog(options: {
             alerts.push({
               code: "host_mismatch",
               severity: "error",
-              message: `Webhook host (${hookHost}) does not match current PUBLIC_BASE_URL host (${expectedHost}).`,
+              message: `Webhook host (${hookHost}) does not match current app host (${expectedHost}).`,
             });
           }
         }
@@ -427,10 +468,11 @@ export async function sendWebhookTestForConnection(
 
 export async function updateWebhookUrlToCurrentHost(
   connectionId: number,
-  injectedClient?: PageCrawlClient
+  injectedClient?: PageCrawlClient,
+  fallbackBaseUrl?: string
 ): Promise<{ ok: boolean; message: string; host?: string }> {
   const db = getDb();
-  const baseUrl = getExpectedPublicBaseUrl();
+  const baseUrl = getExpectedPublicBaseUrl(fallbackBaseUrl);
   const expectedHost = extractSafeHost(baseUrl);
   if (!baseUrl || !expectedHost) {
     return { ok: false, message: "PUBLIC_BASE_URL or APP_URL is not configured with a valid host." };
@@ -461,7 +503,7 @@ export async function updateWebhookUrlToCurrentHost(
     message: `Updated webhook target host to ${expectedHost} and enabled hook (test: ${testRes.ok ? "ok" : testRes.message}).`,
   });
 
-  await runWebhookWatchdog({ injectedClient, runCatchup: false, triggerSource: "manual" });
+  await runWebhookWatchdog({ injectedClient, runCatchup: false, triggerSource: "manual", fallbackBaseUrl });
 
   return {
     ok: true,

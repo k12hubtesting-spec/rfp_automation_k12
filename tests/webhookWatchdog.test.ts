@@ -88,7 +88,11 @@ vi.mock("@/db", async () => {
   };
 });
 
-import { runWebhookWatchdog } from "@/lib/pagecrawl/webhookWatchdog";
+import {
+  getExpectedPublicBaseUrl,
+  reconcileWatchdogStateForHost,
+  runWebhookWatchdog,
+} from "@/lib/pagecrawl/webhookWatchdog";
 
 function makeFakeClient(overrides: Partial<PageCrawlClient> = {}): PageCrawlClient {
   return {
@@ -204,5 +208,53 @@ describe("PageCrawl Webhook Watchdog", () => {
     const res = await runWebhookWatchdog({ injectedClient: client, triggerSource: "manual" });
     expect(res.anyAlerts).toBe(false);
     expect(res.connections[0].alerts).toEqual([]);
+  });
+
+  it("reconciles stale DB watchdog state against current server expected host", () => {
+    const reconciled = reconcileWatchdogStateForHost(
+      {
+        hookExists: true,
+        hookHost: "adriel-variative-compositely.ngrok-free.dev",
+        expectedHost: "adriel-variative-compositely.ngrok-free.dev",
+        hostMatches: true,
+        alerts: [] as Array<{ code: string; severity: "error" | "warning"; message: string }>,
+      },
+      "rfpautomationk12.vercel.app"
+    );
+    expect(reconciled.expectedHost).toBe("rfpautomationk12.vercel.app");
+    expect(reconciled.hostMatches).toBe(false);
+    expect(reconciled.alerts?.some((a) => a.code === "host_mismatch")).toBe(true);
+
+    const cleared = reconcileWatchdogStateForHost(
+      {
+        hookExists: true,
+        hookHost: "rfpautomationk12.vercel.app",
+        expectedHost: "adriel-variative-compositely.ngrok-free.dev",
+        hostMatches: false,
+        alerts: [{ code: "host_mismatch", severity: "error", message: "old mismatch" }],
+      },
+      "rfpautomationk12.vercel.app"
+    );
+    expect(cleared.expectedHost).toBe("rfpautomationk12.vercel.app");
+    expect(cleared.hostMatches).toBe(true);
+    expect(cleared.alerts).toEqual([]);
+  });
+
+  it("resolves APP_URL without trailing slash and falls back to request origin when unset", () => {
+    const prevPublic = process.env.PUBLIC_BASE_URL;
+    const prevApp = process.env.APP_URL;
+    try {
+      delete process.env.PUBLIC_BASE_URL;
+      process.env.APP_URL = "https://rfpautomationk12.vercel.app/";
+      expect(getExpectedPublicBaseUrl("http://localhost:3000")).toBe("https://rfpautomationk12.vercel.app");
+
+      delete process.env.APP_URL;
+      expect(getExpectedPublicBaseUrl("https://rfpautomationk12.vercel.app/")).toBe("https://rfpautomationk12.vercel.app");
+    } finally {
+      if (prevPublic === undefined) delete process.env.PUBLIC_BASE_URL;
+      else process.env.PUBLIC_BASE_URL = prevPublic;
+      if (prevApp === undefined) delete process.env.APP_URL;
+      else process.env.APP_URL = prevApp;
+    }
   });
 });
