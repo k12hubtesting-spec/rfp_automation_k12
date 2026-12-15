@@ -35,49 +35,48 @@ export async function GET(req: NextRequest) {
   ];
   if (schoolFilter) rcConds.push(ilike(schema.schools.name, `%${schoolFilter}%`));
 
-  const rcRows = await db
-    .select({
-      id: schema.rfpChanges.id,
-      schoolName: schema.schools.name,
-      detectedAt: schema.rfpChanges.detectedAt,
-      changeType: schema.rfpChanges.changeType,
-      rfpId: schema.rfpChanges.rfpId,
-      rfpTitle: schema.rfpChanges.rfpTitle,
-      summary: schema.rfpChanges.summary,
-      oldValue: schema.rfpChanges.oldValue,
-      newValue: schema.rfpChanges.newValue,
-      rawDiff: schema.rfpChanges.rawDiff,
-    })
-    .from(schema.rfpChanges)
-    .innerJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
-    .where(and(...rcConds))
-    .orderBy(isSample ? sql`RANDOM()` : desc(schema.rfpChanges.detectedAt))
-    .limit(isSample ? 12 : 60);
-
-  // Hidden rows from processing_log (filtered_noise, baseline)
   const plConds = [
     eq(schema.schools.isTest, false),
     inArray(schema.processingLog.outcome, ["filtered_noise", "baseline"]),
   ];
   if (schoolFilter) plConds.push(ilike(schema.schools.name, `%${schoolFilter}%`));
 
-  const plRows = await db
-    .select({
-      id: schema.processingLog.id,
-      schoolName: schema.schools.name,
-      processedAt: schema.processingLog.processedAt,
-      outcome: schema.processingLog.outcome,
-      details: schema.processingLog.details,
-      rawBody: schema.webhookEvents.rawBody,
-    })
-    .from(schema.processingLog)
-    .innerJoin(schema.schools, eq(schema.processingLog.schoolId, schema.schools.id))
-    .leftJoin(schema.webhookEvents, eq(schema.processingLog.webhookEventId, schema.webhookEvents.id))
-    .where(and(...plConds))
-    .orderBy(isSample ? sql`RANDOM()` : desc(schema.processingLog.processedAt))
-    .limit(isSample ? 10 : 60);
-
-  const verdicts = await db.select().from(schema.hiddenSampleReviews);
+  const [rcRows, plRows, verdicts] = await Promise.all([
+    db
+      .select({
+        id: schema.rfpChanges.id,
+        schoolName: schema.schools.name,
+        detectedAt: schema.rfpChanges.detectedAt,
+        changeType: schema.rfpChanges.changeType,
+        rfpId: schema.rfpChanges.rfpId,
+        rfpTitle: schema.rfpChanges.rfpTitle,
+        summary: schema.rfpChanges.summary,
+        oldValue: schema.rfpChanges.oldValue,
+        newValue: schema.rfpChanges.newValue,
+        rawDiff: schema.rfpChanges.rawDiff,
+      })
+      .from(schema.rfpChanges)
+      .innerJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
+      .where(and(...rcConds))
+      .orderBy(isSample ? sql`RANDOM()` : desc(schema.rfpChanges.detectedAt))
+      .limit(isSample ? 12 : 60),
+    db
+      .select({
+        id: schema.processingLog.id,
+        schoolName: schema.schools.name,
+        processedAt: schema.processingLog.processedAt,
+        outcome: schema.processingLog.outcome,
+        details: schema.processingLog.details,
+        rawBody: schema.webhookEvents.rawBody,
+      })
+      .from(schema.processingLog)
+      .innerJoin(schema.schools, eq(schema.processingLog.schoolId, schema.schools.id))
+      .leftJoin(schema.webhookEvents, eq(schema.processingLog.webhookEventId, schema.webhookEvents.id))
+      .where(and(...plConds))
+      .orderBy(isSample ? sql`RANDOM()` : desc(schema.processingLog.processedAt))
+      .limit(isSample ? 10 : 60),
+    db.select().from(schema.hiddenSampleReviews),
+  ]);
   const verdictMap = new Map(verdicts.map((v) => [`${v.refKind}:${v.refId}`, v.verdict]));
 
   const items = [

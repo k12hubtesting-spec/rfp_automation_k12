@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { requireMemberOrAdminApi } from "@/lib/api-auth";
@@ -22,13 +22,28 @@ export async function GET(req: NextRequest) {
     .orderBy(desc(schema.possibleDuplicates.similarity))
     .limit(100);
 
+  const rfpIds = Array.from(new Set(pairs.flatMap((p) => [p.rfpIdA, p.rfpIdB])));
+  const agencyIds = Array.from(
+    new Set(pairs.map((p) => p.agencyId).filter((id): id is number => id != null))
+  );
+
+  const [rfpRows, agencyRows] = await Promise.all([
+    rfpIds.length > 0
+      ? db.select().from(schema.rfps).where(inArray(schema.rfps.id, rfpIds))
+      : Promise.resolve([]),
+    agencyIds.length > 0
+      ? db.select().from(schema.agencies).where(inArray(schema.agencies.id, agencyIds))
+      : Promise.resolve([]),
+  ]);
+
+  const rfpMap = new Map(rfpRows.map((r) => [r.id, r]));
+  const agencyMap = new Map(agencyRows.map((a) => [a.id, a]));
+
   const items = [];
   for (const p of pairs) {
-    const [a] = await db.select().from(schema.rfps).where(eq(schema.rfps.id, p.rfpIdA)).limit(1);
-    const [b] = await db.select().from(schema.rfps).where(eq(schema.rfps.id, p.rfpIdB)).limit(1);
-    const [ag] = p.agencyId
-      ? await db.select().from(schema.agencies).where(eq(schema.agencies.id, p.agencyId)).limit(1)
-      : [];
+    const a = rfpMap.get(p.rfpIdA);
+    const b = rfpMap.get(p.rfpIdB);
+    const ag = p.agencyId ? agencyMap.get(p.agencyId) : undefined;
     if (a && b) {
       items.push({
         id: p.id,

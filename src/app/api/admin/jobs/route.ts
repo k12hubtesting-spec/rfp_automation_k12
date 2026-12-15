@@ -26,123 +26,178 @@ export async function GET(req: NextRequest) {
 
   const db = getDb();
 
-  const recentWebhooks = await db
-    .select({
-      id: schema.webhookEvents.id,
-      receivedAt: schema.webhookEvents.receivedAt,
-      dedupeKey: schema.webhookEvents.dedupeKey,
-      processStatus: schema.webhookEvents.processStatus,
-      error: schema.webhookEvents.error,
-    })
-    .from(schema.webhookEvents)
-    .orderBy(desc(schema.webhookEvents.receivedAt))
-    .limit(30);
-
-  const recentLogs = await db
-    .select()
-    .from(schema.processingLog)
-    .orderBy(desc(schema.processingLog.processedAt))
-    .limit(30);
-
-  const [lastReconciliation] = await db
-    .select()
-    .from(schema.jobRuns)
-    .where(eq(schema.jobRuns.jobType, "reconciliation"))
-    .orderBy(desc(schema.jobRuns.startedAt))
-    .limit(1);
-
-  const [lastSheetSync] = await db
-    .select()
-    .from(schema.jobRuns)
-    .where(eq(schema.jobRuns.jobType, "sheet_sync"))
-    .orderBy(desc(schema.jobRuns.startedAt))
-    .limit(1);
-
-  const [lastPoll] = await db
-    .select()
-    .from(schema.jobRuns)
-    .where(eq(schema.jobRuns.jobType, "poll_sync"))
-    .orderBy(desc(schema.jobRuns.startedAt))
-    .limit(1);
-
-  const [lastCatchup] = await db
-    .select()
-    .from(schema.jobRuns)
-    .where(eq(schema.jobRuns.jobType, "catchup_sync"))
-    .orderBy(desc(schema.jobRuns.startedAt))
-    .limit(1);
-
-  const [lastSuccessfulSync] = await db
-    .select()
-    .from(schema.jobRuns)
-    .where(
-      sql`${schema.jobRuns.jobType} IN ('catchup_sync', 'poll_sync', 'reconciliation') AND ${schema.jobRuns.status} = 'completed'`
-    )
-    .orderBy(desc(schema.jobRuns.finishedAt))
-    .limit(1);
-
-  const [newestLedger] = await db
-    .select({ receivedAt: schema.checkLedger.receivedAt })
-    .from(schema.checkLedger)
-    .orderBy(desc(schema.checkLedger.receivedAt))
-    .limit(1);
-
-  const webhookAttempts = await db
-    .select({
-      id: schema.webhookAttempts.id,
-      attemptedAt: schema.webhookAttempts.attemptedAt,
-      connectionId: schema.webhookAttempts.connectionId,
-      connectionName: schema.pagecrawlConnections.name,
-      route: schema.webhookAttempts.route,
-      result: schema.webhookAttempts.result,
-      httpStatus: schema.webhookAttempts.httpStatus,
-      reason: schema.webhookAttempts.reason,
-    })
-    .from(schema.webhookAttempts)
-    .leftJoin(
-      schema.pagecrawlConnections,
-      eq(schema.webhookAttempts.connectionId, schema.pagecrawlConnections.id)
-    )
-    .orderBy(desc(schema.webhookAttempts.attemptedAt))
-    .limit(50);
-
-  const attemptCountRows = await db
-    .select({
-      result: schema.webhookAttempts.result,
-      count: sql<number>`count(*)::int`,
-    })
-    .from(schema.webhookAttempts)
-    .groupBy(schema.webhookAttempts.result);
+  const [
+    recentWebhooks,
+    recentLogs,
+    [lastReconciliation],
+    [lastSheetSync],
+    [lastPoll],
+    [lastCatchup],
+    [lastSuccessfulSync],
+    [newestLedger],
+    webhookAttempts,
+    attemptCountRows,
+    [lastAccepted],
+    [lastRejected],
+    [recentHourStats],
+    datasetStats,
+    limiterStatus,
+    ledgerInvariant,
+    watchdogStates,
+    watchdogLogs,
+    unreadableSchools,
+  ] = await Promise.all([
+    db
+      .select({
+        id: schema.webhookEvents.id,
+        receivedAt: schema.webhookEvents.receivedAt,
+        dedupeKey: schema.webhookEvents.dedupeKey,
+        processStatus: schema.webhookEvents.processStatus,
+        error: schema.webhookEvents.error,
+      })
+      .from(schema.webhookEvents)
+      .orderBy(desc(schema.webhookEvents.receivedAt))
+      .limit(30),
+    db
+      .select()
+      .from(schema.processingLog)
+      .orderBy(desc(schema.processingLog.processedAt))
+      .limit(30),
+    db
+      .select()
+      .from(schema.jobRuns)
+      .where(eq(schema.jobRuns.jobType, "reconciliation"))
+      .orderBy(desc(schema.jobRuns.startedAt))
+      .limit(1),
+    db
+      .select()
+      .from(schema.jobRuns)
+      .where(eq(schema.jobRuns.jobType, "sheet_sync"))
+      .orderBy(desc(schema.jobRuns.startedAt))
+      .limit(1),
+    db
+      .select()
+      .from(schema.jobRuns)
+      .where(eq(schema.jobRuns.jobType, "poll_sync"))
+      .orderBy(desc(schema.jobRuns.startedAt))
+      .limit(1),
+    db
+      .select()
+      .from(schema.jobRuns)
+      .where(eq(schema.jobRuns.jobType, "catchup_sync"))
+      .orderBy(desc(schema.jobRuns.startedAt))
+      .limit(1),
+    db
+      .select()
+      .from(schema.jobRuns)
+      .where(
+        sql`${schema.jobRuns.jobType} IN ('catchup_sync', 'poll_sync', 'reconciliation') AND ${schema.jobRuns.status} = 'completed'`
+      )
+      .orderBy(desc(schema.jobRuns.finishedAt))
+      .limit(1),
+    db
+      .select({ receivedAt: schema.checkLedger.receivedAt })
+      .from(schema.checkLedger)
+      .orderBy(desc(schema.checkLedger.receivedAt))
+      .limit(1),
+    db
+      .select({
+        id: schema.webhookAttempts.id,
+        attemptedAt: schema.webhookAttempts.attemptedAt,
+        connectionId: schema.webhookAttempts.connectionId,
+        connectionName: schema.pagecrawlConnections.name,
+        route: schema.webhookAttempts.route,
+        result: schema.webhookAttempts.result,
+        httpStatus: schema.webhookAttempts.httpStatus,
+        reason: schema.webhookAttempts.reason,
+      })
+      .from(schema.webhookAttempts)
+      .leftJoin(
+        schema.pagecrawlConnections,
+        eq(schema.webhookAttempts.connectionId, schema.pagecrawlConnections.id)
+      )
+      .orderBy(desc(schema.webhookAttempts.attemptedAt))
+      .limit(50),
+    db
+      .select({
+        result: schema.webhookAttempts.result,
+        count: sql<number>`count(*)::int`,
+      })
+      .from(schema.webhookAttempts)
+      .groupBy(schema.webhookAttempts.result),
+    db
+      .select({ receivedAt: schema.webhookEvents.receivedAt })
+      .from(schema.webhookEvents)
+      .orderBy(desc(schema.webhookEvents.receivedAt))
+      .limit(1),
+    db
+      .select({ attemptedAt: schema.webhookAttempts.attemptedAt })
+      .from(schema.webhookAttempts)
+      .where(sql`${schema.webhookAttempts.result} != 'accepted'`)
+      .orderBy(desc(schema.webhookAttempts.attemptedAt))
+      .limit(1),
+    db
+      .select({
+        accepted1h: sql<number>`count(*) filter (where ${schema.webhookAttempts.result} = 'accepted')::int`,
+        rejected1h: sql<number>`count(*) filter (where ${schema.webhookAttempts.result} != 'accepted')::int`,
+      })
+      .from(schema.webhookAttempts)
+      .where(sql`${schema.webhookAttempts.attemptedAt} >= now() - interval '1 hour'`),
+    getDatasetStatsFromDb(),
+    getGeminiLimiterStatus().catch(() => null),
+    checkLedgerInvariants([]).catch(() => null),
+    db
+      .select({
+        connectionId: schema.webhookWatchdogState.connectionId,
+        connectionName: schema.pagecrawlConnections.name,
+        checkedAt: schema.webhookWatchdogState.checkedAt,
+        hookId: schema.webhookWatchdogState.hookId,
+        hookExists: schema.webhookWatchdogState.hookExists,
+        hookActive: schema.webhookWatchdogState.hookActive,
+        hookHost: schema.webhookWatchdogState.hookHost,
+        expectedHost: schema.webhookWatchdogState.expectedHost,
+        hostMatches: schema.webhookWatchdogState.hostMatches,
+        eventsSubscribed: schema.webhookWatchdogState.eventsSubscribed,
+        lastPcStatus: schema.webhookWatchdogState.lastPcStatus,
+        lastAcceptedWebhookAt: schema.webhookWatchdogState.lastAcceptedWebhookAt,
+        lastTestAt: schema.webhookWatchdogState.lastTestAt,
+        lastTestOk: schema.webhookWatchdogState.lastTestOk,
+        lastTestError: schema.webhookWatchdogState.lastTestError,
+        selfHealAttemptedAt: schema.webhookWatchdogState.selfHealAttemptedAt,
+        selfHealResult: schema.webhookWatchdogState.selfHealResult,
+        alerts: schema.webhookWatchdogState.alerts,
+      })
+      .from(schema.webhookWatchdogState)
+      .leftJoin(
+        schema.pagecrawlConnections,
+        eq(schema.webhookWatchdogState.connectionId, schema.pagecrawlConnections.id)
+      )
+      .orderBy(schema.webhookWatchdogState.connectionId),
+    db
+      .select()
+      .from(schema.webhookWatchdogLogs)
+      .orderBy(desc(schema.webhookWatchdogLogs.createdAt))
+      .limit(30),
+    db
+      .select({
+        id: schema.schools.id,
+        name: schema.schools.name,
+        contentState: schema.schools.contentState,
+        contentErrorReason: sql<string>`''`,
+      })
+      .from(schema.schools)
+      .where(
+        sql`${schema.schools.isTest} = false AND (${schema.schools.contentState} = 'unreadable' OR (${schema.schools.isProcurementPage} = true AND NOT EXISTS (SELECT 1 FROM rfps r WHERE r.school_id = ${schema.schools.id} AND r.is_baseline = true)))`
+      )
+      .orderBy(schema.schools.name)
+      .limit(50),
+  ]);
 
   const attemptCounts: Record<string, number> = {};
   for (const r of attemptCountRows) {
     attemptCounts[r.result] = r.count;
   }
 
-  const [lastAccepted] = await db
-    .select({ receivedAt: schema.webhookEvents.receivedAt })
-    .from(schema.webhookEvents)
-    .orderBy(desc(schema.webhookEvents.receivedAt))
-    .limit(1);
-
-  const [lastRejected] = await db
-    .select({ attemptedAt: schema.webhookAttempts.attemptedAt })
-    .from(schema.webhookAttempts)
-    .where(sql`${schema.webhookAttempts.result} != 'accepted'`)
-    .orderBy(desc(schema.webhookAttempts.attemptedAt))
-    .limit(1);
-
-  const [recentHourStats] = await db
-    .select({
-      accepted1h: sql<number>`count(*) filter (where ${schema.webhookAttempts.result} = 'accepted')::int`,
-      rejected1h: sql<number>`count(*) filter (where ${schema.webhookAttempts.result} != 'accepted')::int`,
-    })
-    .from(schema.webhookAttempts)
-    .where(sql`${schema.webhookAttempts.attemptedAt} >= now() - interval '1 hour'`);
-
-  const datasetStats = await getDatasetStatsFromDb();
-  const limiterStatus = await getGeminiLimiterStatus().catch(() => null);
-  const ledgerInvariant = await checkLedgerInvariants([]).catch(() => null);
   const reconSummary = (lastReconciliation?.summary ?? {}) as Record<string, unknown>;
   const coverageAlert =
     Number(reconSummary.coverageUnaccounted ?? 0) > 0 ||
@@ -179,57 +234,9 @@ export async function GET(req: NextRequest) {
   const isLocalConfigured = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(baseUrlRaw);
   const portMismatchWarning = Boolean(isLocalConfigured && configuredUrlPort && configuredUrlPort !== webPort);
 
-  const watchdogStates = await db
-    .select({
-      connectionId: schema.webhookWatchdogState.connectionId,
-      connectionName: schema.pagecrawlConnections.name,
-      checkedAt: schema.webhookWatchdogState.checkedAt,
-      hookId: schema.webhookWatchdogState.hookId,
-      hookExists: schema.webhookWatchdogState.hookExists,
-      hookActive: schema.webhookWatchdogState.hookActive,
-      hookHost: schema.webhookWatchdogState.hookHost,
-      expectedHost: schema.webhookWatchdogState.expectedHost,
-      hostMatches: schema.webhookWatchdogState.hostMatches,
-      eventsSubscribed: schema.webhookWatchdogState.eventsSubscribed,
-      lastPcStatus: schema.webhookWatchdogState.lastPcStatus,
-      lastAcceptedWebhookAt: schema.webhookWatchdogState.lastAcceptedWebhookAt,
-      lastTestAt: schema.webhookWatchdogState.lastTestAt,
-      lastTestOk: schema.webhookWatchdogState.lastTestOk,
-      lastTestError: schema.webhookWatchdogState.lastTestError,
-      selfHealAttemptedAt: schema.webhookWatchdogState.selfHealAttemptedAt,
-      selfHealResult: schema.webhookWatchdogState.selfHealResult,
-      alerts: schema.webhookWatchdogState.alerts,
-    })
-    .from(schema.webhookWatchdogState)
-    .leftJoin(
-      schema.pagecrawlConnections,
-      eq(schema.webhookWatchdogState.connectionId, schema.pagecrawlConnections.id)
-    )
-    .orderBy(schema.webhookWatchdogState.connectionId);
-
   const effectiveWatchdogStates = watchdogStates.map((st) =>
     reconcileWatchdogStateForHost(st, currentExpectedHost)
   );
-
-  const watchdogLogs = await db
-    .select()
-    .from(schema.webhookWatchdogLogs)
-    .orderBy(desc(schema.webhookWatchdogLogs.createdAt))
-    .limit(30);
-
-  const unreadableSchools = await db
-    .select({
-      id: schema.schools.id,
-      name: schema.schools.name,
-      contentState: schema.schools.contentState,
-      contentErrorReason: sql<string>`''`,
-    })
-    .from(schema.schools)
-    .where(
-      sql`${schema.schools.isTest} = false AND (${schema.schools.contentState} = 'unreadable' OR (${schema.schools.isProcurementPage} = true AND NOT EXISTS (SELECT 1 FROM rfps r WHERE r.school_id = ${schema.schools.id} AND r.is_baseline = true)))`
-    )
-    .orderBy(schema.schools.name)
-    .limit(50);
 
   return NextResponse.json({
     recentWebhooks,
@@ -288,37 +295,44 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
   }
 
-  if (parsed.data.action === "replay") {
-    const result = await processWebhookEvent(parsed.data.webhookEventId);
-    return NextResponse.json({ ok: true, result });
+    try {
+      if (parsed.data.action === "replay") {
+        const result = await processWebhookEvent(parsed.data.webhookEventId);
+        return NextResponse.json({ ok: true, result });
+      }
+      if (parsed.data.action === "sheet_sync") {
+        const result = await runSheetSync();
+        return NextResponse.json({ ok: true, result });
+      }
+      if (parsed.data.action === "sync_now") {
+        const result = await runCatchupSync({ jobType: "catchup_sync" });
+        return NextResponse.json({ ok: true, result });
+      }
+      if (parsed.data.action === "check_webhook") {
+        const result = await runWebhookWatchdog({
+          triggerSource: "manual",
+          fallbackBaseUrl: req.nextUrl.origin,
+        });
+        return NextResponse.json({ ok: true, result });
+      }
+      if (parsed.data.action === "send_webhook_test") {
+        const result = await sendWebhookTestForConnection(parsed.data.connectionId);
+        return NextResponse.json({ ok: result.ok, result });
+      }
+      if (parsed.data.action === "update_webhook_url") {
+        const result = await updateWebhookUrlToCurrentHost(
+          parsed.data.connectionId,
+          undefined,
+          req.nextUrl.origin
+        );
+        return NextResponse.json({ ok: result.ok, result });
+      }
+      const result = await runDailyReconciliation();
+      return NextResponse.json({ ok: true, result });
+  } catch (err) {
+      return NextResponse.json(
+        { ok: false, error: err instanceof Error ? err.message : "Job action failed" },
+        { status: 500 }
+      );
+    }
   }
-  if (parsed.data.action === "sheet_sync") {
-    const result = await runSheetSync();
-    return NextResponse.json({ ok: true, result });
-  }
-  if (parsed.data.action === "sync_now") {
-    const result = await runCatchupSync({ jobType: "catchup_sync" });
-    return NextResponse.json({ ok: true, result });
-  }
-  if (parsed.data.action === "check_webhook") {
-    const result = await runWebhookWatchdog({
-      triggerSource: "manual",
-      fallbackBaseUrl: req.nextUrl.origin,
-    });
-    return NextResponse.json({ ok: true, result });
-  }
-  if (parsed.data.action === "send_webhook_test") {
-    const result = await sendWebhookTestForConnection(parsed.data.connectionId);
-    return NextResponse.json({ ok: result.ok, result });
-  }
-  if (parsed.data.action === "update_webhook_url") {
-    const result = await updateWebhookUrlToCurrentHost(
-      parsed.data.connectionId,
-      undefined,
-      req.nextUrl.origin
-    );
-    return NextResponse.json({ ok: result.ok, result });
-  }
-  const result = await runDailyReconciliation();
-  return NextResponse.json({ ok: true, result });
-}

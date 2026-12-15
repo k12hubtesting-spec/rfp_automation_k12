@@ -27,6 +27,8 @@ const ALLOW_LIST = new Set<string>([
   "src/scripts/seed-default-connection.ts", // Legacy page_errors connection backfill
   "src/lib/sources/ingest.ts", // Direct-source job status (direct_sources.last_status), not PageCrawl
   "src/app/admin/page.tsx", // Direct-source job status badge in Admin UI, not PageCrawl
+  "src/components/admin/SourcesTab.tsx", // Direct-source job status badge extracted from Admin UI
+  "src/components/admin/types.ts", // Direct-source job status DTO type extracted from Admin UI
   "src/scripts/db-manage.ts", // spawnSync child process exit status (check.status)
 ]);
 

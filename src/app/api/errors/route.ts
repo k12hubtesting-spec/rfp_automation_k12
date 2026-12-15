@@ -44,11 +44,6 @@ export async function GET(req: NextRequest) {
   const whereClause = and(...conditions);
   const db = getDb();
 
-  const [countRow] = await db
-    .select({ count: sql<number>`count(*)::int` })
-    .from(schema.schools)
-    .where(whereClause);
-
   const baseScopeCond = scopeCond
     ? and(
         eq(schema.schools.isTest, false),
@@ -60,34 +55,39 @@ export async function GET(req: NextRequest) {
         inArray(schema.schools.contentState, ATTENTION_STATES)
       );
 
-  const statusCounts = await db
-    .select({
-      status: schema.schools.contentState,
-      count: sql<number>`count(*)::int`,
-    })
-    .from(schema.schools)
-    .where(baseScopeCond)
-    .groupBy(schema.schools.contentState)
-    .orderBy(desc(sql`count(*)`));
-
-  const items = await db
-    .select({
-      id: schema.schools.id,
-      schoolId: schema.schools.id,
-      schoolName: schema.schools.name,
-      schoolUrl: schema.schools.pageUrl,
-      pagecrawlLink: schema.schools.pagecrawlLink,
-      status: schema.schools.contentState,
-      errorMessage: schema.schools.contentStateReason,
-      firstSeen: schema.schools.createdAt,
-      lastSeen: sql<Date>`COALESCE(${schema.schools.lastContentSeenAt}, ${schema.schools.updatedAt})`,
-      resolvedAt: sql<Date | null>`NULL`,
-    })
-    .from(schema.schools)
-    .where(whereClause)
-    .orderBy(desc(schema.schools.updatedAt), desc(schema.schools.id))
-    .limit(limit)
-    .offset(offset);
+  const [[countRow], statusCounts, items] = await Promise.all([
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.schools)
+      .where(whereClause),
+    db
+      .select({
+        status: schema.schools.contentState,
+        count: sql<number>`count(*)::int`,
+      })
+      .from(schema.schools)
+      .where(baseScopeCond)
+      .groupBy(schema.schools.contentState)
+      .orderBy(desc(sql`count(*)`)),
+    db
+      .select({
+        id: schema.schools.id,
+        schoolId: schema.schools.id,
+        schoolName: schema.schools.name,
+        schoolUrl: schema.schools.pageUrl,
+        pagecrawlLink: schema.schools.pagecrawlLink,
+        status: schema.schools.contentState,
+        errorMessage: schema.schools.contentStateReason,
+        firstSeen: schema.schools.createdAt,
+        lastSeen: sql<Date>`COALESCE(${schema.schools.lastContentSeenAt}, ${schema.schools.updatedAt})`,
+        resolvedAt: sql<Date | null>`NULL`,
+      })
+      .from(schema.schools)
+      .where(whereClause)
+      .orderBy(desc(schema.schools.updatedAt), desc(schema.schools.id))
+      .limit(limit)
+      .offset(offset),
+  ]);
 
   return NextResponse.json({
     items,

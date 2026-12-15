@@ -1,0 +1,354 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { CheckCircle2, Copy, Download, Loader2, Plus } from "lucide-react";
+import { PasswordInput } from "@/components/PasswordInput";
+import { formatIstDate } from "@/lib/formatDate";
+import {
+  type AdminTabActionHelpers,
+  type ConnectionRow,
+  type UserRow,
+  readApiJson,
+} from "./types";
+
+interface ConnectionsTabProps extends AdminTabActionHelpers {
+  connections: ConnectionRow[];
+  users: UserRow[];
+}
+
+export function ConnectionsTab({
+  connections,
+  users,
+  isActionBusy,
+  runAction,
+  setMessage,
+  reload,
+}: ConnectionsTabProps) {
+  const [connName, setConnName] = useState("");
+  const [connOwnerId, setConnOwnerId] = useState("");
+  const [connApiKey, setConnApiKey] = useState("");
+  const [connWorkspaceId, setConnWorkspaceId] = useState("");
+  const [connWebhookSecret, setConnWebhookSecret] = useState("");
+  const [secretDrafts, setSecretDrafts] = useState<Record<number, string>>({});
+  const [workspaces, setWorkspaces] = useState<Array<{ id: string; name: string }>>([]);
+
+  useEffect(() => {
+    if (!connOwnerId && users[0]?.id) {
+      setConnOwnerId(String(users[0].id));
+    }
+  }, [connOwnerId, users]);
+
+  function lookupWorkspaces() {
+    if (!connApiKey.trim()) {
+      setMessage("Enter an API key first to list its workspaces.", true);
+      return;
+    }
+    void runAction("lookup_workspaces", async () => {
+      const res = await fetch("/api/admin/connections/workspaces", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ apiKey: connApiKey.trim() }),
+      });
+      const json = await readApiJson(res);
+      if (!res.ok) {
+        throw new Error(typeof json.error === "string" ? json.error : `HTTP ${res.status}`);
+      }
+      const list = Array.isArray(json.workspaces)
+        ? (json.workspaces as Array<{ id: string; name: string }>)
+        : [];
+      setWorkspaces(list);
+      setMessage(`Found ${list.length} workspace(s).`);
+    });
+  }
+
+  function createConnection(e: React.FormEvent) {
+    e.preventDefault();
+    void runAction("create_connection", async () => {
+      setMessage("");
+      const res = await fetch("/api/admin/connections", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: connName,
+          ownerUserId: Number(connOwnerId),
+          apiKey: connApiKey,
+          workspaceId: connWorkspaceId,
+          webhookSecret: connWebhookSecret,
+        }),
+      });
+      const json = await readApiJson(res);
+      if (!res.ok) {
+        throw new Error(
+          typeof json.error === "string"
+            ? json.error
+            : JSON.stringify(json.error || `HTTP ${res.status}`)
+        );
+      }
+      setConnName("");
+      setConnApiKey("");
+      setConnWorkspaceId("");
+      setConnWebhookSecret("");
+      setMessage(
+        `Created connection "${(json.connection as { name?: string } | undefined)?.name ?? ""}"`
+      );
+      reload();
+    });
+  }
+
+  function updateWebhookSecret(id: number) {
+    const newSecret = (secretDrafts[id] ?? "").trim();
+    if (!newSecret) return;
+    void runAction(`update_secret_${id}`, async () => {
+      setMessage("");
+      const res = await fetch(`/api/admin/connections/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ webhookSecret: newSecret }),
+      });
+      if (res.ok) {
+        setSecretDrafts((prev) => ({ ...prev, [id]: "" }));
+        setMessage(`Updated webhook secret for connection #${id}`);
+        reload();
+      } else {
+        const j = await readApiJson(res);
+        setMessage(
+          typeof j.error === "string"
+            ? j.error
+            : `Failed to update webhook secret for connection #${id}`,
+          true
+        );
+      }
+    });
+  }
+
+  function testConnection(id: number) {
+    void runAction(`test_conn_${id}`, async () => {
+      setMessage("");
+      const res = await fetch(`/api/admin/connections/${id}/test`, { method: "POST" });
+      const json = await readApiJson(res);
+      if (!res.ok || !json.ok) {
+        setMessage(
+          `Connection #${id} failed: ${String(json.error || `HTTP ${res.status}`)}`,
+          true
+        );
+      } else {
+        setMessage(
+          `Connection #${id} OK! PageCrawl returned ${String(json.pageCount ?? 0)} page(s).`
+        );
+      }
+    });
+  }
+
+  function importConnection(id: number) {
+    void runAction(`import_conn_${id}`, async () => {
+      setMessage(`Importing pages for connection #${id}...`);
+      const res = await fetch(`/api/admin/connections/${id}/import`, { method: "POST" });
+      const json = await readApiJson(res);
+      if (!res.ok || !json.ok) {
+        setMessage(`Import failed: ${String(json.error || `HTTP ${res.status}`)}`, true);
+      } else {
+        const summary = (json.summary ?? {}) as Record<string, unknown>;
+        setMessage(
+          `Import complete: ${String(summary.pagesReturned ?? 0)} returned, ${String(summary.newlyAdded ?? 0)} added, ${String(summary.updated ?? 0)} updated, ${String(summary.errors ?? 0)} errors.`
+        );
+      }
+      reload();
+    });
+  }
+
+  return (
+    <div className="space-y-5">
+      <form
+        onSubmit={createConnection}
+        className="bg-white p-4 rounded-xl border border-slate-200 space-y-3"
+      >
+        <div className="font-semibold text-sm text-slate-900">Add PageCrawl Connection</div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <input
+            required
+            value={connName}
+            onChange={(e) => setConnName(e.target.value)}
+            placeholder="Connection Name (e.g. Heet PageCrawl)"
+            className="px-3 py-2 border border-slate-300 rounded-md text-sm"
+          />
+          <select
+            required
+            value={connOwnerId}
+            onChange={(e) => setConnOwnerId(e.target.value)}
+            className="px-3 py-2 border border-slate-300 rounded-md text-sm"
+          >
+            {users.map((u) => (
+              <option key={u.id} value={String(u.id)}>
+                {u.email} ({u.role})
+              </option>
+            ))}
+          </select>
+          <PasswordInput
+            value={connApiKey}
+            onChange={(e) => setConnApiKey(e.target.value)}
+            placeholder="PageCrawl API Key"
+            autoComplete="new-password"
+            className="w-full px-3 py-2 border border-slate-300 rounded-md text-sm"
+          />
+          <div className="flex gap-2">
+            <input
+              value={connWorkspaceId}
+              onChange={(e) => setConnWorkspaceId(e.target.value)}
+              placeholder="Workspace ID (optional)"
+              className="flex-1 px-3 py-2 border border-slate-300 rounded-md text-sm"
+            />
+            <button
+              type="button"
+              disabled={isActionBusy("lookup_workspaces")}
+              onClick={lookupWorkspaces}
+              className="inline-flex items-center gap-1 px-2.5 py-2 text-xs bg-slate-100 hover:bg-slate-200 rounded-md cursor-pointer whitespace-nowrap disabled:opacity-50"
+            >
+              {isActionBusy("lookup_workspaces") && <Loader2 className="w-3 h-3 animate-spin" />}
+              {isActionBusy("lookup_workspaces") ? "Listing..." : "List Workspaces"}
+            </button>
+          </div>
+          <PasswordInput
+            value={connWebhookSecret}
+            onChange={(e) => setConnWebhookSecret(e.target.value)}
+            placeholder="Webhook Signing Secret"
+            autoComplete="new-password"
+            className="w-full px-3 py-2 border border-slate-300 rounded-md text-sm"
+          />
+          <button
+            type="submit"
+            disabled={isActionBusy("create_connection")}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-sm font-medium rounded-md cursor-pointer"
+          >
+            {isActionBusy("create_connection") ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Plus className="w-4 h-4" />
+            )}{" "}
+            {isActionBusy("create_connection") ? "Creating..." : "Create Connection"}
+          </button>
+        </div>
+        {workspaces.length > 0 && (
+          <div className="flex flex-wrap gap-2 text-xs pt-1">
+            {workspaces.map((w) => (
+              <button
+                type="button"
+                key={w.id}
+                onClick={() => setConnWorkspaceId(w.id)}
+                className="px-2 py-1 bg-sky-50 border border-sky-200 text-sky-800 rounded cursor-pointer"
+              >
+                {w.name} ({w.id})
+              </button>
+            ))}
+          </div>
+        )}
+      </form>
+
+      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+        <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <span className="font-semibold text-sm">
+            Configured Connections ({connections.length})
+          </span>
+          <span className="text-xs text-slate-500">
+            Runtime credentials are read from these database connections (default was seeded once from .env).
+          </span>
+        </div>
+        <div className="divide-y divide-slate-200">
+          {connections.map((c) => (
+            <div key={c.id} className="p-4 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-semibold text-slate-900">{c.name}</span>{" "}
+                  <span className="text-xs text-slate-500">
+                    — Owner: {c.ownerEmail} | Workspace: {c.workspaceId || "default"} | Source:{" "}
+                    {c.credentialSource ?? "database"}
+                  </span>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    disabled={isActionBusy(`test_conn_${c.id}`)}
+                    onClick={() => testConnection(c.id)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs bg-slate-100 hover:bg-slate-200 disabled:opacity-50 rounded cursor-pointer"
+                  >
+                    {isActionBusy(`test_conn_${c.id}`) ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    )}{" "}
+                    {isActionBusy(`test_conn_${c.id}`) ? "Testing..." : "Test Connection"}
+                  </button>
+                  <button
+                    disabled={isActionBusy(`import_conn_${c.id}`)}
+                    onClick={() => importConnection(c.id)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white rounded cursor-pointer"
+                  >
+                    {isActionBusy(`import_conn_${c.id}`) ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Download className="w-3.5 h-3.5" />
+                    )}{" "}
+                    {isActionBusy(`import_conn_${c.id}`) ? "Importing..." : "Import Pages"}
+                  </button>
+                </div>
+              </div>
+              <div className="text-xs text-slate-600 flex flex-wrap gap-4">
+                <span>API Key: {c.apiKeyMasked || "not set"}</span>
+                <span>
+                  Webhook Secret: {c.webhookSecretMasked || "not set"} (Last updated:{" "}
+                  {c.webhookSecretUpdatedAt
+                    ? formatIstDate(c.webhookSecretUpdatedAt)
+                    : "seeded / initial"}
+                  )
+                </span>
+                <span>Last Import: {formatIstDate(c.lastImportAt)}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <PasswordInput
+                  value={secretDrafts[c.id] ?? ""}
+                  onChange={(e) =>
+                    setSecretDrafts((prev) => ({ ...prev, [c.id]: e.target.value }))
+                  }
+                  placeholder="Enter new webhook signing secret"
+                  autoComplete="new-password"
+                  wrapperClassName="w-72"
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded text-xs"
+                />
+                <button
+                  type="button"
+                  disabled={
+                    isActionBusy(`update_secret_${c.id}`) || !(secretDrafts[c.id] ?? "").trim()
+                  }
+                  onClick={() => updateWebhookSecret(c.id)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-800 text-white rounded text-xs disabled:opacity-40 cursor-pointer"
+                >
+                  {isActionBusy(`update_secret_${c.id}`) && (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  )}
+                  {isActionBusy(`update_secret_${c.id}`) ? "Updating..." : "Update Webhook Secret"}
+                </button>
+              </div>
+              <div className="flex items-center gap-2 text-xs bg-slate-50 p-2 rounded border border-slate-200">
+                <span className="text-slate-500 shrink-0">Webhook URL:</span>
+                <code className="text-slate-800 truncate flex-1">{c.webhookUrl}</code>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const targetUrl = c.webhookUrlFull || c.webhookUrl;
+                    try {
+                      await navigator.clipboard.writeText(targetUrl);
+                      setMessage("Webhook URL copied to clipboard.");
+                    } catch {
+                      setMessage("Failed to copy webhook URL.", true);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 bg-white border border-slate-300 rounded cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" /> Copy
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

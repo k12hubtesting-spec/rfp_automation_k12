@@ -11,6 +11,7 @@ import {
   isLocalhostBaseUrl,
   isSheetAssignWriteEnabled,
   reassignRfpAssignment,
+  sanitizeSheetError,
 } from "@/lib/sheets/assign";
 
 function getIstDaysAgoIso(daysAgo: number): string {
@@ -25,50 +26,56 @@ export async function GET(req: NextRequest) {
   await ensureAssignmentDefaults();
   const db = getDb();
 
-  const [settings] = await db
-    .select()
-    .from(schema.assignmentSettings)
-    .where(eq(schema.assignmentSettings.id, 1))
-    .limit(1);
-
-  const assignees = await db
-    .select({
-      id: schema.assignmentAssignees.id,
-      name: schema.assignmentAssignees.name,
-      tabName: schema.assignmentAssignees.tabName,
-      userId: schema.assignmentAssignees.userId,
-      userEmail: schema.users.email,
-      sortOrder: schema.assignmentAssignees.sortOrder,
-      isActive: schema.assignmentAssignees.isActive,
-    })
-    .from(schema.assignmentAssignees)
-    .leftJoin(schema.users, eq(schema.assignmentAssignees.userId, schema.users.id))
-    .orderBy(asc(schema.assignmentAssignees.sortOrder), asc(schema.assignmentAssignees.id));
-
-  const adminUsers = await db
-    .select({ id: schema.users.id, email: schema.users.email })
-    .from(schema.users)
-    .where(and(eq(schema.users.role, "admin"), eq(schema.users.isActive, true)))
-    .orderBy(asc(schema.users.email));
-
   const todayIst = getTodayIstIso();
   const weekAgoIst = getIstDaysAgoIso(6);
 
-  const allAssignments = await db
-    .select()
-    .from(schema.rfpAssignments)
-    .where(eq(schema.rfpAssignments.isTest, false))
-    .orderBy(desc(schema.rfpAssignments.assignedAt), desc(schema.rfpAssignments.id))
-    .limit(200);
-
-  const countRows = await db
-    .select({
-      assigneeId: schema.rfpAssignments.assigneeId,
-      status: schema.rfpAssignments.status,
-      assignedDateIst: schema.rfpAssignments.assignedDateIst,
-    })
-    .from(schema.rfpAssignments)
-    .where(eq(schema.rfpAssignments.isTest, false));
+  const [
+    [settings],
+    assignees,
+    adminUsers,
+    allAssignments,
+    countRows,
+    effectiveWritesEnabled,
+  ] = await Promise.all([
+    db
+      .select()
+      .from(schema.assignmentSettings)
+      .where(eq(schema.assignmentSettings.id, 1))
+      .limit(1),
+    db
+      .select({
+        id: schema.assignmentAssignees.id,
+        name: schema.assignmentAssignees.name,
+        tabName: schema.assignmentAssignees.tabName,
+        userId: schema.assignmentAssignees.userId,
+        userEmail: schema.users.email,
+        sortOrder: schema.assignmentAssignees.sortOrder,
+        isActive: schema.assignmentAssignees.isActive,
+      })
+      .from(schema.assignmentAssignees)
+      .leftJoin(schema.users, eq(schema.assignmentAssignees.userId, schema.users.id))
+      .orderBy(asc(schema.assignmentAssignees.sortOrder), asc(schema.assignmentAssignees.id)),
+    db
+      .select({ id: schema.users.id, email: schema.users.email })
+      .from(schema.users)
+      .where(and(eq(schema.users.role, "admin"), eq(schema.users.isActive, true)))
+      .orderBy(asc(schema.users.email)),
+    db
+      .select()
+      .from(schema.rfpAssignments)
+      .where(eq(schema.rfpAssignments.isTest, false))
+      .orderBy(desc(schema.rfpAssignments.assignedAt), desc(schema.rfpAssignments.id))
+      .limit(200),
+    db
+      .select({
+        assigneeId: schema.rfpAssignments.assigneeId,
+        status: schema.rfpAssignments.status,
+        assignedDateIst: schema.rfpAssignments.assignedDateIst,
+      })
+      .from(schema.rfpAssignments)
+      .where(eq(schema.rfpAssignments.isTest, false)),
+    isSheetAssignWriteEnabled(),
+  ]);
 
   const statusCounts = {
     pendingWrite: 0,
@@ -106,8 +113,6 @@ export async function GET(req: NextRequest) {
     const nextIdx = lastIdx >= 0 ? (lastIdx + 1) % activeAssignees.length : 0;
     nextAssigneeName = activeAssignees[nextIdx]?.name ?? null;
   }
-
-  const effectiveWritesEnabled = await isSheetAssignWriteEnabled();
 
   return NextResponse.json({
     settings: {
@@ -264,24 +269,50 @@ export async function POST(req: NextRequest) {
 
   const data = parsed.data;
   if (data.action === "retry_failed") {
-    const res = await flushPendingAssignmentsToSheet({ includeFailed: true });
-    return NextResponse.json(res);
-  }
-  if (data.action === "flush_pending") {
-    const res = await flushPendingAssignmentsToSheet({ includeFailed: false });
-    return NextResponse.json(res);
-  }
-  if (data.action === "reassign") {
     try {
-      const created = await reassignRfpAssignment(data.assignmentId, data.targetAssigneeId);
-      const flush = await flushPendingAssignmentsToSheet({ includeFailed: false });
-      return NextResponse.json({ assignment: created, flush });
+      const res = await flushPendingAssignmentsToSheet({ includeFailed: true });
+      return NextResponse.json(res);
     } catch (err) {
       return NextResponse.json(
-        { error: err instanceof Error ? err.message : "Reassign failed" },
+        { error: sanitizeSheetError(err) },
+        { status: 500 }
+      );
+    }
+  }
+  if (data.action === "flush_pending") {
+    try {
+      const res = await flushPendingAssignmentsToSheet({ includeFailed: false });
+      return NextResponse.json(res);
+    } catch (err) {
+      return NextResponse.json(
+        { error: sanitizeSheetError(err) },
+        { status: 500 }
+      );
+    }
+  }
+  if (data.action === "reassign") {
+    let created: typeof schema.rfpAssignments.$inferSelect;
+    try {
+      created = await reassignRfpAssignment(data.assignmentId, data.targetAssigneeId);
+    } catch (err) {
+      return NextResponse.json(
+        { error: sanitizeSheetError(err) },
         { status: 400 }
       );
     }
+    let flush;
+    try {
+      flush = await flushPendingAssignmentsToSheet({ includeFailed: false });
+    } catch (err) {
+      flush = {
+        skipped: false,
+        written: 0,
+        failed: 1,
+        positions: [],
+        errors: [{ tabName: created.tabName, error: sanitizeSheetError(err) }],
+      };
+    }
+    return NextResponse.json({ assignment: created, flush });
   }
 
   return NextResponse.json({ error: "Unsupported action" }, { status: 400 });

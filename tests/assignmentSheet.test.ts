@@ -827,6 +827,12 @@ describe("Assignment Sheet Engine & Rules", () => {
       process.env.GOOGLE_SERVICE_ACCOUNT_JSON = "";
       expect(loadGoogleServiceAccountCredentials()?.clientEmail).toBe("svc@example.iam.gserviceaccount.com");
 
+      // 4b. Quoted JSON & escaped \\n in private_key via GOOGLE_SERVICE_ACCOUNT_FILE
+      process.env.GOOGLE_SERVICE_ACCOUNT_FILE = `'${fakeCreds.replace("\\n", "\\\\n")}'`;
+      const loadedQuoted = loadGoogleServiceAccountCredentials();
+      expect(loadedQuoted?.clientEmail).toBe("svc@example.iam.gserviceaccount.com");
+      expect(String(loadedQuoted?.credentials.private_key)).toContain("\n");
+
       // 5. Missing file does not leak path
       const missingSecretPath = path.join(tmpDir, "does-not-exist-secret.json");
       process.env.GOOGLE_SERVICE_ACCOUNT_FILE = missingSecretPath;

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { requireAdminApi, requireMemberOrAdminApi } from "@/lib/api-auth";
@@ -16,21 +16,22 @@ export async function GET(req: NextRequest) {
   if (!authCheck.ok) return authCheck.response;
 
   const db = getDb();
-  const [counts] = await db
-    .select({
-      pending: sql<number>`count(*) FILTER (WHERE process_status = 'pending')::int`,
-      processing: sql<number>`count(*) FILTER (WHERE process_status = 'processing')::int`,
-      done: sql<number>`count(*) FILTER (WHERE process_status = 'processed')::int`,
-      failed: sql<number>`count(*) FILTER (WHERE process_status = 'failed')::int`,
-      paused: sql<number>`count(*) FILTER (WHERE process_status = 'paused_quota')::int`,
-    })
-    .from(schema.webhookEvents);
-
-  const [ctrl] = await db
-    .select()
-    .from(schema.workerControl)
-    .where(eq(schema.workerControl.id, 1))
-    .limit(1);
+  const [[counts], [ctrl]] = await Promise.all([
+    db
+      .select({
+        pending: sql<number>`count(*) FILTER (WHERE process_status = 'pending')::int`,
+        processing: sql<number>`count(*) FILTER (WHERE process_status = 'processing')::int`,
+        done: sql<number>`count(*) FILTER (WHERE process_status = 'processed')::int`,
+        failed: sql<number>`count(*) FILTER (WHERE process_status = 'failed')::int`,
+        paused: sql<number>`count(*) FILTER (WHERE process_status = 'paused_quota')::int`,
+      })
+      .from(schema.webhookEvents),
+    db
+      .select()
+      .from(schema.workerControl)
+      .where(eq(schema.workerControl.id, 1))
+      .limit(1),
+  ]);
 
   const activeModel = getActiveClassifierModel();
   const bucketKey = getQuotaBucketKey(activeModel);
@@ -85,29 +86,32 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, isPaused: true });
   }
 
-  await db
-    .insert(schema.workerControl)
-    .values({ id: 1, isPaused: false, pausedUntil: null, pauseReason: "", updatedAt: now })
-    .onConflictDoUpdate({
-      target: schema.workerControl.id,
-      set: { isPaused: false, pausedUntil: null, pauseReason: "", updatedAt: now },
-    });
-
-  // Re-enqueue any paused_quota events immediately
-  const pausedEvents = await db
-    .select({ id: schema.webhookEvents.id })
-    .from(schema.webhookEvents)
-    .where(eq(schema.webhookEvents.processStatus, "paused_quota"));
+  const [, pausedEvents] = await Promise.all([
+    db
+      .insert(schema.workerControl)
+      .values({ id: 1, isPaused: false, pausedUntil: null, pauseReason: "", updatedAt: now })
+      .onConflictDoUpdate({
+        target: schema.workerControl.id,
+        set: { isPaused: false, pausedUntil: null, pauseReason: "", updatedAt: now },
+      }),
+    db
+      .select({ id: schema.webhookEvents.id })
+      .from(schema.webhookEvents)
+      .where(eq(schema.webhookEvents.processStatus, "paused_quota")),
+  ]);
 
   if (pausedEvents.length > 0) {
     const boss = await getBoss();
-    for (const ev of pausedEvents) {
-      await db
-        .update(schema.webhookEvents)
-        .set({ processStatus: "pending" })
-        .where(eq(schema.webhookEvents.id, ev.id));
-      await boss.send(QUEUE_NAMES.PROCESS_WEBHOOK, { webhookEventId: ev.id }, { priority: 50 });
-    }
+    const pausedIds = pausedEvents.map((ev) => ev.id);
+    await db
+      .update(schema.webhookEvents)
+      .set({ processStatus: "pending" })
+      .where(inArray(schema.webhookEvents.id, pausedIds));
+    await Promise.all(
+      pausedIds.map((id) =>
+        boss.send(QUEUE_NAMES.PROCESS_WEBHOOK, { webhookEventId: id }, { priority: 50 })
+      )
+    );
   }
 
   return NextResponse.json({ ok: true, isPaused: false, resumedEvents: pausedEvents.length });

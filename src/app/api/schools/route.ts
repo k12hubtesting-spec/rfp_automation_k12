@@ -38,31 +38,32 @@ export async function GET(req: NextRequest) {
   const whereClause = and(...conditions);
   const db = getDb();
 
-  const [countRow] = await db
-    .select({ count: sql<number>`count(*)::int` })
-    .from(schema.schools)
-    .where(whereClause);
-
-  const items = await db
-    .select({
-      id: schema.schools.id,
-      name: schema.schools.name,
-      pageUrl: schema.schools.pageUrl,
-      pagecrawlPageId: schema.schools.pagecrawlPageId,
-      pagecrawlLink: schema.schools.pagecrawlLink,
-      labels: schema.schools.labels,
-      contentState: schema.schools.contentState,
-      contentStateReason: schema.schools.contentStateReason,
-      lastContentSeenAt: schema.schools.lastContentSeenAt,
-      changeCount: sql<number>`(SELECT count(*)::int FROM rfp_changes WHERE rfp_changes.school_id = schools.id AND (rfp_changes.change_type = 'new_rfp' OR rfp_changes.needs_review = true))`,
-      rfpCount: sql<number>`(SELECT count(*)::int FROM rfps WHERE rfps.school_id = schools.id)`,
-      latestChangeAt: sql<string | null>`(SELECT max(detected_at) FROM rfp_changes WHERE rfp_changes.school_id = schools.id AND (rfp_changes.change_type = 'new_rfp' OR rfp_changes.needs_review = true))`,
-    })
-    .from(schema.schools)
-    .where(whereClause)
-    .orderBy(asc(schema.schools.name))
-    .limit(limit)
-    .offset(offset);
+  const [[countRow], items] = await Promise.all([
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.schools)
+      .where(whereClause),
+    db
+      .select({
+        id: schema.schools.id,
+        name: schema.schools.name,
+        pageUrl: schema.schools.pageUrl,
+        pagecrawlPageId: schema.schools.pagecrawlPageId,
+        pagecrawlLink: schema.schools.pagecrawlLink,
+        labels: schema.schools.labels,
+        contentState: schema.schools.contentState,
+        contentStateReason: schema.schools.contentStateReason,
+        lastContentSeenAt: schema.schools.lastContentSeenAt,
+        changeCount: sql<number>`(SELECT count(*)::int FROM rfp_changes WHERE rfp_changes.school_id = schools.id AND (rfp_changes.change_type = 'new_rfp' OR rfp_changes.needs_review = true))`,
+        rfpCount: sql<number>`(SELECT count(*)::int FROM rfps WHERE rfps.school_id = schools.id)`,
+        latestChangeAt: sql<string | null>`(SELECT max(detected_at) FROM rfp_changes WHERE rfp_changes.school_id = schools.id AND (rfp_changes.change_type = 'new_rfp' OR rfp_changes.needs_review = true))`,
+      })
+      .from(schema.schools)
+      .where(whereClause)
+      .orderBy(asc(schema.schools.name))
+      .limit(limit)
+      .offset(offset),
+  ]);
 
   return NextResponse.json({
     items,

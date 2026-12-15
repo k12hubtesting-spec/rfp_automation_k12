@@ -5,9 +5,20 @@ export interface LoadedGoogleCredentials {
   clientEmail: string;
 }
 
+function stripOuterQuotes(val: string): string {
+  if (
+    (val.startsWith("'") && val.endsWith("'") && val.length >= 2) ||
+    (val.startsWith('"') && val.endsWith('"') && val.length >= 2)
+  ) {
+    return val.slice(1, -1).trim();
+  }
+  return val;
+}
+
 function readCredentialSource(rawValue: string, sourceLabel: string): string {
-  if (rawValue.startsWith("{")) {
-    return rawValue;
+  const unquoted = stripOuterQuotes(rawValue);
+  if (unquoted.startsWith("{")) {
+    return unquoted;
   }
   if (!fs.existsSync(rawValue)) {
     throw new Error(`${sourceLabel} is missing or unreadable`);
@@ -42,19 +53,29 @@ export function loadGoogleServiceAccountCredentials(): LoadedGoogleCredentials |
 
   let parsed: Record<string, unknown>;
   try {
-    parsed = JSON.parse(rawJson) as Record<string, unknown>;
+    const first = JSON.parse(rawJson) as unknown;
+    if (typeof first === "string" && first.trim().startsWith("{")) {
+      parsed = JSON.parse(first) as Record<string, unknown>;
+    } else if (first && typeof first === "object" && !Array.isArray(first)) {
+      parsed = first as Record<string, unknown>;
+    } else {
+      throw new Error("Unexpected JSON root");
+    }
   } catch {
     throw new Error(`${sourceLabel} does not contain valid JSON`);
   }
 
   const clientEmail = typeof parsed.client_email === "string" ? parsed.client_email.trim() : "";
-  const privateKey = typeof parsed.private_key === "string" ? parsed.private_key.trim() : "";
+  const rawPrivateKey = typeof parsed.private_key === "string" ? parsed.private_key.trim() : "";
+  const privateKey = rawPrivateKey.includes("\\n")
+    ? rawPrivateKey.replace(/\\n/g, "\n")
+    : rawPrivateKey;
   if (!clientEmail || !privateKey) {
     throw new Error(`${sourceLabel} is missing required client_email or private_key fields`);
   }
 
   return {
-    credentials: parsed,
+    credentials: { ...parsed, private_key: privateKey },
     clientEmail,
   };
 }

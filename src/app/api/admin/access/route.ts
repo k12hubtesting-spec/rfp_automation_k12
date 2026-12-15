@@ -18,13 +18,15 @@ export async function GET(req: NextRequest) {
   const authCheck = await requireAdminApi();
   if (!authCheck.ok) return authCheck.response;
 
-  const policy = await getAccessPolicy();
   const db = getDb();
-  const history = await db
-    .select()
-    .from(schema.accessPolicyHistory)
-    .orderBy(desc(schema.accessPolicyHistory.createdAt))
-    .limit(30);
+  const [policy, history] = await Promise.all([
+    getAccessPolicy(),
+    db
+      .select()
+      .from(schema.accessPolicyHistory)
+      .orderBy(desc(schema.accessPolicyHistory.createdAt))
+      .limit(30),
+  ]);
 
   const previewAsMember = req.cookies.get(PREVIEW_MEMBER_COOKIE)?.value === "1";
 
