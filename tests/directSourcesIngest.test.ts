@@ -317,7 +317,7 @@ describe("Source Sync Document Backfill & Non-Education Fetching", () => {
     expect(state.rfpChanges[0].changeType).toBe("documents_added");
     expect(state.rfpChanges[0].oldValue).toBe("1 docs");
     expect(state.rfpChanges[0].newValue).toBe("2 docs");
-    expect(triggerMock).toHaveBeenCalledTimes(1);
+    expect(triggerMock).not.toHaveBeenCalled();
   });
 
   it("extractLinksFromMarkdown pulls PDF links and detail URLs when html_difference is empty", () => {

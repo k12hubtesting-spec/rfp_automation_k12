@@ -1042,4 +1042,74 @@ describe("Assignment Sheet Engine & Rules", () => {
     expect(mock.tabs.vansh[1]?.[4]).toBe("Needs Review Confirmed By Vansh");
     expect(mock.tabs.daksh[1]?.[4]).toBe("Auto Rotated Item");
   });
+
+  it("does not create a duplicate Sheet entry for documents_added while still writing addendum updates", async () => {
+    mem.changes.push(
+      {
+        id: 20,
+        connectionId: 1,
+        schoolId: 10,
+        agencyId: 100,
+        agencyName: "Fayetteville Tech CC",
+        changeType: "new_rfp",
+        needsReview: false,
+        rfpTitle: "Funeral Services",
+        rfpId: "96-2702",
+        dueDate: "01/20/2027",
+        dueDateParsed: "2027-01-20",
+        summary: "New RFP",
+        rfpRowId: null,
+        detectedAt: new Date("2026-12-14T10:00:00Z"),
+      },
+      {
+        id: 21,
+        connectionId: 1,
+        schoolId: 10,
+        agencyId: 100,
+        agencyName: "Fayetteville Tech CC",
+        changeType: "documents_added",
+        needsReview: false,
+        rfpTitle: "Funeral Services",
+        rfpId: "96-2702",
+        dueDate: "01/20/2027",
+        dueDateParsed: "2027-01-20",
+        oldValue: "1 docs",
+        newValue: "2 docs",
+        summary: "documents added",
+        rfpRowId: null,
+        detectedAt: new Date("2026-12-14T10:05:00Z"),
+      },
+      {
+        id: 22,
+        connectionId: 1,
+        schoolId: 10,
+        agencyId: 100,
+        agencyName: "Fayetteville Tech CC",
+        changeType: "addendum",
+        needsReview: false,
+        rfpTitle: "Funeral Services",
+        rfpId: "96-2702",
+        dueDate: "01/20/2027",
+        dueDateParsed: "2027-01-20",
+        oldValue: "",
+        newValue: "Addendum No. 1",
+        summary: "Addendum posted",
+        rfpRowId: null,
+        detectedAt: new Date("2026-12-14T10:10:00Z"),
+      }
+    );
+
+    const rInit = await assignRfpChangeIfEligible({ rfpChangeId: 20 });
+    expect(rInit.assigned).toBe(true);
+    expect(rInit.assignment?.assigneeName).toBe("daksh");
+
+    const rDocs = await assignRfpChangeIfEligible({ rfpChangeId: 21 });
+    expect(rDocs.assigned).toBe(false);
+    expect(rDocs.reason).toBe("not_assignable_type:documents_added");
+
+    const rAddendum = await assignRfpChangeIfEligible({ rfpChangeId: 22 });
+    expect(rAddendum.assigned).toBe(true);
+    expect(rAddendum.assignment?.assigneeName).toBe("daksh");
+    expect(rAddendum.assignment?.assignmentKind).toBe("update");
+  });
 });

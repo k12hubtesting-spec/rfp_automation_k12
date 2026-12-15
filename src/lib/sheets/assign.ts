@@ -250,7 +250,9 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
   const { change, school, rfp } = row;
   if (school?.isTest) return { assigned: false, reason: "test_data" };
   const isNew = change.changeType === "new_rfp";
-  const isUpdate = isShownUpdateType(change.changeType);
+  // Do not create separate Sheet entries for documents_added; attach docs on the RFP while
+  // still notifying the assignee on real updates like due_date_changed or addendum.
+  const isUpdate = isShownUpdateType(change.changeType) && change.changeType !== "documents_added";
   if (!isNew && !isUpdate) return { assigned: false, reason: `not_assignable_type:${change.changeType}` };
   if (change.needsReview) return { assigned: false, reason: "needs_review" };
 

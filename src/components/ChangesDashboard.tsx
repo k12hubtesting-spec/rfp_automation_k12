@@ -370,7 +370,7 @@ export function ChangesDashboard({
           <StatCard label="New RFPs This Week" value={stats.newRfpsThisWeek} />
           <Link href="/needs-review" className="block">
             <StatCard
-              label="Needing Review"
+              label="Needing Review Today"
               value={stats.needsReviewCount}
               highlight={stats.needsReviewCount > 0}
               interactive

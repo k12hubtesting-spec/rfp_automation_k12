@@ -389,7 +389,30 @@ export async function ingestSourceListings(
         );
     }
 
-    if (insertedUpdate[0] && (changeType === "due_date_changed" || changeType === "documents_added")) {
+    if (docsChanged) {
+      const docUrls = mergedDocs.map((d) => d.url);
+      const existingNewChanges = await db
+        .select({ id: schema.rfpChanges.id, rfpDetails: schema.rfpChanges.rfpDetails })
+        .from(schema.rfpChanges)
+        .where(
+          and(
+            eq(schema.rfpChanges.rfpRowId, existing.id),
+            eq(schema.rfpChanges.changeType, "new_rfp")
+          )
+        );
+      for (const ch of existingNewChanges) {
+        await db
+          .update(schema.rfpChanges)
+          .set({
+            linksUnavailable: false,
+            rfpDetails: { ...(ch.rfpDetails ?? {}), documents: docUrls },
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.rfpChanges.id, ch.id));
+      }
+    }
+
+    if (insertedUpdate[0] && changeType === "due_date_changed") {
       await triggerAssignmentForChanges([insertedUpdate[0].id], { respectStartFrom: true }).catch(
         () => {}
       );
