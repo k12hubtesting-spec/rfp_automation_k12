@@ -284,8 +284,6 @@ export type AdminTab =
   | "connections"
   | "sources"
   | "mailboxes"
-  | "duplicates"
-  | "hidden"
   | "assignments"
   | "users"
   | "access"

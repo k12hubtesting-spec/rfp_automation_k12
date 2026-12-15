@@ -8,8 +8,6 @@ import { useToast } from "@/components/Toaster";
 import { AccessTab } from "@/components/admin/AccessTab";
 import { AssignmentsTab } from "@/components/admin/AssignmentsTab";
 import { ConnectionsTab } from "@/components/admin/ConnectionsTab";
-import { DuplicatesTab } from "@/components/admin/DuplicatesTab";
-import { HiddenTab } from "@/components/admin/HiddenTab";
 import { JobsTab } from "@/components/admin/JobsTab";
 import { MailboxesTab } from "@/components/admin/MailboxesTab";
 import { SourcesTab } from "@/components/admin/SourcesTab";
@@ -21,9 +19,7 @@ import {
   type AdminTab,
   type AssignmentsAdminData,
   type ConnectionRow,
-  type DuplicatePairRow,
   type EmailSourceRow,
-  type HiddenItemRow,
   type QueueProgressData,
   type SourceRow,
   type UserRow,
@@ -57,8 +53,6 @@ export default function AdminStatusPage() {
   const [connections, setConnections] = useState<ConnectionRow[]>([]);
   const [sources, setSources] = useState<SourceRow[]>([]);
   const [emailSources, setEmailSources] = useState<EmailSourceRow[]>([]);
-  const [duplicates, setDuplicates] = useState<DuplicatePairRow[]>([]);
-  const [hiddenItems, setHiddenItems] = useState<HiddenItemRow[]>([]);
   const [queueStatus, setQueueStatus] = useState<QueueProgressData | null>(null);
   const [jobs, setJobs] = useState<AdminJobsData | null>(null);
 
@@ -67,14 +61,23 @@ export default function AdminStatusPage() {
   const connectionsCountRef = useRef(0);
 
   const setMessage = useCallback(
-    (msg: string, forceError = false) => {
+    (msg: string, forceError?: boolean) => {
       setMessageState(msg);
       if (!msg) return;
       const preview = msg.length > 140 ? `${msg.slice(0, 140)}...` : msg;
-      if (
-        forceError ||
-        /fail|error|unauthorized|invalid|blocked|missing|unreadable|denied|permission/i.test(msg)
-      ) {
+      const sanitizedForCheck = msg.replace(
+        /(?:\b(?:failed|errors?)\s*[:=]\s*0\b|\b0\s+(?:errors?|failed)\b)/gi,
+        ""
+      );
+      const isError =
+        forceError === true
+          ? true
+          : forceError === false
+            ? false
+            : /fail|error|unauthorized|invalid|blocked|missing|unreadable|denied|permission/i.test(
+              sanitizedForCheck
+            );
+      if (isError) {
         toast.error(preview);
       } else {
         toast.success(preview);
@@ -104,141 +107,132 @@ export default function AdminStatusPage() {
   );
 
   const loadTab = useCallback(
-        async (targetTab: AdminTab, force = false, silent = false) => {
-          if (!user.loaded) return;
-          if (!force && loadedTabsRef.current.has(targetTab)) return;
-          loadedTabsRef.current.add(targetTab);
-          if (silent) {
-            setRefreshingTab(true);
-          } else {
-            setTabLoading(true);
+    async (targetTab: AdminTab, force = false, silent = false) => {
+      if (!user.loaded) return;
+      if (!force && loadedTabsRef.current.has(targetTab)) return;
+      loadedTabsRef.current.add(targetTab);
+      if (silent) {
+        setRefreshingTab(true);
+      } else {
+        setTabLoading(true);
+      }
+
+      try {
+        if (targetTab === "jobs") {
+          const [jRes, qRes] = await Promise.all([
+            fetch("/api/admin/jobs", { cache: "no-store" }),
+            fetch("/api/admin/queue", { cache: "no-store" }),
+          ]);
+          if (jRes.ok) setJobs(await jRes.json());
+          if (qRes.ok) setQueueStatus(await qRes.json());
+          return;
+        }
+
+        if (targetTab === "connections" && isAdmin) {
+          const needUsers = usersCountRef.current === 0;
+          const [cRes, uRes] = await Promise.all([
+            fetch("/api/admin/connections", { cache: "no-store" }),
+            needUsers ? fetch("/api/admin/users", { cache: "no-store" }) : Promise.resolve(null),
+          ]);
+          if (cRes.ok) {
+            const cData = await cRes.json();
+            const items = cData.items ?? [];
+            connectionsCountRef.current = items.length;
+            setConnections(items);
           }
+          if (uRes?.ok) {
+            const uData = await uRes.json();
+            const uItems = uData.items ?? [];
+            usersCountRef.current = uItems.length;
+            setUsers(uItems);
+          }
+          return;
+        }
 
-              try {
-                if (targetTab === "jobs") {
-                  const [jRes, qRes] = await Promise.all([
-                    fetch("/api/admin/jobs", { cache: "no-store" }),
-                    fetch("/api/admin/queue", { cache: "no-store" }),
-                  ]);
-                  if (jRes.ok) setJobs(await jRes.json());
-                  if (qRes.ok) setQueueStatus(await qRes.json());
-                  return;
-                }
+        if (targetTab === "sources") {
+          const sRes = await fetch("/api/admin/sources", { cache: "no-store" });
+          if (sRes.ok) {
+            const sData = await sRes.json();
+            setSources(sData.sources ?? []);
+          }
+          return;
+        }
 
-                    if (targetTab === "connections" && isAdmin) {
-                      const needUsers = usersCountRef.current === 0;
-                      const [cRes, uRes] = await Promise.all([
-                        fetch("/api/admin/connections", { cache: "no-store" }),
-                        needUsers ? fetch("/api/admin/users", { cache: "no-store" }) : Promise.resolve(null),
-                      ]);
-                      if (cRes.ok) {
-                        const cData = await cRes.json();
-                        const items = cData.items ?? [];
-                        connectionsCountRef.current = items.length;
-                        setConnections(items);
-                      }
-                      if (uRes?.ok) {
-                        const uData = await uRes.json();
-                        const uItems = uData.items ?? [];
-                        usersCountRef.current = uItems.length;
-                        setUsers(uItems);
-                      }
-                      return;
-                    }
+        if (targetTab === "mailboxes" && isAdmin) {
+          const needConns = connectionsCountRef.current === 0;
+          const [eRes, cRes] = await Promise.all([
+            fetch("/api/admin/email-sources", { cache: "no-store" }),
+            needConns ? fetch("/api/admin/connections", { cache: "no-store" }) : Promise.resolve(null),
+          ]);
+          if (eRes.ok) {
+            const eData = await eRes.json();
+            setEmailSources(eData.emailSources ?? []);
+          }
+          if (cRes?.ok) {
+            const cData = await cRes.json();
+            const items = cData.items ?? [];
+            connectionsCountRef.current = items.length;
+            setConnections(items);
+          }
+          return;
+        }
 
-                    if (targetTab === "sources") {
-                      const sRes = await fetch("/api/admin/sources", { cache: "no-store" });
-                      if (sRes.ok) {
-                        const sData = await sRes.json();
-                        setSources(sData.sources ?? []);
-                      }
-                      return;
-                    }
+        if (targetTab === "assignments") {
+          const needUsers = isAdmin && usersCountRef.current === 0;
+          const [aRes, uRes] = await Promise.all([
+            fetch("/api/admin/assignments", { cache: "no-store" }),
+            needUsers ? fetch("/api/admin/users", { cache: "no-store" }) : Promise.resolve(null),
+          ]);
+          if (aRes.ok) {
+            const aData = (await aRes.json()) as AssignmentsAdminData;
+            setAssignmentsData(aData);
+            if (aData.settings?.startFrom) {
+              setStartFromDraft(aData.settings.startFrom.slice(0, 16));
+            }
+          } else {
+            const j = await readApiJson(aRes);
+            setMessage(String(j.error || `Failed to load assignments (HTTP ${aRes.status})`), true);
+          }
+          if (uRes?.ok) {
+            const uData = await uRes.json();
+            const uItems = uData.items ?? [];
+            usersCountRef.current = uItems.length;
+            setUsers(uItems);
+          }
+          return;
+        }
 
-                      if (targetTab === "mailboxes" && isAdmin) {
-                        const needConns = connectionsCountRef.current === 0;
-                        const [eRes, cRes] = await Promise.all([
-                          fetch("/api/admin/email-sources", { cache: "no-store" }),
-                          needConns ? fetch("/api/admin/connections", { cache: "no-store" }) : Promise.resolve(null),
-                        ]);
-                        if (eRes.ok) {
-                          const eData = await eRes.json();
-                          setEmailSources(eData.emailSources ?? []);
-                        }
-                        if (cRes?.ok) {
-                          const cData = await cRes.json();
-                          const items = cData.items ?? [];
-                          connectionsCountRef.current = items.length;
-                          setConnections(items);
-                        }
-                        return;
-                      }
+        if (targetTab === "users" && isAdmin) {
+          const uRes = await fetch("/api/admin/users", { cache: "no-store" });
+          if (uRes.ok) {
+            const uData = await uRes.json();
+            const uItems = uData.items ?? [];
+            usersCountRef.current = uItems.length;
+            setUsers(uItems);
+          }
+          return;
+        }
 
-                        if (targetTab === "duplicates") {
-                          const dRes = await fetch("/api/admin/duplicates", { cache: "no-store" });
-                          if (dRes.ok) {
-                            const dData = await dRes.json();
-                            setDuplicates(dData.items ?? []);
-                          }
-                          return;
-                        }
-
-                          if (targetTab === "assignments") {
-                            const needUsers = isAdmin && usersCountRef.current === 0;
-                            const [aRes, uRes] = await Promise.all([
-                              fetch("/api/admin/assignments", { cache: "no-store" }),
-                              needUsers ? fetch("/api/admin/users", { cache: "no-store" }) : Promise.resolve(null),
-                            ]);
-                            if (aRes.ok) {
-                              const aData = (await aRes.json()) as AssignmentsAdminData;
-                              setAssignmentsData(aData);
-                              if (aData.settings?.startFrom) {
-                                setStartFromDraft(aData.settings.startFrom.slice(0, 16));
-                              }
-                            } else {
-                              const j = await readApiJson(aRes);
-                              setMessage(String(j.error || `Failed to load assignments (HTTP ${aRes.status})`), true);
-                            }
-                            if (uRes?.ok) {
-                              const uData = await uRes.json();
-                              const uItems = uData.items ?? [];
-                              usersCountRef.current = uItems.length;
-                              setUsers(uItems);
-                            }
-                            return;
-                          }
-
-                              if (targetTab === "users" && isAdmin) {
-                                const uRes = await fetch("/api/admin/users", { cache: "no-store" });
-                                if (uRes.ok) {
-                                  const uData = await uRes.json();
-                                  const uItems = uData.items ?? [];
-                                  usersCountRef.current = uItems.length;
-                                  setUsers(uItems);
-                                }
-                                return;
-                              }
-
-                            if (targetTab === "access" && isAdmin) {
-                              const accRes = await fetch("/api/admin/access", { cache: "no-store" });
-                              if (accRes.ok) {
-                                const accData = await accRes.json();
-                                if (accData.policy) setAccessPolicy(accData.policy);
-                                if (Array.isArray(accData.history)) setAccessHistory(accData.history);
-                                setPreviewAsMember(Boolean(accData.previewAsMember));
-                              }
-                            }
-                          } catch (err) {
-                            setMessage(err instanceof Error ? err.message : "Failed to load workspace tab", true);
-                          } finally {
-                            if (silent) {
-                              setRefreshingTab(false);
-                            } else {
-                              setTabLoading(false);
-                            }
-                          }
-                        },
-                        [user.loaded, isAdmin, setMessage]
+        if (targetTab === "access" && isAdmin) {
+          const accRes = await fetch("/api/admin/access", { cache: "no-store" });
+          if (accRes.ok) {
+            const accData = await accRes.json();
+            if (accData.policy) setAccessPolicy(accData.policy);
+            if (Array.isArray(accData.history)) setAccessHistory(accData.history);
+            setPreviewAsMember(Boolean(accData.previewAsMember));
+          }
+        }
+      } catch (err) {
+        setMessage(err instanceof Error ? err.message : "Failed to load workspace tab", true);
+      } finally {
+        if (silent) {
+          setRefreshingTab(false);
+        } else {
+          setTabLoading(false);
+        }
+      }
+    },
+    [user.loaded, isAdmin, setMessage]
   );
 
   const reload = useCallback(() => {
@@ -258,15 +252,15 @@ export default function AdminStatusPage() {
   };
 
   const tabs: readonly AdminTab[] = isAdmin
-    ?["connections", "sources", "mailboxes", "duplicates", "hidden", "assignments", "users", "access", "jobs"]
-    : ["sources", "duplicates", "hidden", "assignments", "jobs"];
+    ?["connections", "sources", "mailboxes", "assignments", "users", "access", "jobs"]
+    : ["sources", "assignments", "jobs"];
 
   return (
-            <AppShell>
-              <div className="space-y-5">
-                {(!user.loaded || tabLoading) && (
-                  <LoadingSpinner fullScreen label="Loading workspace..." />
-                )}
+    <AppShell>
+      <div className="space-y-5">
+        {(!user.loaded || tabLoading) && (
+          <LoadingSpinner fullScreen label="Loading workspace..." />
+        )}
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -280,11 +274,10 @@ export default function AdminStatusPage() {
               <button
                 key={t}
                 onClick={() => setTab(t)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-lg capitalize cursor-pointer transition-colors ${
-                  tab === t
-                    ? "bg-sky-600 text-white shadow-xs"
-                    : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
-                }`}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg capitalize cursor-pointer transition-colors ${tab === t
+                  ? "bg-sky-600 text-white shadow-xs"
+                  : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
+                  }`}
               >
                 {t}
               </button>
@@ -320,16 +313,6 @@ export default function AdminStatusPage() {
           />
         )}
 
-        {tab === "duplicates" && <DuplicatesTab duplicates={duplicates} {...actionHelpers} />}
-
-        {tab === "hidden" && (
-          <HiddenTab
-            hiddenItems={hiddenItems}
-            setHiddenItems={setHiddenItems}
-            {...actionHelpers}
-          />
-        )}
-
         {tab === "assignments" && assignmentsData && (
           <AssignmentsTab
             assignmentsData={assignmentsData}
@@ -353,10 +336,10 @@ export default function AdminStatusPage() {
           />
         )}
 
-                { tab === "jobs" && jobs && (
-                  <JobsTab jobs={jobs} queueStatus={queueStatus} {...actionHelpers} />
-      )
-    }
+        {tab === "jobs" && jobs && (
+          <JobsTab jobs={jobs} queueStatus={queueStatus} {...actionHelpers} />
+        )
+        }
       </div >
     </AppShell >
   );

@@ -163,11 +163,10 @@ export function HiddenTab({
                           );
                         })
                       }
-                      className={`px-2 py-1 rounded text-[11px] border disabled:opacity-50 cursor-pointer ${
-                        h.verdict === "correct_hide"
-                          ? "bg-emerald-600 text-white"
-                          : "bg-white text-slate-700"
-                      }`}
+                      className={`px-2 py-1 rounded text-[11px] border disabled:opacity-50 cursor-pointer ${h.verdict === "correct_hide"
+                        ? "bg-emerald-600 text-white"
+                        : "bg-white text-slate-700"
+                        }`}
                     >
                       Correct hide
                     </button>
@@ -199,11 +198,10 @@ export function HiddenTab({
                           );
                         })
                       }
-                      className={`px-2 py-1 rounded text-[11px] border disabled:opacity-50 cursor-pointer ${
-                        h.verdict === "wrongly_hidden"
-                          ? "bg-red-600 text-white"
-                          : "bg-white text-slate-700"
-                      }`}
+                      className={`px-2 py-1 rounded text-[11px] border disabled:opacity-50 cursor-pointer ${h.verdict === "wrongly_hidden"
+                        ? "bg-red-600 text-white"
+                        : "bg-white text-slate-700"
+                        }`}
                     >
                       Wrongly hidden
                     </button>

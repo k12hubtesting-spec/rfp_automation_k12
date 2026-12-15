@@ -193,11 +193,17 @@ export function AssignmentsTab({
                   ? (d.errors as Array<{ error?: string }>)
                   : [];
                 const firstErr = errorsArr[0]?.error;
+                const writtenCount = Number(d.written ?? 0);
+                const failedCount = Number(d.failed ?? 0);
                 setMessage(
-                  `Flush pending: written=${String(d.written ?? 0)}, failed=${String(d.failed ?? 0)}${
-                    d.reason ? ` (${String(d.reason)})` : firstErr ? ` (${firstErr})` : ""
-                  }`,
-                  Number(d.failed ?? 0) > 0
+                  failedCount > 0
+                    ? `Flush pending: written=${writtenCount}, failed=${failedCount}${
+                        firstErr ? ` (${firstErr})` : ""
+                      }`
+                    : d.skipped
+                      ? `Flush pending skipped: ${String(d.reason || "disabled")}`
+                      : `Flush pending: written=${writtenCount}, failed=0`,
+                  failedCount > 0
                 );
                 reload();
               })
@@ -225,11 +231,13 @@ export function AssignmentsTab({
                   ? (d.errors as Array<{ error?: string }>)
                   : [];
                 const firstErr = errorsArr[0]?.error;
+                const writtenCount = Number(d.written ?? 0);
+                const failedCount = Number(d.failed ?? 0);
                 setMessage(
-                  `Retry failed: written=${String(d.written ?? 0)}, failed=${String(d.failed ?? 0)}${
+                  `Retry complete: written=${writtenCount}, failed=${failedCount}${
                     d.reason ? ` (${String(d.reason)})` : firstErr ? ` (${firstErr})` : ""
                   }`,
-                  Number(d.failed ?? 0) > 0
+                  failedCount > 0
                 );
                 reload();
               })
