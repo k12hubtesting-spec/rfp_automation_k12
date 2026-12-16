@@ -85,14 +85,14 @@ export default function SchoolDetailPage() {
           >
             <ArrowLeft className="w-3.5 h-3.5" /> Back to All Schools
           </Link>
-          <button
+          {/* <button
             type="button"
             onClick={() => setShowRawIso((v) => !v)}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-xl shadow-2xs hover:bg-slate-50 text-slate-700 cursor-pointer"
           >
             <Clock className="w-3.5 h-3.5" />
             {showRawIso ? "UTC (ISO)" : "IST"}
-          </button>
+          </button> */}
         </div>
 
         {error && (
@@ -283,15 +283,14 @@ export default function SchoolDetailPage() {
                       </p>
                       <div className="text-xs text-slate-500 flex flex-wrap gap-2.5 items-center pt-0.5">
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
-                            c.needsReview && c.changeType !== "new_rfp"
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${c.needsReview && c.changeType !== "new_rfp"
                               ? "bg-amber-50 text-amber-900 border-amber-200"
                               : c.changeType === "new_rfp"
                                 ? "bg-emerald-50 text-emerald-800 border-emerald-200"
                                 : isShownUpdateType(c.changeType)
                                   ? "bg-sky-50 text-sky-800 border-sky-200"
                                   : "bg-slate-100 text-slate-700 border-slate-200"
-                          }`}
+                            }`}
                         >
                           {getDisplayStatusLabel(c.changeType, c.needsReview)}
                         </span>

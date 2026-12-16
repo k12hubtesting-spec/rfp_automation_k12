@@ -6,7 +6,6 @@ import {
   ExternalLink,
   FilterX,
   RefreshCw,
-  Search,
   AlertCircle,
   Clock,
   CheckCircle2,
@@ -20,11 +19,13 @@ import { SOURCE_DISPLAY_BADGES } from "@/lib/pipeline/updateLabels";
 import { ChangeDetail, ChangeDetailDrawer } from "./ChangeDetailDrawer";
 import { DiffPreviewBox, type DiffPreviewSummary } from "./DiffPreviewBox";
 import { PageHeader } from "./PageHeader";
+import { SearchInput } from "./SearchInput";
 import { FilterBarSkeleton, FilteredCardsSkeleton, StatsRowSkeleton } from "./Skeletons";
 import { LoadingSpinner } from "./LoadingSpinner";
 import { Pagination } from "./Pagination";
 import { useToast } from "./Toaster";
 import { readApiJson } from "./admin/types";
+import { useDebouncedSearch } from "@/lib/useDebouncedSearch";
 
 interface DuplicateMatchInfo {
   pairId: number;
@@ -115,9 +116,17 @@ export function FilteredReportsClient() {
   const [summary, setSummary] = useState<ReportSummary | null>(null);
   const [windowKey, setWindowKey] = useState("all");
   const [category, setCategory] = useState("all");
-  const [q, setQ] = useState("");
-  const [debouncedQ, setDebouncedQ] = useState("");
   const [page, setPage] = useState(1);
+  const {
+    value: q,
+    setValue: setQ,
+    debouncedValue: debouncedQ,
+    isPending: searchPending,
+    flush: flushSearch,
+    reset: resetSearch,
+  } = useDebouncedSearch({
+    onDebouncedChange: () => setPage(1),
+  });
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -135,11 +144,6 @@ export function FilteredReportsClient() {
   const [bulkRestoreBusy, setBulkRestoreBusy] = useState(false);
 
   const toast = useToast();
-
-  useEffect(() => {
-    const t = setTimeout(() => setDebouncedQ(q), 250);
-    return () => clearTimeout(t);
-  }, [q]);
 
   const reportsAbortRef = useRef<AbortController | null>(null);
 
@@ -372,14 +376,14 @@ export function FilteredReportsClient() {
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin text-sky-600" : ""}`} />
               Refresh
             </button>
-            <button
+            {/* <button
               type="button"
               onClick={() => setShowRawIso((v) => !v)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-xl shadow-2xs hover:bg-slate-50 text-slate-700 cursor-pointer"
             >
               <Clock className="w-3.5 h-3.5" />
               {showRawIso ? "UTC (ISO)" : "IST"}
-            </button>
+            </button> */}
           </>
         }
       />
@@ -465,19 +469,15 @@ export function FilteredReportsClient() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2 flex-1 sm:flex-initial">
-              <div className="relative flex-1 min-w-[210px]">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                <input
-                  type="text"
-                  value={q}
-                  onChange={(e) => {
-                    setPage(1);
-                    setQ(e.target.value);
-                  }}
-                  placeholder="Search school, URL, reason, or diff..."
-                  className="w-full h-9 pl-9 pr-3 border border-slate-200 rounded-lg text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500"
-                />
-              </div>
+              <SearchInput
+                value={q}
+                onChange={setQ}
+                onClear={resetSearch}
+                onSubmit={flushSearch}
+                isPending={searchPending}
+                placeholder="Search school, URL, reason, or diff..."
+                className="flex-1 min-w-[210px]"
+              />
 
               <select
                 value={category}

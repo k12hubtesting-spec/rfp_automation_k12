@@ -1,12 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { ExternalLink, Search, AlertTriangle, RefreshCw, Clock } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ExternalLink, AlertTriangle, RefreshCw, Clock } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { PageHeader } from "@/components/PageHeader";
+import { SearchInput } from "@/components/SearchInput";
 import { FilterBarSkeleton, TableRowsSkeleton } from "@/components/Skeletons";
 import { Pagination } from "@/components/Pagination";
 import { formatIstDate } from "@/lib/formatDate";
+import { useDebouncedSearch } from "@/lib/useDebouncedSearch";
 
 interface ErrorRow {
   id: number;
@@ -42,25 +44,35 @@ export default function CrawlErrorsPage() {
   const [totalPages, setTotalPages] = useState(1);
   const [statusFilter, setStatusFilter] = useState("");
   const [showRawIso, setShowRawIso] = useState(false);
-  const [q, setQ] = useState("");
-  const [debouncedQ, setDebouncedQ] = useState("");
+  const {
+    value: q,
+    setValue: setQ,
+    debouncedValue: debouncedQ,
+    isPending: searchPending,
+    flush: flushSearch,
+    reset: resetSearch,
+  } = useDebouncedSearch({
+    onDebouncedChange: () => setPage(1),
+  });
   const [loading, setLoading] = useState(true);
   const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    const t = setTimeout(() => setDebouncedQ(q), 250);
-    return () => clearTimeout(t);
-  }, [q]);
+  const abortRef = useRef<AbortController | null>(null);
 
   const loadErrors = useCallback(() => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoading(true);
     setError("");
     const params = new URLSearchParams({ page: String(page), limit: "25" });
     if (statusFilter) params.set("status", statusFilter);
     if (debouncedQ) params.set("q", debouncedQ);
 
-    fetch(`/api/errors?${params.toString()}`, { cache: "no-store" })
+    fetch(`/api/errors?${params.toString()}`, {
+      cache: "no-store",
+      signal: controller.signal,
+    })
       .then(async (r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json();
@@ -71,15 +83,21 @@ export default function CrawlErrorsPage() {
         setTotal(d.total ?? 0);
         setTotalPages(d.totalPages ?? 1);
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load"))
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setError(err instanceof Error ? err.message : "Failed to load");
+      })
       .finally(() => {
-        setHasLoaded(true);
-        setLoading(false);
+        if (!controller.signal.aborted) {
+          setHasLoaded(true);
+          setLoading(false);
+        }
       });
   }, [page, statusFilter, debouncedQ]);
 
   useEffect(() => {
     loadErrors();
+    return () => abortRef.current?.abort();
   }, [loadErrors]);
 
   return (
@@ -100,14 +118,14 @@ export default function CrawlErrorsPage() {
                 <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin text-sky-600" : ""}`} />
                 Refresh
               </button>
-              <button
+              {/* <button
                 type="button"
                 onClick={() => setShowRawIso((v) => !v)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-xl shadow-2xs hover:bg-slate-50 text-slate-700 cursor-pointer"
               >
                 <Clock className="w-3.5 h-3.5" />
                 {showRawIso ? "UTC (ISO)" : "IST"}
-              </button>
+              </button> */}
             </>
           }
         />
@@ -115,55 +133,50 @@ export default function CrawlErrorsPage() {
         {!hasLoaded && loading ? (
           <FilterBarSkeleton pillTabs />
         ) : (
-        <div className="bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-xs flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-slate-100/90 p-1 gap-0.5">
-            <button
-              type="button"
-              onClick={() => {
-                setPage(1);
-                setStatusFilter("");
-              }}
-              className={`px-3 py-1 rounded-lg text-xs font-medium cursor-pointer transition-all ${
-                statusFilter === ""
-                  ? "bg-white text-slate-900 shadow-xs font-semibold"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              All States
-            </button>
-            {statusCounts.map((s) => (
+          <div className="bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-xs flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-slate-100/90 p-1 gap-0.5">
               <button
-                key={s.status}
                 type="button"
                 onClick={() => {
                   setPage(1);
-                  setStatusFilter(s.status);
+                  setStatusFilter("");
                 }}
-                className={`px-3 py-1 rounded-lg text-xs font-medium capitalize cursor-pointer transition-all ${
-                  statusFilter === s.status
+                className={`px-3 py-1 rounded-lg text-xs font-medium cursor-pointer transition-all ${statusFilter === ""
                     ? "bg-white text-slate-900 shadow-xs font-semibold"
                     : "text-slate-600 hover:text-slate-900"
-                }`}
+                  }`}
               >
-                {formatStatusLabel(s.status)} ({s.count})
+                All States
               </button>
-            ))}
-          </div>
+              {statusCounts.map((s) => (
+                <button
+                  key={s.status}
+                  type="button"
+                  onClick={() => {
+                    setPage(1);
+                    setStatusFilter(s.status);
+                  }}
+                  className={`px-3 py-1 rounded-lg text-xs font-medium capitalize cursor-pointer transition-all ${statusFilter === s.status
+                      ? "bg-white text-slate-900 shadow-xs font-semibold"
+                      : "text-slate-600 hover:text-slate-900"
+                    }`}
+                >
+                  {formatStatusLabel(s.status)} ({s.count})
+                </button>
+              ))}
+            </div>
 
-          <div className="relative flex-1 min-w-[230px] max-w-md">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-            <input
-              type="text"
+            <SearchInput
               value={q}
-              onChange={(e) => {
-                setPage(1);
-                setQ(e.target.value);
-              }}
+              onChange={setQ}
+              onClear={resetSearch}
+              onSubmit={flushSearch}
+              isPending={searchPending}
               placeholder="Search school, URL, or error message..."
-              className="w-full h-9 pl-9 pr-3 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500"
+              className="flex-1 min-w-[230px] max-w-md"
+              inputClassName="rounded-xl"
             />
           </div>
-        </div>
         )}
 
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
@@ -211,10 +224,9 @@ export default function CrawlErrorsPage() {
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
                         <span
-                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border capitalize ${
-                            ERROR_STATUS_STYLES[row.status] ??
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border capitalize ${ERROR_STATUS_STYLES[row.status] ??
                             "bg-rose-50 text-rose-700 border-rose-200"
-                          }`}
+                            }`}
                         >
                           {formatStatusLabel(row.status)}
                         </span>

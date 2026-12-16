@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ExternalLink, Search, Clock, FileText, ChevronDown, ChevronRight, RefreshCw, Radio, ClipboardCheck } from "lucide-react";
+import { ExternalLink, Clock, FileText, ChevronDown, ChevronRight, RefreshCw, Radio, ClipboardCheck } from "lucide-react";
 import { CHANGE_TYPES } from "@/config/classifier";
 import { formatIstDate } from "@/lib/formatDate";
 import {
@@ -16,9 +16,11 @@ import { setShowOtherChangesPref } from "@/store/slices/userSlice";
 import Skeleton from "react-loading-skeleton";
 import { ChangeDetailDrawer } from "./ChangeDetailDrawer";
 import { PageHeader } from "./PageHeader";
+import { SearchInput } from "./SearchInput";
 import { FilterBarSkeleton, StatsRowSkeleton, TableRowsSkeleton } from "./Skeletons";
 import { Pagination } from "./Pagination";
 import { useToast } from "./Toaster";
+import { useDebouncedSearch } from "@/lib/useDebouncedSearch";
 
 interface ChangeItemRow {
   id: number;
@@ -123,12 +125,16 @@ export function ChangesDashboard({
   const [error, setError] = useState("");
   const [stats, setStats] = useState<StatsData | null>(null);
 
-  const [q, setQ] = useState("");
-  const [debouncedQ, setDebouncedQ] = useState("");
-  useEffect(() => {
-    const t = setTimeout(() => setDebouncedQ(q), 250);
-    return () => clearTimeout(t);
-  }, [q]);
+  const {
+    value: q,
+    setValue: setQ,
+    debouncedValue: debouncedQ,
+    isPending: searchPending,
+    flush: flushSearch,
+    reset: resetSearch,
+  } = useDebouncedSearch({
+    onDebouncedChange: () => setPage(1),
+  });
   const [kind, setKind] = useState<"all" | "new" | "updated">("all");
   const [type, setType] = useState("");
   const [status, setStatus] = useState("");
@@ -363,14 +369,14 @@ export function ChangesDashboard({
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin text-sky-600" : ""}`} />
               Refresh
             </button>
-            <button
+            {/* <button
               type="button"
               onClick={() => setShowRawIso((v) => !v)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-xl shadow-2xs hover:bg-slate-50 text-slate-700 cursor-pointer transition-colors"
             >
               <Clock className="w-3.5 h-3.5" />
               {showRawIso ? "UTC (ISO)" : "IST"}
-            </button>
+            </button> */}
           </>
         }
       />
@@ -401,19 +407,15 @@ export function ChangesDashboard({
       ) : (
         <div className="bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-xs space-y-2.5">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 min-w-[220px]">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-              <input
-                type="text"
-                value={q}
-                onChange={(e) => {
-                  setPage(1);
-                  setQ(e.target.value);
-                }}
-                placeholder="Search school, RFP title, or ID..."
-                className="w-full h-9 pl-9 pr-3 border border-slate-200 rounded-lg text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500"
-              />
-            </div>
+            <SearchInput
+              value={q}
+              onChange={setQ}
+              onClear={resetSearch}
+              onSubmit={flushSearch}
+              isPending={searchPending}
+              placeholder="Search school, RFP title, or ID..."
+              className="flex-1 min-w-[220px]"
+            />
 
             {!defaultNeedsReview && (
               <select
@@ -563,7 +565,7 @@ export function ChangesDashboard({
                   type="button"
                   onClick={() => {
                     setPage(1);
-                    setQ("");
+                    resetSearch();
                     setKind("all");
                     setType("");
                     setStatus("");

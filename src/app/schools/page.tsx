@@ -1,13 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Search, ExternalLink, Globe, RefreshCw, Clock, Building2, ArrowUpRight } from "lucide-react";
+import { ExternalLink, Globe, RefreshCw, Clock, Building2, ArrowUpRight } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { PageHeader } from "@/components/PageHeader";
+import { SearchInput } from "@/components/SearchInput";
 import { FilterBarSkeleton, TableRowsSkeleton } from "@/components/Skeletons";
 import { Pagination } from "@/components/Pagination";
 import { formatIstDate } from "@/lib/formatDate";
+import { useDebouncedSearch } from "@/lib/useDebouncedSearch";
 
 interface SchoolRow {
   id: number;
@@ -58,27 +60,37 @@ export default function AllSchoolsPage() {
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [page, setPage] = useState(1);
-  const [q, setQ] = useState("");
-  const [debouncedQ, setDebouncedQ] = useState("");
+  const {
+    value: q,
+    setValue: setQ,
+    debouncedValue: debouncedQ,
+    isPending: searchPending,
+    flush: flushSearch,
+    reset: resetSearch,
+  } = useDebouncedSearch({
+    onDebouncedChange: () => setPage(1),
+  });
   const [status, setStatus] = useState("");
   const [showRawIso, setShowRawIso] = useState(false);
   const [loading, setLoading] = useState(true);
   const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    const t = setTimeout(() => setDebouncedQ(q), 250);
-    return () => clearTimeout(t);
-  }, [q]);
+  const abortRef = useRef<AbortController | null>(null);
 
   const loadSchools = useCallback(() => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoading(true);
     setError("");
     const params = new URLSearchParams({ page: String(page), limit: "25" });
     if (debouncedQ) params.set("q", debouncedQ);
     if (status) params.set("contentState", status);
 
-    fetch(`/api/schools?${params.toString()}`, { cache: "no-store" })
+    fetch(`/api/schools?${params.toString()}`, {
+      cache: "no-store",
+      signal: controller.signal,
+    })
       .then(async (r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json();
@@ -88,15 +100,21 @@ export default function AllSchoolsPage() {
         setTotal(d.total ?? 0);
         setTotalPages(d.totalPages ?? 1);
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load"))
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setError(err instanceof Error ? err.message : "Failed to load");
+      })
       .finally(() => {
-        setHasLoaded(true);
-        setLoading(false);
+        if (!controller.signal.aborted) {
+          setHasLoaded(true);
+          setLoading(false);
+        }
       });
   }, [page, debouncedQ, status]);
 
   useEffect(() => {
     loadSchools();
+    return () => abortRef.current?.abort();
   }, [loadSchools]);
 
   return (
@@ -117,14 +135,14 @@ export default function AllSchoolsPage() {
                 <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin text-sky-600" : ""}`} />
                 Refresh
               </button>
-              <button
+              {/* <button
                 type="button"
                 onClick={() => setShowRawIso((v) => !v)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-xl shadow-2xs hover:bg-slate-50 text-slate-700 cursor-pointer"
               >
                 <Clock className="w-3.5 h-3.5" />
                 {showRawIso ? "UTC (ISO)" : "IST"}
-              </button>
+              </button> */}
             </>
           }
         />
@@ -132,41 +150,37 @@ export default function AllSchoolsPage() {
         {!hasLoaded && loading ? (
           <FilterBarSkeleton pillTabs />
         ) : (
-        <div className="bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-xs flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-slate-100/90 p-1 gap-0.5">
-            {STATE_OPTIONS.map((opt) => (
-              <button
-                key={opt.key || "all"}
-                type="button"
-                onClick={() => {
-                  setPage(1);
-                  setStatus(opt.key);
-                }}
-                className={`px-3 py-1 rounded-lg text-xs font-medium cursor-pointer transition-all ${
-                  status === opt.key
-                    ? "bg-white text-slate-900 shadow-xs font-semibold"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+          <div className="bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-xs flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-slate-100/90 p-1 gap-0.5">
+              {STATE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.key || "all"}
+                  type="button"
+                  onClick={() => {
+                    setPage(1);
+                    setStatus(opt.key);
+                  }}
+                  className={`px-3 py-1 rounded-lg text-xs font-medium cursor-pointer transition-all ${status === opt.key
+                      ? "bg-white text-slate-900 shadow-xs font-semibold"
+                      : "text-slate-600 hover:text-slate-900"
+                    }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
 
-          <div className="relative flex-1 min-w-[230px] max-w-md">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-            <input
-              type="text"
+            <SearchInput
               value={q}
-              onChange={(e) => {
-                setPage(1);
-                setQ(e.target.value);
-              }}
+              onChange={setQ}
+              onClear={resetSearch}
+              onSubmit={flushSearch}
+              isPending={searchPending}
               placeholder="Search school name or URL..."
-              className="w-full h-9 pl-9 pr-3 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500"
+              className="flex-1 min-w-[230px] max-w-md"
+              inputClassName="rounded-xl"
             />
           </div>
-        </div>
         )}
 
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">

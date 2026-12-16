@@ -79,10 +79,6 @@ function BrandEmblem() {
         alt="RFP Central logo"
         className="w-9 h-9 rounded-xl object-cover border border-sky-400/25 shadow-md shadow-sky-500/20"
       />
-      <span
-        className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-slate-950"
-        title="Monitoring Active"
-      />
     </div>
   );
 }
@@ -179,23 +175,20 @@ export function Sidebar({
               key={item.href}
               href={item.href}
               title={isDesktopRail ? item.label : undefined}
-              className={`group relative flex items-center ${
-                isDesktopRail ? "md:justify-center md:px-0 md:mx-auto md:w-11 md:h-11" : "gap-3 px-3 py-2.5"
-              } rounded-xl text-[13px] font-medium whitespace-nowrap transition-all duration-150 ${
-                active
+              className={`group relative flex items-center ${isDesktopRail ? "md:justify-center md:px-0 md:mx-auto md:w-11 md:h-11" : "gap-3 px-3 py-2.5"
+                } rounded-xl text-[13px] font-medium whitespace-nowrap transition-all duration-150 ${active
                   ? "bg-gradient-to-r from-sky-500/20 via-blue-500/15 to-indigo-500/10 text-white border border-sky-400/30 shadow-xs shadow-sky-950/40"
                   : "text-slate-300/90 border border-transparent hover:bg-white/[0.06] hover:text-white"
-              }`}
+                }`}
             >
               {active && !isDesktopRail && (
                 <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-sky-400" />
               )}
               <Icon
-                className={`w-[18px] h-[18px] shrink-0 transition-transform duration-150 ${
-                  active
-                    ? "text-sky-300"
-                    : "text-slate-400 group-hover:text-slate-200 group-hover:scale-105"
-                }`}
+                className={`w-[18px] h-[18px] shrink-0 transition-transform duration-150 ${active
+                  ? "text-sky-300"
+                  : "text-slate-400 group-hover:text-slate-200 group-hover:scale-105"
+                  }`}
               />
               {!isDesktopRail && <span className="truncate">{item.label}</span>}
             </Link>
@@ -213,9 +206,8 @@ export function Sidebar({
       <div className="app-sidebar-inner border-b md:border-b-0 md:border-r border-slate-800/90 shadow-xl shadow-slate-950/20">
         {/* Brand Header & Collapse Control */}
         <div
-          className={`px-3.5 py-3.5 border-b border-slate-800/80 flex items-center ${
-            isDesktopRail ? "md:justify-center" : "justify-between"
-          } gap-2 shrink-0`}
+          className={`px-3.5 py-3.5 border-b border-slate-800/80 flex items-center ${isDesktopRail ? "md:justify-center" : "justify-between"
+            } gap-2 shrink-0`}
         >
           <Link
             href="/"
@@ -276,9 +268,8 @@ export function Sidebar({
 
         {/* Navigation Links */}
         <nav
-          className={`${
-            mobileOpen ? "flex" : "hidden"
-          } md:flex flex-1 p-3 flex-col gap-2 overflow-y-auto`}
+          className={`${mobileOpen ? "flex" : "hidden"
+            } md:flex flex-1 p-3 flex-col gap-2 overflow-y-auto`}
         >
           {renderNavGroup("Monitoring", monitoringItems)}
           {renderNavGroup("Operations", operationsItems)}
@@ -287,15 +278,13 @@ export function Sidebar({
         {/* Bottom User Profile & Upward Dropdown */}
         <div
           ref={menuRef}
-          className={`${
-            mobileOpen ? "block" : "hidden"
-          } md:block p-3 border-t border-slate-800/80 shrink-0 relative`}
+          className={`${mobileOpen ? "block" : "hidden"
+            } md:block p-3 border-t border-slate-800/80 shrink-0 relative`}
         >
           {menuOpen && (
             <div
-              className={`absolute bottom-full mb-2 bg-slate-900/95 backdrop-blur-md border border-slate-700/80 rounded-xl shadow-2xl overflow-hidden z-40 ${
-                collapsed ? "left-2 w-52" : "left-3 right-3"
-              }`}
+              className={`absolute bottom-full mb-2 bg-slate-900/95 backdrop-blur-md border border-slate-700/80 rounded-xl shadow-2xl overflow-hidden z-40 ${collapsed ? "left-2 w-52" : "left-3 right-3"
+                }`}
             >
               <div className="px-3.5 py-2.5 border-b border-slate-800 bg-slate-950/50">
                 <div className="text-xs font-semibold text-white truncate">{displayName}</div>
@@ -329,9 +318,8 @@ export function Sidebar({
             type="button"
             onClick={() => setMenuOpen((o) => !o)}
             title={isDesktopRail ? `${displayName} (${role})` : undefined}
-            className={`w-full flex items-center ${
-              isDesktopRail ? "md:justify-center md:p-1.5" : "gap-2.5 p-2"
-            } rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-slate-800/90 hover:border-slate-700/80 transition-all cursor-pointer text-left`}
+            className={`w-full flex items-center ${isDesktopRail ? "md:justify-center md:p-1.5" : "gap-2.5 p-2"
+              } rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-slate-800/90 hover:border-slate-700/80 transition-all cursor-pointer text-left`}
           >
             <div className="w-8 h-8 rounded-full bg-gradient-to-br from-sky-500 to-indigo-600 text-white text-xs font-bold flex items-center justify-center shrink-0 shadow-sm ring-1 ring-white/15">
               {initials}
@@ -347,9 +335,8 @@ export function Sidebar({
                   )}
                 </div>
                 <ChevronUp
-                  className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
-                    menuOpen ? "" : "rotate-180"
-                  }`}
+                  className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${menuOpen ? "" : "rotate-180"
+                    }`}
                 />
               </>
             )}
