@@ -82,6 +82,7 @@ export function sanitizeSheetError(err: unknown): string {
 
 const DATE_HEADER_RE = /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s+\d{2}\/\d{2}\/\d{4}$/;
 const TEST_HEADER_RE = /^TEST\b/i;
+const COLUMN_HEADER_RE = /^(sr\.?\s*no\.?|s\.?\s*no\.?|serial\s*(no\.?|number)?|no\.?|#|index)$/i;
 
 export interface ParsedColumnAState {
   lastUsedRow: number; // 1-based; 0 if empty
@@ -116,6 +117,10 @@ export function parseTabColumnA(tabName: string, colAValues: string[][]): Parsed
       if (currentHeader) {
         sawBlankSinceLastRow = true;
       }
+      continue;
+    }
+
+    if (!currentHeader && COLUMN_HEADER_RE.test(cell)) {
       continue;
     }
 
@@ -562,7 +567,7 @@ export async function flushPendingAssignmentsToSheet(options: {
     return await flushPendingAssignmentsToSheetInner(options);
   } finally {
     if (lockClient) {
-      await lockClient.query("SELECT pg_advisory_unlock(918273646)").catch(() => {});
+      await lockClient.query("SELECT pg_advisory_unlock(918273646)").catch(() => { });
       lockClient.release();
     }
   }
@@ -687,7 +692,8 @@ async function flushPendingAssignmentsToSheetInner(options: {
           if (lastUsedRow > 0) {
             flushBatchBuffer();
           }
-          const headerRow1 = lastUsedRow === 0 ? 1 : lastUsedRow + 2;
+          const headerRow1 =
+            lastUsedRow === 0 ? 1 : !currentHeader ? lastUsedRow + 1 : lastUsedRow + 2;
           if (batchStartRow === 0) batchStartRow = headerRow1;
           batchRows.push(
             useStatusColumn

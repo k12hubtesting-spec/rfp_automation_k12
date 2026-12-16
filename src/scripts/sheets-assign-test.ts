@@ -79,7 +79,8 @@ async function main() {
   for (const tabName of tabNames) {
     const colA = await adapter.getRangeValues(formatTabRange(tabName, "A:A"));
     const state = parseTabColumnA(tabName, colA);
-    const headerRow1 = state.lastUsedRow === 0 ? 1 : state.lastUsedRow + 2;
+    const headerRow1 =
+      state.lastUsedRow === 0 ? 1 : !state.currentHeader ? state.lastUsedRow + 1 : state.lastUsedRow + 2;
     const dataRow1 = headerRow1 + 1;
 
     await adapter.batchUpdateValues([

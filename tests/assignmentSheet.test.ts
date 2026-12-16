@@ -781,6 +781,58 @@ describe("Assignment Sheet Engine & Rules", () => {
     expect(mock.tabs.daksh).toHaveLength(2);
   });
 
+  it("preserves a top SR. NO. column header row when flushing pending assignments", async () => {
+    const mock = createMockSheetAdapter({
+      daksh: [
+        ["SR. NO.", "SCHOOL NAME", "RFP ID", "RFP MONITOR LINK", "RFP TITLE", "RFP STATUS"],
+      ],
+    });
+    mem.assignments.push({
+      id: 1,
+      canonicalIdentity: "c-hdr",
+      rfpChangeId: 202,
+      rfpRowId: null,
+      schoolId: 10,
+      connectionId: 1,
+      assigneeId: 1,
+      assigneeName: "daksh",
+      tabName: "daksh",
+      assignedDateIst: "2026-12-16",
+      dateHeader: "Wednesday 12/16/2026",
+      schoolName: "Header SD",
+      rfpNumber: "R-202",
+      rfpTitle: "Header RFP",
+      portalUrl: "https://portal.example/rfp/202",
+      assignmentKind: "initial",
+      sheetStatusText: "New",
+      status: "pending_write",
+      sheetRowNumber: null,
+      sheetIndex: null,
+      writeAttempts: 0,
+      lastError: "",
+      assignedAt: new Date("2026-12-16T05:00:00Z"),
+      writtenAt: null,
+      reassignedFromId: null,
+      isTest: false,
+    });
+
+    const res = await flushPendingAssignmentsToSheet({ adapter: mock.adapter });
+    expect(res.written).toBe(1);
+    expect(res.failed).toBe(0);
+    expect(mock.tabs.daksh).toHaveLength(3);
+    expect(mock.tabs.daksh[0]).toEqual([
+      "SR. NO.",
+      "SCHOOL NAME",
+      "RFP ID",
+      "RFP MONITOR LINK",
+      "RFP TITLE",
+      "RFP STATUS",
+    ]);
+    expect(mock.tabs.daksh[1]![0]).toBe("Wednesday 12/16/2026");
+    expect(mock.tabs.daksh[2]![0]).toBe("1");
+    expect(mock.formattedHeaders).toEqual([{ sheetId: 1, rowIndex0: 1 }]);
+  });
+
   it("handles human-edited extra rows cleanly and rejects broken layout", () => {
     const validWithHumanRow = parseTabColumnA("daksh", [
       ["Friday 12/11/2026"],
@@ -789,6 +841,27 @@ describe("Assignment Sheet Engine & Rules", () => {
     ]);
     expect(validWithHumanRow.lastUsedRow).toBe(3);
     expect(validWithHumanRow.lastIndexInCurrentBlock).toBe(2);
+
+    // Top column header row like "SR. NO." at A1 is allowed before date blocks
+    const headerOnly = parseTabColumnA("daksh", [["SR. NO."]]);
+    expect(headerOnly).toEqual({
+      lastUsedRow: 1,
+      currentHeader: null,
+      lastIndexInCurrentBlock: 0,
+    });
+
+    const headerWithBlock = parseTabColumnA("daksh", [
+      ["SR. NO."],
+      [""],
+      ["Tuesday 12/15/2026"],
+      ["1"],
+      ["2"],
+    ]);
+    expect(headerWithBlock).toEqual({
+      lastUsedRow: 5,
+      currentHeader: { row: 3, text: "Tuesday 12/15/2026" },
+      lastIndexInCurrentBlock: 2,
+    });
 
     expect(() =>
       parseTabColumnA("daksh", [["Friday 12/11/2026"], ["1"], ["HUMAN_NOTE"]])

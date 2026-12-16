@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
+import { DEFAULT_VISIBLE_CHANGE_TYPES } from "@/config/classifier";
 import {
   connectionOrSharedScopeCondition,
   connectionScopeCondition,
@@ -9,7 +10,7 @@ import {
   requireMemberOrAdminApi,
 } from "@/lib/api-auth";
 import { stripBlockedFields } from "@/lib/accessPolicy";
-import { parseDueDateToIso } from "@/lib/dateUtils";
+import { getTodayIstDateString, parseDueDateToIso } from "@/lib/dateUtils";
 import { buildDiffSummaryFromMarkdown, buildDiffSummaryFromRaw } from "@/lib/pagecrawl/diffPreview";
 import { parsePageCrawlWebhookPayload } from "@/lib/pagecrawl/parsePayload";
 import { NormalizedDiff } from "@/lib/pagecrawl/types";
@@ -180,69 +181,162 @@ export async function GET(req: NextRequest) {
   const reasonFilter = sp.get("reason")?.trim() || "";
   const schoolFilter = sp.get("school")?.trim() || "";
   const isSample = sp.get("sample") === "20";
+  const pageNum = Math.max(1, Number(sp.get("page") || "1"));
+  const limit = Math.min(100, Math.max(1, Number(sp.get("limit") || "25")));
+  const todayIst = getTodayIstDateString();
 
   const changeScope = connectionOrSharedScopeCondition(schema.rfpChanges.connectionId, allowedIds);
   const schoolScope = connectionScopeCondition(schema.schools.connectionId, allowedIds);
+  const pastDueCond = and(
+    inArray(schema.rfpChanges.changeType, [...DEFAULT_VISIBLE_CHANGE_TYPES]),
+    eq(schema.rfpChanges.needsReview, false),
+    sql`${schema.rfpChanges.dueDateParsed} IS NOT NULL AND ${schema.rfpChanges.dueDateParsed} <> '' AND ${schema.rfpChanges.dueDateParsed} < ${todayIst}`
+  );
 
-  // Hidden rows from rfp_changes (including non-new_rfp items hidden from default view)
+  // Hidden rows from rfp_changes (not_relevant, filtered_noise, non-new_rfp, and past-due hidden items)
   const rcConds = [
-    eq(schema.schools.isTest, false),
-    sql`(${schema.rfpChanges.changeType} IN ('not_relevant', 'filtered_noise') OR (${schema.rfpChanges.changeType} != 'new_rfp' AND ${schema.rfpChanges.needsReview} = false))`,
+    or(isNull(schema.rfpChanges.schoolId), eq(schema.schools.isTest, false)),
+    or(
+      inArray(schema.rfpChanges.changeType, ["not_relevant", "filtered_noise"]),
+      and(
+        eq(schema.rfpChanges.needsReview, false),
+        notInArray(schema.rfpChanges.changeType, [...DEFAULT_VISIBLE_CHANGE_TYPES])
+      ),
+      pastDueCond
+    ),
   ];
   if (changeScope) rcConds.push(changeScope);
-  if (schoolFilter) rcConds.push(ilike(schema.schools.name, `%${schoolFilter}%`));
+  if (schoolFilter) {
+    const qLike = `%${schoolFilter}%`;
+    rcConds.push(
+      or(
+        ilike(schema.schools.name, qLike),
+        ilike(schema.rfpChanges.agencyName, qLike),
+        ilike(schema.rfpChanges.rfpTitle, qLike),
+        ilike(schema.rfpChanges.rfpId, qLike)
+      )
+    );
+  }
+
+  let skipRc = false;
+  let skipPl = false;
+  let plOutcomes: Array<"filtered_noise" | "baseline"> = ["filtered_noise", "baseline"];
+
+  if (reasonFilter === "past_due") {
+    rcConds.push(pastDueCond!);
+    skipPl = true;
+  } else if (reasonFilter === "not_relevant") {
+    rcConds.push(eq(schema.rfpChanges.changeType, "not_relevant"));
+    skipPl = true;
+  } else if (reasonFilter === "filtered_noise") {
+    rcConds.push(eq(schema.rfpChanges.changeType, "filtered_noise"));
+    plOutcomes = ["filtered_noise"];
+  } else if (reasonFilter === "non_new_rfp") {
+    rcConds.push(
+      and(
+        eq(schema.rfpChanges.needsReview, false),
+        notInArray(schema.rfpChanges.changeType, [
+          "not_relevant",
+          "filtered_noise",
+          ...DEFAULT_VISIBLE_CHANGE_TYPES,
+        ])
+      )!
+    );
+    skipPl = true;
+  } else if (reasonFilter === "baseline") {
+    skipRc = true;
+    plOutcomes = ["baseline"];
+  } else if (reasonFilter) {
+    const rLike = `%${reasonFilter}%`;
+    rcConds.push(
+      or(ilike(schema.rfpChanges.changeType, rLike), ilike(schema.rfpChanges.summary, rLike))
+    );
+  }
 
   const plConds = [
     eq(schema.schools.isTest, false),
-    inArray(schema.processingLog.outcome, ["filtered_noise", "baseline"]),
+    inArray(schema.processingLog.outcome, plOutcomes),
   ];
   if (schoolScope) plConds.push(schoolScope);
   if (schoolFilter) plConds.push(ilike(schema.schools.name, `%${schoolFilter}%`));
+  if (
+    reasonFilter &&
+    !["filtered_noise", "baseline"].includes(reasonFilter) &&
+    !skipPl
+  ) {
+    plConds.push(
+      or(
+        ilike(schema.processingLog.outcome, `%${reasonFilter}%`),
+        ilike(schema.processingLog.details, `%${reasonFilter}%`)
+      )!
+    );
+  }
 
-  const [rcRows, plRows, verdicts] = await Promise.all([
-    db
-      .select({
-        id: schema.rfpChanges.id,
-        schoolId: schema.rfpChanges.schoolId,
-        schoolName: schema.schools.name,
-        schoolUrl: schema.schools.pageUrl,
-        pagecrawlLink: schema.schools.pagecrawlLink,
-        sourceKey: schema.rfpChanges.sourceKey,
-        detectedAt: schema.rfpChanges.detectedAt,
-        changeType: schema.rfpChanges.changeType,
-        rfpId: schema.rfpChanges.rfpId,
-        rfpTitle: schema.rfpChanges.rfpTitle,
-        dueDate: schema.rfpChanges.dueDate,
-        summary: schema.rfpChanges.summary,
-        oldValue: schema.rfpChanges.oldValue,
-        newValue: schema.rfpChanges.newValue,
-        rawDiff: schema.rfpChanges.rawDiff,
-        reviewStatus: schema.rfpChanges.reviewStatus,
-        adminCorrected: schema.rfpChanges.adminCorrected,
-      })
-      .from(schema.rfpChanges)
-      .innerJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
-      .where(and(...rcConds))
-      .orderBy(isSample ? sql`RANDOM()` : desc(schema.rfpChanges.detectedAt))
-      .limit(isSample ? 12 : 60),
-    db
-      .select({
-        id: schema.processingLog.id,
-        schoolId: schema.processingLog.schoolId,
-        schoolName: schema.schools.name,
-        schoolUrl: schema.schools.pageUrl,
-        pagecrawlLink: schema.schools.pagecrawlLink,
-        processedAt: schema.processingLog.processedAt,
-        outcome: schema.processingLog.outcome,
-        details: schema.processingLog.details,
-        markdownDiff: sql<string>`LEFT(COALESCE(${schema.webhookEvents.parsedBody}->>'markdown_difference', ${schema.webhookEvents.parsedBody}->>'human_difference', ''), 2500)`,
-      })
-      .from(schema.processingLog)
-      .innerJoin(schema.schools, eq(schema.processingLog.schoolId, schema.schools.id))
-      .leftJoin(schema.webhookEvents, eq(schema.processingLog.webhookEventId, schema.webhookEvents.id))
-      .where(and(...plConds))
-      .orderBy(isSample ? sql`RANDOM()` : desc(schema.processingLog.processedAt))
-      .limit(isSample ? 10 : 60),
+  const fetchWindow = isSample ? 12 : pageNum * limit;
+
+  const [rcRows, plRows, rcCountRes, plCountRes, verdicts] = await Promise.all([
+    skipRc
+      ? Promise.resolve([])
+      : db
+          .select({
+            id: schema.rfpChanges.id,
+            schoolId: schema.rfpChanges.schoolId,
+            schoolName: sql<string>`COALESCE(${schema.schools.name}, ${schema.rfpChanges.agencyName}, 'Direct Source')`,
+            schoolUrl: sql<string>`COALESCE(${schema.schools.pageUrl}, '')`,
+            pagecrawlLink: sql<string>`COALESCE(${schema.schools.pagecrawlLink}, '')`,
+            sourceKey: schema.rfpChanges.sourceKey,
+            detectedAt: schema.rfpChanges.detectedAt,
+            changeType: schema.rfpChanges.changeType,
+            rfpId: schema.rfpChanges.rfpId,
+            rfpTitle: schema.rfpChanges.rfpTitle,
+            dueDate: schema.rfpChanges.dueDate,
+            dueDateParsed: schema.rfpChanges.dueDateParsed,
+            summary: schema.rfpChanges.summary,
+            oldValue: schema.rfpChanges.oldValue,
+            newValue: schema.rfpChanges.newValue,
+            rawDiff: schema.rfpChanges.rawDiff,
+            reviewStatus: schema.rfpChanges.reviewStatus,
+            adminCorrected: schema.rfpChanges.adminCorrected,
+          })
+          .from(schema.rfpChanges)
+          .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
+          .where(and(...rcConds))
+          .orderBy(isSample ? sql`RANDOM()` : desc(schema.rfpChanges.detectedAt))
+          .limit(fetchWindow),
+    skipPl
+      ? Promise.resolve([])
+      : db
+          .select({
+            id: schema.processingLog.id,
+            schoolId: schema.processingLog.schoolId,
+            schoolName: schema.schools.name,
+            schoolUrl: schema.schools.pageUrl,
+            pagecrawlLink: schema.schools.pagecrawlLink,
+            processedAt: schema.processingLog.processedAt,
+            outcome: schema.processingLog.outcome,
+            details: schema.processingLog.details,
+            markdownDiff: sql<string>`LEFT(COALESCE(${schema.webhookEvents.parsedBody}->>'markdown_difference', ${schema.webhookEvents.parsedBody}->>'human_difference', ''), 2500)`,
+          })
+          .from(schema.processingLog)
+          .innerJoin(schema.schools, eq(schema.processingLog.schoolId, schema.schools.id))
+          .leftJoin(schema.webhookEvents, eq(schema.processingLog.webhookEventId, schema.webhookEvents.id))
+          .where(and(...plConds))
+          .orderBy(isSample ? sql`RANDOM()` : desc(schema.processingLog.processedAt))
+          .limit(isSample ? 10 : fetchWindow),
+    skipRc || isSample
+      ? Promise.resolve([{ count: 0 }])
+      : db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(schema.rfpChanges)
+          .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
+          .where(and(...rcConds)),
+    skipPl || isSample
+      ? Promise.resolve([{ count: 0 }])
+      : db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(schema.processingLog)
+          .innerJoin(schema.schools, eq(schema.processingLog.schoolId, schema.schools.id))
+          .where(and(...plConds)),
     db.select().from(schema.hiddenSampleReviews),
   ]);
 
@@ -258,13 +352,25 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  const items = [
+  const allSorted = [
     ...rcRows.map((r) => {
       const { diffSummary, diffLines } = buildDiffSummaryFromRaw(r.rawDiff, r.oldValue, r.newValue);
-      const isNonNewRfp = !["not_relevant", "filtered_noise", "new_rfp"].includes(r.changeType);
-      const reason = isNonNewRfp
-        ? `Hidden from default view (not a new_rfp: ${r.changeType})`
-        : r.summary || r.changeType;
+      const isNoiseOrNotRel = r.changeType === "not_relevant" || r.changeType === "filtered_noise";
+      const isPastDueOnly =
+        !isNoiseOrNotRel &&
+        (DEFAULT_VISIBLE_CHANGE_TYPES as readonly string[]).includes(r.changeType) &&
+        Boolean(r.dueDateParsed && r.dueDateParsed < todayIst);
+      const isNonNewRfp = !isNoiseOrNotRel && !isPastDueOnly;
+      const reasonCategory = isPastDueOnly
+        ? "past_due"
+        : isNonNewRfp
+          ? "non_new_rfp"
+          : r.changeType;
+      const reason = isPastDueOnly
+        ? `Hidden by Past Due filter (due ${r.dueDate || r.dueDateParsed})`
+        : isNonNewRfp
+          ? `Hidden from default view (change type: ${r.changeType})`
+          : r.summary || r.changeType;
       return {
         refKind: "rfp_change" as const,
         id: r.id,
@@ -278,7 +384,7 @@ export async function GET(req: NextRequest) {
         school: r.schoolName,
         time: r.detectedAt instanceof Date ? r.detectedAt.toISOString() : String(r.detectedAt),
         reason,
-        reasonCategory: isNonNewRfp ? "non_new_rfp" : r.changeType,
+        reasonCategory,
         changedLines: diffLines || "(no changed lines stored)",
         diffSummary,
         hasProcurementSignal: hasRfpSignals(`${r.rfpTitle} ${r.rfpId} ${diffLines}`),
@@ -315,17 +421,31 @@ export async function GET(req: NextRequest) {
         userTrainedNotRelevant: verdictMap.get(`processing_log:${p.id}`) === "correct_hide",
       };
     }),
-  ]
-    .filter(
-      (it) =>
-        !reasonFilter ||
-        it.reasonCategory === reasonFilter ||
-        it.reason.toLowerCase().includes(reasonFilter.toLowerCase())
-    )
-    .sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
-    .slice(0, isSample ? 20 : 80);
+  ].sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
 
-  return NextResponse.json({ items });
+  if (isSample) {
+    const sampleItems = allSorted.slice(0, 20);
+    return NextResponse.json({
+      items: sampleItems,
+      total: sampleItems.length,
+      page: 1,
+      limit: 20,
+      totalPages: 1,
+    });
+  }
+
+  const total = Number(rcCountRes[0]?.count ?? 0) + Number(plCountRes[0]?.count ?? 0);
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const safePage = Math.min(pageNum, totalPages);
+  const paged = allSorted.slice((safePage - 1) * limit, safePage * limit);
+
+  return NextResponse.json({
+    items: paged,
+    total,
+    page: safePage,
+    limit,
+    totalPages,
+  });
 }
 
 const postSchema = z.discriminatedUnion("action", [
