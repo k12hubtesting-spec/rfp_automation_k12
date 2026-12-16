@@ -215,7 +215,9 @@ const loadChanges = useCallback(
       .then((data) => {
         const nextItems = (data.items ?? []) as typeof items;
         setItems(nextItems);
-        setPendingEvents(data.pendingEvents ?? []);
+        if (page === 1 && Array.isArray(data.pendingEvents)) {
+          setPendingEvents(data.pendingEvents);
+        }
         setTotal(data.total ?? 0);
         setTotalPages(data.totalPages ?? 1);
         if (Array.isArray(data.assignees)) setAssigneesList(data.assignees);
@@ -271,6 +273,14 @@ const allVisibleSelected =
 
 async function handleBulkDismiss() {
   if (selectedChangeIds.length === 0) return;
+  if (
+    typeof window !== "undefined" &&
+    !window.confirm(
+      `Dismiss ${selectedChangeIds.length} selected item(s) as not relevant? You can restore them anytime from Filtered Reports.`
+    )
+  ) {
+    return;
+  }
   setBulkBusy(true);
   try {
     const res = await fetch("/api/changes/bulk-review", {

@@ -5,8 +5,8 @@ import Link from "next/link";
 import {
   CheckCircle2,
   ExternalLink,
-  Loader2,
   PanelRightOpen,
+  RotateCcw,
   Search,
   XCircle,
 } from "lucide-react";
@@ -33,6 +33,8 @@ interface HiddenTabProps extends AdminTabActionHelpers {
     item: HiddenItemRow,
     action: "mark_new_rfp" | "mark_not_new_rfp"
   ) => Promise<void>;
+  onBulkRestore?: (ids: number[], action: "restore" | "promote_new_rfp") => Promise<void>;
+  bulkBusy?: boolean;
   busyKey?: string | null;
 }
 
@@ -82,11 +84,21 @@ export function HiddenTab({
   showRawIso = false,
   onInspectItem,
   onDecision,
+  onBulkRestore,
+  bulkBusy = false,
   busyKey,
 }: HiddenTabProps) {
   const [draftSchool, setDraftSchool] = useState(schoolFilter);
   const [draftReason, setDraftReason] = useState(reasonFilter);
   const [draftSample, setDraftSample] = useState(sampleMode);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+
+  const selectableIds = hiddenItems
+    .filter((h) => h.refKind === "rfp_change")
+    .map((h) => h.id);
+  const activeSelectedIds = selectedIds.filter((id) => selectableIds.includes(id));
+  const allVisibleSelected =
+    selectableIds.length > 0 && selectableIds.every((id) => activeSelectedIds.includes(id));
 
   return (
     <div className="space-y-4">
@@ -147,14 +159,69 @@ export function HiddenTab({
         </form>
 
         <div className="space-y-3">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>
-              Showing {hiddenItems.length} of {total} hidden items
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <div className="flex flex-wrap items-center gap-3">
+              {onBulkRestore && selectableIds.length > 0 && (
+                <label className="inline-flex items-center gap-1.5 font-medium text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    onChange={(e) =>
+                      setSelectedIds(e.target.checked ? selectableIds : [])
+                    }
+                  />
+                  Select all on page ({selectableIds.length})
+                </label>
+              )}
+              <span>
+                Showing {hiddenItems.length} of {total} hidden items
+              </span>
+            </div>
             <span>
               Page {page} of {totalPages}
             </span>
           </div>
+
+          {onBulkRestore && activeSelectedIds.length > 0 && (
+            <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-sky-900">
+                {activeSelectedIds.length} item(s) selected
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={async () => {
+                    await onBulkRestore(activeSelectedIds, "restore");
+                    setSelectedIds([]);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white font-semibold cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  {bulkBusy ? "Restoring..." : "Restore Previous State"}
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={async () => {
+                    await onBulkRestore(activeSelectedIds, "promote_new_rfp");
+                    setSelectedIds([]);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold cursor-pointer"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Mark Selected as New RFP
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds([])}
+                  className="px-2 py-1 text-slate-600 hover:text-slate-900 cursor-pointer"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+          )}
 
                   <div className="space-y-2.5">
                     {hiddenItems.length === 0 ? (
@@ -183,6 +250,21 @@ export function HiddenTab({
                           <div className="flex flex-wrap items-start justify-between gap-3">
                             <div className="space-y-1.5 min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-2">
+                                {onBulkRestore && h.refKind === "rfp_change" && (
+                                  <input
+                                    type="checkbox"
+                                    checked={activeSelectedIds.includes(h.id)}
+                                    onClick={(e) => e.stopPropagation()}
+                                    onChange={(e) => {
+                                      setSelectedIds((prev) =>
+                                        e.target.checked
+                                          ? Array.from(new Set([...prev, h.id]))
+                                          : prev.filter((id) => id !== h.id)
+                                      );
+                                    }}
+                                    aria-label={`Select hidden item ${h.id}`}
+                                  />
+                                )}
                                 {h.schoolId ? (
                                   <Link
                                     href={`/schools/${h.schoolId}`}

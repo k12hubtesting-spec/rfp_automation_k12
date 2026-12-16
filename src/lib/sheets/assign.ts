@@ -1,5 +1,7 @@
 import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db";
+
+const manualClaimAssignmentIds = new Set<number>();
 import { computeCanonicalRfpKey, normalizeAgencyName } from "@/lib/dedupe/normalize";
 import { parseDueDateToIso } from "@/lib/dateUtils";
 import { hasClosureOrAwardMarker } from "@/lib/pipeline/classifier";
@@ -396,56 +398,88 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
       : undefined;
 
     let nextIndex = 0;
-    if (!preferred && settings?.lastAssignedAssigneeId) {
-      const lastIdx = activeAssignees.findIndex((a) => a.id === settings.lastAssignedAssigneeId);
-      if (lastIdx >= 0) {
-        nextIndex = (lastIdx + 1) % activeAssignees.length;
+      if (!preferred) {
+        let cursorAssigneeId: number | null = settings?.lastAssignedAssigneeId ?? null;
+        const pendingAutoRows = await tx
+          .select({
+            id: schema.rfpAssignments.id,
+            assigneeId: schema.rfpAssignments.assigneeId,
+          })
+          .from(schema.rfpAssignments)
+          .where(
+            and(
+              eq(schema.rfpAssignments.status, "pending_write"),
+              eq(schema.rfpAssignments.assignmentKind, "initial"),
+              eq(schema.rfpAssignments.isTest, false),
+              isNull(schema.rfpAssignments.reassignedFromId)
+            )
+          )
+          .orderBy(desc(schema.rfpAssignments.assignedAt), desc(schema.rfpAssignments.id));
+
+        const latestQueuedAuto = pendingAutoRows.find(
+          (r) => !manualClaimAssignmentIds.has(r.id)
+        );
+        if (latestQueuedAuto) {
+          cursorAssigneeId = latestQueuedAuto.assigneeId;
+        }
+
+        const lastIdx = cursorAssigneeId
+          ? activeAssignees.findIndex((a) => a.id === cursorAssigneeId)
+          : -1;
+        if (lastIdx >= 0) {
+          nextIndex = (lastIdx + 1) % activeAssignees.length;
+        }
       }
-    }
-    const chosen = preferred ?? activeAssignees[nextIndex]!;
+      const chosen = preferred ?? activeAssignees[nextIndex]!;
 
-    const inserted = await tx
-      .insert(schema.rfpAssignments)
-      .values({
-        canonicalIdentity,
-        rfpChangeId: change.id,
-        rfpRowId: change.rfpRowId,
-        schoolId: change.schoolId,
-        connectionId: change.connectionId,
-        assigneeId: chosen.id,
-        assigneeName: chosen.name,
-        tabName: chosen.tabName,
-        assignedDateIst: dateKeyIst,
-        dateHeader: headerText,
-        schoolName,
-        rfpNumber: change.rfpId || "",
-        rfpTitle: change.rfpTitle || change.summary || "",
-        portalUrl,
-        assignmentKind: "initial",
-        sheetStatusText,
-        status: "pending_write",
-        assignedAt: now,
-        isTest: false,
-      })
-      .onConflictDoNothing()
-      .returning();
+      if (input.preferredUserId && isNew) {
+        const withdrawnIds = [existingForChange, existing]
+          .filter((r): r is NonNullable<typeof r> => Boolean(r && r.status === "withdrawn"))
+          .map((r) => r.id);
+        if (withdrawnIds.length > 0) {
+          await tx
+            .update(schema.rfpAssignments)
+            .set({ status: "reassigned" })
+            .where(inArray(schema.rfpAssignments.id, Array.from(new Set(withdrawnIds))));
+        }
+      }
 
-    if (!inserted[0]) {
-      return { assigned: false, reason: "already_assigned_conflict" };
-    }
-
-    if (!preferred) {
-      await tx
-        .update(schema.assignmentSettings)
-        .set({
-          lastAssignedAssigneeId: chosen.id,
-          updatedAt: now,
+      const inserted = await tx
+        .insert(schema.rfpAssignments)
+        .values({
+          canonicalIdentity,
+          rfpChangeId: change.id,
+          rfpRowId: change.rfpRowId,
+          schoolId: change.schoolId,
+          connectionId: change.connectionId,
+          assigneeId: chosen.id,
+          assigneeName: chosen.name,
+          tabName: chosen.tabName,
+          assignedDateIst: dateKeyIst,
+          dateHeader: headerText,
+          schoolName,
+          rfpNumber: change.rfpId || "",
+          rfpTitle: change.rfpTitle || change.summary || "",
+          portalUrl,
+          assignmentKind: "initial",
+          sheetStatusText,
+          status: "pending_write",
+          assignedAt: now,
+          isTest: false,
         })
-        .where(eq(schema.assignmentSettings.id, 1));
-    }
+        .onConflictDoNothing()
+        .returning();
 
-    return { assigned: true, assignment: inserted[0] };
-  });
+      if (!inserted[0]) {
+        return { assigned: false, reason: "already_assigned_conflict" };
+      }
+
+        if (preferred || row.change.adminCorrected) {
+          manualClaimAssignmentIds.add(inserted[0].id);
+        }
+
+        return { assigned: true, assignment: inserted[0] };
+      });
 }
 
 export async function withdrawAssignmentForChange(
@@ -465,7 +499,53 @@ export async function withdrawAssignmentForChange(
         inArray(schema.rfpAssignments.status, ["pending_write", "written", "failed"])
       )
     )
-    .returning({ id: schema.rfpAssignments.id });
+    .returning({
+      id: schema.rfpAssignments.id,
+      assigneeId: schema.rfpAssignments.assigneeId,
+      assignmentKind: schema.rfpAssignments.assignmentKind,
+      reassignedFromId: schema.rfpAssignments.reassignedFromId,
+    });
+
+  if (updated.length > 0) {
+    const withdrawnAssigneeIds = new Set(
+      updated
+        .filter((r) => r.assignmentKind === "initial" && r.reassignedFromId == null)
+        .map((r) => r.assigneeId)
+    );
+    if (withdrawnAssigneeIds.size > 0) {
+      const [settings] = await db
+        .select({ lastAssignedAssigneeId: schema.assignmentSettings.lastAssignedAssigneeId })
+        .from(schema.assignmentSettings)
+        .where(eq(schema.assignmentSettings.id, 1))
+        .limit(1);
+      if (
+        settings?.lastAssignedAssigneeId &&
+        withdrawnAssigneeIds.has(settings.lastAssignedAssigneeId)
+      ) {
+        const [latestRemainingWritten] = await db
+          .select({ assigneeId: schema.rfpAssignments.assigneeId })
+          .from(schema.rfpAssignments)
+          .where(
+            and(
+              eq(schema.rfpAssignments.status, "written"),
+              eq(schema.rfpAssignments.assignmentKind, "initial"),
+              eq(schema.rfpAssignments.isTest, false),
+              isNull(schema.rfpAssignments.reassignedFromId)
+            )
+          )
+          .orderBy(desc(schema.rfpAssignments.writtenAt), desc(schema.rfpAssignments.id))
+          .limit(1);
+        await db
+          .update(schema.assignmentSettings)
+          .set({
+            lastAssignedAssigneeId: latestRemainingWritten?.assigneeId ?? null,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.assignmentSettings.id, 1));
+      }
+    }
+  }
+
   return updated.length;
 }
 
@@ -645,6 +725,7 @@ async function flushPendingAssignmentsToSheetInner(options: {
   let failed = 0;
   const positions: FlushSheetResult["positions"] = [];
   const errors: FlushSheetResult["errors"] = [];
+  const writtenAutoCandidates: Array<typeof schema.rfpAssignments.$inferSelect> = [];
 
   const [settingsRow] = await db
     .select({ sheetSchemaVersion: schema.assignmentSettings.sheetSchemaVersion })
@@ -749,6 +830,18 @@ async function flushPendingAssignmentsToSheetInner(options: {
         positions.push({ id: p.id, tabName, rowNumber: p.rowNumber, index: p.index, dateHeader: p.dateHeader });
         written++;
       }
+
+      const writtenPlannedIds = new Set(planned.map((p) => p.id));
+      const writtenAutoRows = rows.filter(
+        (r) =>
+          writtenPlannedIds.has(r.id) &&
+          r.assignmentKind === "initial" &&
+          r.reassignedFromId == null &&
+          !manualClaimAssignmentIds.has(r.id)
+      );
+      if (writtenAutoRows.length > 0) {
+        writtenAutoCandidates.push(...writtenAutoRows);
+      }
     } catch (err) {
       const msg = sanitizeSheetError(err);
       errors.push({ tabName, error: msg });
@@ -766,6 +859,43 @@ async function flushPendingAssignmentsToSheetInner(options: {
         .set({ lastError: msg, lastErrorAt: new Date(), updatedAt: new Date() })
         .where(eq(schema.assignmentSettings.id, 1));
       failed += rows.length;
+    }
+  }
+
+  if (writtenAutoCandidates.length > 0) {
+    const manualChangeIds = new Set<number>();
+    const changeIds = Array.from(
+      new Set(
+        writtenAutoCandidates
+          .map((r) => r.rfpChangeId)
+          .filter((id): id is number => id != null)
+      )
+    );
+    if (changeIds.length > 0) {
+      const changeRows = await Promise.resolve(
+        db
+          .select({
+            id: schema.rfpChanges.id,
+            adminCorrected: schema.rfpChanges.adminCorrected,
+          })
+          .from(schema.rfpChanges)
+          .where(inArray(schema.rfpChanges.id, changeIds))
+      ).catch(() => []);
+      for (const cr of changeRows) {
+        if ((cr as { id?: number; adminCorrected?: boolean }).adminCorrected && cr.id != null) {
+          manualChangeIds.add(cr.id);
+        }
+      }
+    }
+    const eligibleWrittenAuto = writtenAutoCandidates
+      .filter((r) => r.rfpChangeId == null || !manualChangeIds.has(r.rfpChangeId))
+      .sort((a, b) => a.assignedAt.getTime() - b.assignedAt.getTime() || a.id - b.id);
+    const lastWrittenAuto = eligibleWrittenAuto[eligibleWrittenAuto.length - 1];
+    if (lastWrittenAuto) {
+      await db
+        .update(schema.assignmentSettings)
+        .set({ lastAssignedAssigneeId: lastWrittenAuto.assigneeId, updatedAt: new Date() })
+        .where(eq(schema.assignmentSettings.id, 1));
     }
   }
 

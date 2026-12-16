@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ExternalLink, Loader2, PanelRightOpen, Search } from "lucide-react";
 import { formatIstDate } from "@/lib/formatDate";
 import { SOURCE_DISPLAY_BADGES } from "@/lib/pipeline/updateLabels";
+import { Pagination } from "@/components/Pagination";
 import {
   type AdminTabActionHelpers,
   type DuplicatePairRow,
@@ -14,12 +15,20 @@ import {
 
 interface DuplicatesTabProps extends AdminTabActionHelpers {
   duplicates: DuplicatePairRow[];
+  page?: number;
+  totalPages?: number;
+  total?: number;
+  onPageChange?: (page: number) => void;
   showRawIso?: boolean;
   onInspectDuplicate?: (side: DuplicatePairSide, filterReason: string) => void;
 }
 
 export function DuplicatesTab({
   duplicates,
+  page = 1,
+  totalPages = 1,
+  total,
+  onPageChange,
   isActionBusy,
   runAction,
   reload,
@@ -298,6 +307,15 @@ export function DuplicatesTab({
           })
         )}
       </div>
+      {onPageChange && (
+        <Pagination
+          page={page}
+          totalPages={totalPages}
+          total={total ?? visible.length}
+          onPageChange={onPageChange}
+          itemLabel="duplicates"
+        />
+      )}
     </div>
   );
 }

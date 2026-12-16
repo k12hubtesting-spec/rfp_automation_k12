@@ -375,8 +375,8 @@ export async function GET(req: NextRequest) {
   const windowKey = sp.get("window") || "24h";
   const categoryFilter = sp.get("category")?.trim() || "all";
   const q = sp.get("q")?.trim().toLowerCase() || "";
-  const pageNum = Math.max(1, Number(sp.get("page") || "1"));
-  const limit = Math.min(100, Math.max(1, Number(sp.get("limit") || "25")));
+  const pageNum = Math.max(1, Number(sp.get("page") || "1") || 1);
+  const limit = Math.min(25, Math.max(1, Number(sp.get("limit") || "25") || 25));
 
   const windowStart = getWindowStart(windowKey);
   const allowedIds = await getAllowedConnectionIds(authCheck.user, null, authCheck.policy);
@@ -423,7 +423,7 @@ export async function GET(req: NextRequest) {
   if (windowStart) attemptConds.push(gte(schema.webhookAttempts.attemptedAt, windowStart));
 
   const rowCap = Math.min(400, Math.max(120, pageNum * limit * 4));
-  const [ledgerRows, rcRows, attemptRows] = await Promise.all([
+  const [ledgerRows, rcRows, attemptRows, undoCountRows] = await Promise.all([
     db
       .select({
         id: schema.checkLedger.id,
@@ -491,7 +491,24 @@ export async function GET(req: NextRequest) {
       .where(attemptConds.length > 0 ? and(...attemptConds) : undefined)
       .orderBy(desc(schema.webhookAttempts.attemptedAt))
       .limit(Math.min(300, rowCap)),
+    Promise.resolve(
+      db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(schema.rfpChanges)
+        .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
+        .where(
+          and(
+            or(isNull(schema.rfpChanges.schoolId), eq(schema.schools.isTest, false)),
+            eq(schema.rfpChanges.changeType, "not_relevant"),
+            sql`${schema.rfpChanges.rawDiff} ? '_undoSnapshot'`,
+            changeScope ?? sql`true`
+          )
+        )
+    ).catch(() => [{ count: 0 }]),
   ]);
+  const undoableDismissCount = Number(
+    (undoCountRows[0] as { count?: unknown } | undefined)?.count ?? 0
+  ) || 0;
 
   const ledgerStatusMap = new Map<number, "new" | "reviewed" | "flagged">();
   const ledgerIdsForStatus = ledgerRows.map((r) => r.id);
@@ -725,6 +742,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     items: paged,
     summary,
+    undoableDismissCount,
     total,
     page: safePage,
     limit,

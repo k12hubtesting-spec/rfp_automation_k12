@@ -220,6 +220,17 @@ vi.mock("@/db", () => {
               .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
           }
           if (state.tableName === "rfpAssignments") {
+            if (state.params.includes("pending_write")) {
+              return mem.assignments
+                .filter(
+                  (a) =>
+                    a.status === "pending_write" &&
+                    a.assignmentKind === "initial" &&
+                    !a.isTest &&
+                    a.reassignedFromId == null
+                )
+                .sort((a, b) => b.assignedAt.getTime() - a.assignedAt.getTime() || b.id - a.id);
+            }
             return mem.assignments.filter((a) => {
               if (a.status === "reassigned") return false;
               return state.params.includes(a.canonicalIdentity) || (a.rfpChangeId !== null && state.params.includes(a.rfpChangeId));
@@ -1184,5 +1195,66 @@ describe("Assignment Sheet Engine & Rules", () => {
     expect(rAddendum.assigned).toBe(true);
     expect(rAddendum.assignment?.assigneeName).toBe("daksh");
     expect(rAddendum.assignment?.assignmentKind).toBe("update");
+  });
+
+  it("keeps Next in Rotation unchanged until an initial assignment is actually written", async () => {
+    mem.settings.lastAssignedAssigneeId = 1; // daksh -> Next in Rotation is vansh (id 2)
+    mem.changes.push(
+      {
+        id: 30,
+        connectionId: 1,
+        schoolId: 10,
+        agencyId: 100,
+        agencyName: "Test Unified SD",
+        changeType: "new_rfp",
+        needsReview: false,
+        rfpTitle: "Pending Or Failed Bid",
+        rfpId: "ROT-1",
+        dueDate: "02/20/2027",
+        dueDateParsed: "2027-02-20",
+        summary: "New RFP",
+        rfpRowId: null,
+        detectedAt: new Date("2026-12-16T10:00:00Z"),
+      },
+      {
+        id: 31,
+        connectionId: 1,
+        schoolId: 10,
+        agencyId: 100,
+        agencyName: "Test Unified SD",
+        changeType: "new_rfp",
+        needsReview: false,
+        rfpTitle: "Replacement Bid",
+        rfpId: "ROT-2",
+        dueDate: "02/21/2027",
+        dueDateParsed: "2027-02-21",
+        summary: "New RFP",
+        rfpRowId: null,
+        detectedAt: new Date("2026-12-16T10:05:00Z"),
+      }
+    );
+
+    const r1 = await assignRfpChangeIfEligible({ rfpChangeId: 30 });
+    expect(r1.assigned).toBe(true);
+    expect(r1.assignment?.assigneeName).toBe("vansh");
+    // Pending write has NOT committed rotation pointer yet
+    expect(mem.settings.lastAssignedAssigneeId).toBe(1);
+
+    // Simulate failed sheet write or withdrawal before writing -> pointer stays on daksh so vansh remains next
+    const mockFail = createMockSheetAdapter({ daksh: [], vansh: [], priyansh: [] });
+    mockFail.failNextWriteForTab.add("vansh");
+    const flushFail = await flushPendingAssignmentsToSheet({ adapter: mockFail.adapter });
+    expect(flushFail.failed).toBe(1);
+    expect(mem.settings.lastAssignedAssigneeId).toBe(1);
+
+    const r2 = await assignRfpChangeIfEligible({ rfpChangeId: 31 });
+    expect(r2.assigned).toBe(true);
+    expect(r2.assignment?.assigneeName).toBe("vansh");
+
+    // Once written to sheet, lastAssignedAssigneeId updates to vansh (id 2) -> priyansh becomes next
+    const mockOk = createMockSheetAdapter({ daksh: [], vansh: [], priyansh: [] });
+    const flushOk = await flushPendingAssignmentsToSheet({ adapter: mockOk.adapter });
+    expect(flushOk.written).toBe(1);
+    expect(mem.settings.lastAssignedAssigneeId).toBe(2);
   });
 });

@@ -273,6 +273,12 @@ export interface AssignmentsAdminData {
     withdrawn: number;
     reassigned: number;
   };
+  pagination?: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
   assignments: Array<{
     id: number;
     rfpChangeId: number | null;

@@ -8,17 +8,17 @@ const globalForDb = globalThis as unknown as {
   lastPoolUsedAt?: number;
 };
 
-const SERVERLESS_IDLE_RECYCLE_MS = 15_000;
+const SERVERLESS_IDLE_RECYCLE_MS = 4_000;
 
 function createPool(): Pool {
   const env = getEnv({ requireAuth: false, requireDb: true });
   const isServerless = Boolean(process.env.VERCEL);
   const pool = new Pool({
     connectionString: env.DATABASE_URL,
-    max: isServerless ? 3 : 15,
-    idleTimeoutMillis: isServerless ? 1_500 : 20_000,
-    connectionTimeoutMillis: 5_000,
-    query_timeout: 15_000,
+    max: isServerless ? 8 : 15,
+    idleTimeoutMillis: isServerless ? 3_000 : 20_000,
+    connectionTimeoutMillis: 10_000,
+    query_timeout: 25_000,
     keepAlive: true,
     keepAliveInitialDelayMillis: 2_000,
     allowExitOnIdle: isServerless,
@@ -27,6 +27,15 @@ function createPool(): Pool {
     // Allow pg-pool to discard dead/dropped idle sockets silently without crashing
   });
   return pool;
+}
+
+export function resetPool(): void {
+  const stalePool = globalForDb.pgPool;
+  globalForDb.pgPool = undefined;
+  globalForDb.lastPoolUsedAt = undefined;
+  if (stalePool) {
+    void stalePool.end().catch(() => {});
+  }
 }
 
 export function getPool(): Pool {

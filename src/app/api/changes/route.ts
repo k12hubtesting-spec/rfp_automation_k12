@@ -1,6 +1,7 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { and, asc, desc, eq, gte, ilike, inArray, isNull, lte, notInArray, or, sql, SQL } from "drizzle-orm";
 import { getDb, schema } from "@/db";
+import { withDbRetry } from "@/db/retry";
 import {
   connectionOrSharedScopeCondition,
   getAllowedConnectionIds,
@@ -114,8 +115,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Requested filter or sort field is blocked by access policy" }, { status: 403 });
   }
   const order = sp.get("order") === "asc" ? "asc" : "desc";
-  const page = Math.max(1, Number(sp.get("page") || "1"));
-  const limit = Math.min(100, Math.max(1, Number(sp.get("limit") || "25")));
+  const rawPage = Number(sp.get("page") || "1");
+  const rawLimit = Number(sp.get("limit") || "25");
+  const page = Number.isFinite(rawPage) ? Math.max(1, Math.floor(rawPage)) : 1;
+  const limit = Number.isFinite(rawLimit) ? Math.min(25, Math.max(1, Math.floor(rawLimit))) : 25;
   const offset = (page - 1) * limit;
 
   const db = getDb();
@@ -281,449 +284,461 @@ export async function GET(req: NextRequest) {
     }
   };
 
-  const [[countRow], pagedGroups, owners, pendingRaw, [hiddenByEduRow]] = await Promise.all([
-    db
-      .select({ count: sql<number>`COUNT(DISTINCT ${groupKeySql})::int` })
-      .from(schema.rfpChanges)
-      .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
-      .leftJoin(schema.rfps, eq(schema.rfpChanges.rfpRowId, schema.rfps.id))
-      .where(whereClause),
-    db
-      .select({ groupKey: groupKeySql })
-      .from(schema.rfpChanges)
-      .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
-      .leftJoin(schema.rfps, eq(schema.rfpChanges.rfpRowId, schema.rfps.id))
-      .where(whereClause)
-      .groupBy(groupKeySql)
-      .orderBy(groupOrderExpr)
-      .limit(limit)
-      .offset(offset),
-    user.role === "admin"
-      ? db
-          .select({ id: schema.users.id, email: schema.users.email })
-          .from(schema.users)
-          .orderBy(asc(schema.users.email))
-      : Promise.resolve([] as Array<{ id: number; email: string }>),
-    fetchPending(),
-    educationOnly
-      ? db
-          .select({ count: sql<number>`count(*)::int` })
+  try {
+    const [[countRow], pagedGroups, owners, pendingRaw, [hiddenByEduRow]] = await withDbRetry(() =>
+      Promise.all([
+        db
+          .select({ count: sql<number>`COUNT(DISTINCT ${groupKeySql})::int` })
           .from(schema.rfpChanges)
           .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
-          .where(
-            and(
-              or(isNull(schema.rfpChanges.schoolId), eq(schema.schools.isTest, false)),
-              scopeCond ?? sql`true`,
-              showOtherChanges
-                ? or(inArray(schema.rfpChanges.changeType, [...RFP_VISIBLE_CHANGE_TYPES]), eq(schema.rfpChanges.needsReview, true))
-                : or(inArray(schema.rfpChanges.changeType, [...DEFAULT_VISIBLE_CHANGE_TYPES]), eq(schema.rfpChanges.needsReview, true)),
-              eq(schema.rfpChanges.isEducation, false)
+          .leftJoin(schema.rfps, eq(schema.rfpChanges.rfpRowId, schema.rfps.id))
+          .where(whereClause),
+        db
+          .select({ groupKey: groupKeySql })
+          .from(schema.rfpChanges)
+          .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
+          .leftJoin(schema.rfps, eq(schema.rfpChanges.rfpRowId, schema.rfps.id))
+          .where(whereClause)
+          .groupBy(groupKeySql)
+          .orderBy(groupOrderExpr)
+          .limit(limit)
+          .offset(offset),
+        page === 1 && user.role === "admin"
+          ? db
+            .select({ id: schema.users.id, email: schema.users.email })
+            .from(schema.users)
+            .orderBy(asc(schema.users.email))
+          : Promise.resolve([] as Array<{ id: number; email: string }>),
+        page === 1 ? fetchPending() : Promise.resolve([]),
+        page === 1 && educationOnly
+          ? db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(schema.rfpChanges)
+            .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
+            .where(
+              and(
+                or(isNull(schema.rfpChanges.schoolId), eq(schema.schools.isTest, false)),
+                scopeCond ?? sql`true`,
+                showOtherChanges
+                  ? or(inArray(schema.rfpChanges.changeType, [...RFP_VISIBLE_CHANGE_TYPES]), eq(schema.rfpChanges.needsReview, true))
+                  : or(inArray(schema.rfpChanges.changeType, [...DEFAULT_VISIBLE_CHANGE_TYPES]), eq(schema.rfpChanges.needsReview, true)),
+                eq(schema.rfpChanges.isEducation, false)
+              )
             )
-          )
-      : Promise.resolve([{ count: 0 }]),
-  ]);
+          : Promise.resolve([{ count: 0 }]),
+      ])
+    );
 
-  const groupKeys = pagedGroups.map((g) => g.groupKey).filter(Boolean);
-  let entries: Array<Record<string, unknown>> = [];
+    const groupKeys = pagedGroups.map((g) => g.groupKey).filter(Boolean);
+    let entries: Array<Record<string, unknown>> = [];
 
-  if (groupKeys.length > 0) {
-    // Extract exact school IDs and IST day bounds from the paged groupKeys so Postgres can use indexes cleanly
-    const pagedSchoolIds: number[] = [];
-    let allGroupsHaveSchoolId = true;
-    let minDay = "";
-    let maxDay = "";
-    for (const gk of groupKeys) {
-      const sep = gk.indexOf("|");
-      const prefix = sep >= 0 ? gk.slice(0, sep) : gk;
-      const day = sep >= 0 ? gk.slice(sep + 1) : "";
-      if (prefix.startsWith("school:")) {
-        const sid = Number(prefix.slice("school:".length));
-        if (Number.isInteger(sid) && sid > 0) pagedSchoolIds.push(sid);
-        else allGroupsHaveSchoolId = false;
-      } else {
-        allGroupsHaveSchoolId = false;
+    if (groupKeys.length > 0) {
+      // Extract exact school IDs and IST day bounds from the paged groupKeys so Postgres can use indexes cleanly
+      const pagedSchoolIds: number[] = [];
+      let allGroupsHaveSchoolId = true;
+      let minDay = "";
+      let maxDay = "";
+      for (const gk of groupKeys) {
+        const sep = gk.indexOf("|");
+        const prefix = sep >= 0 ? gk.slice(0, sep) : gk;
+        const day = sep >= 0 ? gk.slice(sep + 1) : "";
+        if (prefix.startsWith("school:")) {
+          const sid = Number(prefix.slice("school:".length));
+          if (Number.isInteger(sid) && sid > 0) pagedSchoolIds.push(sid);
+          else allGroupsHaveSchoolId = false;
+        } else {
+          allGroupsHaveSchoolId = false;
+        }
+        if (/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+          if (!minDay || day < minDay) minDay = day;
+          if (!maxDay || day > maxDay) maxDay = day;
+        }
       }
-      if (/^\d{4}-\d{2}-\d{2}$/.test(day)) {
-        if (!minDay || day < minDay) minDay = day;
-        if (!maxDay || day > maxDay) maxDay = day;
+
+      const indexHints: SQL[] = [inArray(groupKeySql, groupKeys)];
+      if (allGroupsHaveSchoolId && pagedSchoolIds.length > 0) {
+        indexHints.push(inArray(schema.rfpChanges.schoolId, pagedSchoolIds));
       }
-    }
+      if (minDay && maxDay) {
+        // ±1 day buffer around UTC ensures IST day boundaries are always included
+        const minBound = new Date(Date.parse(`${minDay}T00:00:00Z`) - 24 * 3600_000);
+        const maxBound = new Date(Date.parse(`${maxDay}T23:59:59Z`) + 24 * 3600_000);
+        if (!Number.isNaN(minBound.getTime())) indexHints.push(gte(schema.rfpChanges.detectedAt, minBound));
+        if (!Number.isNaN(maxBound.getTime())) indexHints.push(lte(schema.rfpChanges.detectedAt, maxBound));
+      }
 
-    const indexHints: SQL[] = [inArray(groupKeySql, groupKeys)];
-    if (allGroupsHaveSchoolId && pagedSchoolIds.length > 0) {
-      indexHints.push(inArray(schema.rfpChanges.schoolId, pagedSchoolIds));
-    }
-    if (minDay && maxDay) {
-      // ±1 day buffer around UTC ensures IST day boundaries are always included
-      const minBound = new Date(Date.parse(`${minDay}T00:00:00Z`) - 24 * 3600_000);
-      const maxBound = new Date(Date.parse(`${maxDay}T23:59:59Z`) + 24 * 3600_000);
-      if (!Number.isNaN(minBound.getTime())) indexHints.push(gte(schema.rfpChanges.detectedAt, minBound));
-      if (!Number.isNaN(maxBound.getTime())) indexHints.push(lte(schema.rfpChanges.detectedAt, maxBound));
-    }
+      const childCond = whereClause ? and(whereClause, ...indexHints) : and(...indexHints);
 
-    const childCond = whereClause ? and(whereClause, ...indexHints) : and(...indexHints);
-
-    const childRows = await db
-      .select({
-        groupKey: groupKeySql,
-        dayIst: sql<string>`to_char(${schema.rfpChanges.detectedAt} AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD')`,
-        id: schema.rfpChanges.id,
-        changeKey: schema.rfpChanges.changeKey,
-        schoolId: schema.rfpChanges.schoolId,
-        schoolName: sql<string>`COALESCE(${schema.schools.name}, ${schema.rfpChanges.agencyName}, 'Direct Source')`,
-        schoolUrl: sql<string>`COALESCE(${schema.schools.pageUrl}, '')`,
-        pagecrawlLink: sql<string>`COALESCE(${schema.schools.pagecrawlLink}, '')`,
-        sourceKey: schema.rfpChanges.sourceKey,
-        agencyName: schema.rfpChanges.agencyName,
-        isEducation: schema.rfpChanges.isEducation,
-        postedDate: schema.rfpChanges.postedDate,
-        sourceNotice: schema.rfpChanges.sourceNotice,
-        rfpRowId: schema.rfpChanges.rfpRowId,
-        detectedAt: schema.rfpChanges.detectedAt,
-        changeType: schema.rfpChanges.changeType,
-        rfpTitle: schema.rfpChanges.rfpTitle,
-        rfpId: schema.rfpChanges.rfpId,
-        dueDate: schema.rfpChanges.dueDate,
-        oldValue: schema.rfpChanges.oldValue,
-        newValue: schema.rfpChanges.newValue,
-        summary: schema.rfpChanges.summary,
-        confidence: schema.rfpChanges.confidence,
-        needsReview: schema.rfpChanges.needsReview,
-        isImportant: schema.rfpChanges.isImportant,
-        tags: schema.rfpChanges.tags,
-        linksUnavailable: schema.rfpChanges.linksUnavailable,
-        detailUrl: sql<string>`COALESCE(${schema.rfps.detailUrl}, '')`,
-        documents: sql<Array<{ url: string; label: string; file_type: string }>>`COALESCE(${schema.rfps.documents}, '[]'::jsonb)`,
-        reviewStatus: schema.rfpChanges.reviewStatus,
-        notes: schema.rfpChanges.notes,
-        rawAdded:
-          needsReview === "true"
-            ? sql<unknown>`${schema.rfpChanges.rawDiff}->'added_lines'`
-            : sql<unknown>`NULL`,
-        rawEdited:
-          needsReview === "true"
-            ? sql<unknown>`${schema.rfpChanges.rawDiff}->'edited_lines'`
-            : sql<unknown>`NULL`,
-        rawRemoved:
-          needsReview === "true"
-            ? sql<unknown>`${schema.rfpChanges.rawDiff}->'removed_lines'`
-            : sql<unknown>`NULL`,
-        ownerEmail:
-          user.role === "admin"
-            ? sql<string>`COALESCE(${schema.users.email}, '')`
-            : sql<string>`''`,
-      })
-      .from(schema.rfpChanges)
-      .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
-      .leftJoin(schema.rfps, eq(schema.rfpChanges.rfpRowId, schema.rfps.id))
-      .leftJoin(
-        schema.pagecrawlConnections,
-        eq(schema.rfpChanges.connectionId, schema.pagecrawlConnections.id)
-      )
-      .leftJoin(schema.users, eq(schema.pagecrawlConnections.ownerUserId, schema.users.id))
-      .where(childCond)
-      .orderBy(desc(schema.rfpChanges.detectedAt), desc(schema.rfpChanges.id));
-
-    // Batch-resolve active assignees in 1 query instead of N correlated subqueries
-    const assigneeByChangeId = new Map<number, string>();
-    const assigneeByRfpRowId = new Map<number, string>();
-    if (childRows.length > 0 && schema.rfpAssignments) {
-      try {
-        const changeIds = childRows.map((r) => r.id);
-        const rfpRowIds = Array.from(
-          new Set(childRows.map((r) => r.rfpRowId).filter((v): v is number => v != null))
-        );
-        const assignRows = await db
+      const childRows = await withDbRetry(() =>
+        db
           .select({
-            rfpChangeId: schema.rfpAssignments.rfpChangeId,
-            rfpRowId: schema.rfpAssignments.rfpRowId,
-            assigneeName: schema.rfpAssignments.assigneeName,
+            groupKey: groupKeySql,
+            dayIst: sql<string>`to_char(${schema.rfpChanges.detectedAt} AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD')`,
+            id: schema.rfpChanges.id,
+            changeKey: schema.rfpChanges.changeKey,
+            schoolId: schema.rfpChanges.schoolId,
+            schoolName: sql<string>`COALESCE(${schema.schools.name}, ${schema.rfpChanges.agencyName}, 'Direct Source')`,
+            schoolUrl: sql<string>`COALESCE(${schema.schools.pageUrl}, '')`,
+            pagecrawlLink: sql<string>`COALESCE(${schema.schools.pagecrawlLink}, '')`,
+            sourceKey: schema.rfpChanges.sourceKey,
+            agencyName: schema.rfpChanges.agencyName,
+            isEducation: schema.rfpChanges.isEducation,
+            postedDate: schema.rfpChanges.postedDate,
+            sourceNotice: schema.rfpChanges.sourceNotice,
+            rfpRowId: schema.rfpChanges.rfpRowId,
+            detectedAt: schema.rfpChanges.detectedAt,
+            changeType: schema.rfpChanges.changeType,
+            rfpTitle: schema.rfpChanges.rfpTitle,
+            rfpId: schema.rfpChanges.rfpId,
+            dueDate: schema.rfpChanges.dueDate,
+            oldValue: schema.rfpChanges.oldValue,
+            newValue: schema.rfpChanges.newValue,
+            summary: schema.rfpChanges.summary,
+            confidence: schema.rfpChanges.confidence,
+            needsReview: schema.rfpChanges.needsReview,
+            isImportant: schema.rfpChanges.isImportant,
+            tags: schema.rfpChanges.tags,
+            linksUnavailable: schema.rfpChanges.linksUnavailable,
+            detailUrl: sql<string>`COALESCE(${schema.rfps.detailUrl}, '')`,
+            documents: sql<Array<{ url: string; label: string; file_type: string }>>`COALESCE(${schema.rfps.documents}, '[]'::jsonb)`,
+            reviewStatus: schema.rfpChanges.reviewStatus,
+            notes: schema.rfpChanges.notes,
+            rawAdded:
+              needsReview === "true"
+                ? sql<unknown>`${schema.rfpChanges.rawDiff}->'added_lines'`
+                : sql<unknown>`NULL`,
+            rawEdited:
+              needsReview === "true"
+                ? sql<unknown>`${schema.rfpChanges.rawDiff}->'edited_lines'`
+                : sql<unknown>`NULL`,
+            rawRemoved:
+              needsReview === "true"
+                ? sql<unknown>`${schema.rfpChanges.rawDiff}->'removed_lines'`
+                : sql<unknown>`NULL`,
+            ownerEmail:
+              user.role === "admin"
+                ? sql<string>`COALESCE(${schema.users.email}, '')`
+                : sql<string>`''`,
           })
-          .from(schema.rfpAssignments)
-          .where(
-            and(
-              notInArray(schema.rfpAssignments.status, ["withdrawn", "reassigned"]),
-              rfpRowIds.length > 0
-                ? or(
+          .from(schema.rfpChanges)
+          .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
+          .leftJoin(schema.rfps, eq(schema.rfpChanges.rfpRowId, schema.rfps.id))
+          .leftJoin(
+            schema.pagecrawlConnections,
+            eq(schema.rfpChanges.connectionId, schema.pagecrawlConnections.id)
+          )
+          .leftJoin(schema.users, eq(schema.pagecrawlConnections.ownerUserId, schema.users.id))
+          .where(childCond)
+          .orderBy(desc(schema.rfpChanges.detectedAt), desc(schema.rfpChanges.id))
+      );
+
+      // Batch-resolve active assignees in 1 query instead of N correlated subqueries
+      const assigneeByChangeId = new Map<number, string>();
+      const assigneeByRfpRowId = new Map<number, string>();
+      if (childRows.length > 0 && schema.rfpAssignments) {
+        try {
+          const changeIds = childRows.map((r) => r.id);
+          const rfpRowIds = Array.from(
+            new Set(childRows.map((r) => r.rfpRowId).filter((v): v is number => v != null))
+          );
+          const assignRows = await db
+            .select({
+              rfpChangeId: schema.rfpAssignments.rfpChangeId,
+              rfpRowId: schema.rfpAssignments.rfpRowId,
+              assigneeName: schema.rfpAssignments.assigneeName,
+            })
+            .from(schema.rfpAssignments)
+            .where(
+              and(
+                notInArray(schema.rfpAssignments.status, ["withdrawn", "reassigned"]),
+                rfpRowIds.length > 0
+                  ? or(
                     inArray(schema.rfpAssignments.rfpChangeId, changeIds),
                     inArray(schema.rfpAssignments.rfpRowId, rfpRowIds)
                   )
-                : inArray(schema.rfpAssignments.rfpChangeId, changeIds)
+                  : inArray(schema.rfpAssignments.rfpChangeId, changeIds)
+              )
             )
-          )
-          .orderBy(desc(schema.rfpAssignments.assignedAt));
-        for (const a of assignRows) {
-          if (a.rfpChangeId != null && !assigneeByChangeId.has(a.rfpChangeId)) {
-            assigneeByChangeId.set(a.rfpChangeId, a.assigneeName);
+            .orderBy(desc(schema.rfpAssignments.assignedAt));
+          for (const a of assignRows) {
+            if (a.rfpChangeId != null && !assigneeByChangeId.has(a.rfpChangeId)) {
+              assigneeByChangeId.set(a.rfpChangeId, a.assigneeName);
+            }
+            if (a.rfpRowId != null && !assigneeByRfpRowId.has(a.rfpRowId)) {
+              assigneeByRfpRowId.set(a.rfpRowId, a.assigneeName);
+            }
           }
-          if (a.rfpRowId != null && !assigneeByRfpRowId.has(a.rfpRowId)) {
-            assigneeByRfpRowId.set(a.rfpRowId, a.assigneeName);
+        } catch {
+          // Non-fatal fallback
+        }
+      }
+
+      const byGroup = new Map<
+        string,
+        Array<
+          Omit<(typeof childRows)[number], "rawAdded" | "rawEdited" | "rawRemoved"> & {
+            assigneeName: string;
+            isPastDue: boolean;
+            updateOneLiner: string;
+            changedLinesPreview: string[];
+          }
+        >
+      >();
+      for (const r of childRows) {
+        const pastDue = isDueDatePastIst(r.dueDate);
+        const fallbackDiff = (r as { rawDiff?: { added_lines?: unknown; removed_lines?: unknown; edited_lines?: unknown } }).rawDiff;
+        const addedLines = r.rawAdded ?? fallbackDiff?.added_lines;
+        const editedLines = r.rawEdited ?? fallbackDiff?.edited_lines;
+        const removedLines = r.rawRemoved ?? fallbackDiff?.removed_lines;
+        const preview: string[] = [];
+        if (Array.isArray(addedLines)) {
+          for (const l of addedLines) {
+            if (preview.length >= 5) break;
+            const t = String(l ?? "").trim();
+            if (t) preview.push(`+ ${t.slice(0, 140)}`);
           }
         }
-      } catch {
-        // Non-fatal fallback
+        if (Array.isArray(editedLines) && preview.length < 5) {
+          for (const e of editedLines as Array<{ old?: string; new?: string }>) {
+            if (preview.length >= 5) break;
+            const t = `${String(e?.old ?? "").trim()} -> ${String(e?.new ?? "").trim()}`.trim();
+            if (t && t !== "->") preview.push(`~ ${t.slice(0, 140)}`);
+          }
+        }
+        if (Array.isArray(removedLines) && preview.length < 5) {
+          for (const l of removedLines) {
+            if (preview.length >= 5) break;
+            const t = String(l ?? "").trim();
+            if (t) preview.push(`- ${t.slice(0, 140)}`);
+          }
+        }
+        const { rawAdded: _a, rawEdited: _e, rawRemoved: _r, ...rest } = r;
+        const resolvedAssignee =
+          (r as { assigneeName?: string }).assigneeName ||
+          assigneeByChangeId.get(r.id) ||
+          (r.rfpRowId != null ? assigneeByRfpRowId.get(r.rfpRowId) : undefined) ||
+          "";
+        const list = byGroup.get(r.groupKey) ?? [];
+        list.push({
+          ...rest,
+          assigneeName: resolvedAssignee,
+          isPastDue: pastDue,
+          updateOneLiner: formatUpdateSummaryLine(r),
+          changedLinesPreview: preview.slice(0, 5),
+        });
+        byGroup.set(r.groupKey, list);
       }
+
+      entries = groupKeys
+        .map((gk) => {
+          const items = byGroup.get(gk) ?? [];
+          if (items.length === 0) return null;
+          const first = items[0];
+          const sources = Array.from(new Set(items.map((i) => i.sourceKey || "pagecrawl")));
+          const docsCount = items.reduce((acc, i) => acc + (i.documents?.length ?? 0), 0);
+          const allReviewed = items.every((i) => i.reviewStatus === "reviewed");
+          const anyFlagged = items.some((i) => i.reviewStatus === "flagged");
+          return {
+            entryKey: gk,
+            id: first.id,
+            schoolId: first.schoolId,
+            schoolName: first.schoolName,
+            schoolUrl: first.schoolUrl,
+            pagecrawlLink: first.pagecrawlLink,
+            dayIst: first.dayIst,
+            detectedAt: first.detectedAt,
+            changeCount: items.length,
+            summaryLine: buildSummaryLine(items, showOtherChanges),
+            sources,
+            docsCount,
+            isImportant: items.some((i) => i.isImportant),
+            needsReview: items.some((i) => i.needsReview),
+            reviewStatus: anyFlagged ? "flagged" : allReviewed ? "reviewed" : "new",
+            ownerEmail: first.ownerEmail,
+            assignedTo: Array.from(new Set(items.map((i) => i.assigneeName).filter(Boolean))),
+            items,
+          };
+        })
+        .filter((e): e is NonNullable<typeof e> => e !== null);
     }
 
-    const byGroup = new Map<
-      string,
-      Array<
-        Omit<(typeof childRows)[number], "rawAdded" | "rawEdited" | "rawRemoved"> & {
-          assigneeName: string;
-          isPastDue: boolean;
-          updateOneLiner: string;
-          changedLinesPreview: string[];
-        }
-      >
-    >();
-    for (const r of childRows) {
-      const pastDue = isDueDatePastIst(r.dueDate);
-      const fallbackDiff = (r as { rawDiff?: { added_lines?: unknown; removed_lines?: unknown; edited_lines?: unknown } }).rawDiff;
-      const addedLines = r.rawAdded ?? fallbackDiff?.added_lines;
-      const editedLines = r.rawEdited ?? fallbackDiff?.edited_lines;
-      const removedLines = r.rawRemoved ?? fallbackDiff?.removed_lines;
-      const preview: string[] = [];
-      if (Array.isArray(addedLines)) {
-        for (const l of addedLines) {
-          if (preview.length >= 5) break;
-          const t = String(l ?? "").trim();
-          if (t) preview.push(`+ ${t.slice(0, 140)}`);
-        }
-      }
-      if (Array.isArray(editedLines) && preview.length < 5) {
-        for (const e of editedLines as Array<{ old?: string; new?: string }>) {
-          if (preview.length >= 5) break;
-          const t = `${String(e?.old ?? "").trim()} -> ${String(e?.new ?? "").trim()}`.trim();
-          if (t && t !== "->") preview.push(`~ ${t.slice(0, 140)}`);
-        }
-      }
-      if (Array.isArray(removedLines) && preview.length < 5) {
-        for (const l of removedLines) {
-          if (preview.length >= 5) break;
-          const t = String(l ?? "").trim();
-          if (t) preview.push(`- ${t.slice(0, 140)}`);
-        }
-      }
-      const { rawAdded: _a, rawEdited: _e, rawRemoved: _r, ...rest } = r;
-      const resolvedAssignee =
-        (r as { assigneeName?: string }).assigneeName ||
-        assigneeByChangeId.get(r.id) ||
-        (r.rfpRowId != null ? assigneeByRfpRowId.get(r.rfpRowId) : undefined) ||
-        "";
-      const list = byGroup.get(r.groupKey) ?? [];
-      list.push({
-        ...rest,
-        assigneeName: resolvedAssignee,
-        isPastDue: pastDue,
-        updateOneLiner: formatUpdateSummaryLine(r),
-        changedLinesPreview: preview.slice(0, 5),
-      });
-      byGroup.set(r.groupKey, list);
-    }
+    const pendingEvents = pendingRaw.map((p) => {
+      const body = (p.parsedBody ?? {}) as { title?: string; page?: { name?: string } };
+      return {
+        id: p.id,
+        schoolName: p.schoolName || body.page?.name || body.title || `Webhook Event #${p.id}`,
+        receivedAt: p.receivedAt,
+        processStatus: p.processStatus,
+        statusLabel: "Pending classification",
+      };
+    });
 
-    entries = groupKeys
-      .map((gk) => {
-        const items = byGroup.get(gk) ?? [];
-        if (items.length === 0) return null;
-        const first = items[0];
-        const sources = Array.from(new Set(items.map((i) => i.sourceKey || "pagecrawl")));
-        const docsCount = items.reduce((acc, i) => acc + (i.documents?.length ?? 0), 0);
-        const allReviewed = items.every((i) => i.reviewStatus === "reviewed");
-        const anyFlagged = items.some((i) => i.reviewStatus === "flagged");
-        return {
+    if (includeExisting && !isMemberRestricted && page === 1 && !needsReview && (!type || type === "existing")) {
+      const existingConds: SQL[] = [
+        eq(schema.rfps.isBaseline, true),
+        eq(schema.rfps.status, "existing"),
+      ];
+      const rfpScope = connectionOrSharedScopeCondition(schema.rfps.connectionId, allowedIds);
+      if (rfpScope) existingConds.push(rfpScope);
+      if (educationOnly) existingConds.push(eq(schema.rfps.isEducation, true));
+      if (school) existingConds.push(ilike(schema.rfps.agency, `%${school}%`));
+      if (hasDocuments === "true") {
+        existingConds.push(
+          sql`(jsonb_array_length(COALESCE(${schema.rfps.documents}, '[]'::jsonb)) > 0 OR COALESCE(${schema.rfps.detailUrl}, '') <> '')`
+        );
+      }
+      if (q) {
+        const pattern = `%${q}%`;
+        existingConds.push(
+          or(
+            ilike(schema.rfps.agency, pattern),
+            ilike(schema.rfps.title, pattern),
+            ilike(schema.rfps.rfpNumber, pattern)
+          )!
+        );
+      }
+      const existingRows = await db
+        .select({
+          id: schema.rfps.id,
+          schoolId: schema.rfps.schoolId,
+          schoolName: sql<string>`COALESCE(${schema.schools.name}, ${schema.rfps.agency})`,
+          schoolUrl: sql<string>`COALESCE(${schema.schools.pageUrl}, ${schema.rfps.sourcePageUrl})`,
+          pagecrawlLink: sql<string>`COALESCE(${schema.schools.pagecrawlLink}, '')`,
+          sourceKey: schema.rfps.sourceKey,
+          rfpTitle: schema.rfps.title,
+          rfpId: schema.rfps.rfpNumber,
+          dueDate: schema.rfps.dueDate,
+          detailUrl: schema.rfps.detailUrl,
+          documents: schema.rfps.documents,
+          firstSeenAt: schema.rfps.firstSeenAt,
+          lastSeenAt: schema.rfps.lastSeenAt,
+        })
+        .from(schema.rfps)
+        .leftJoin(schema.schools, eq(schema.rfps.schoolId, schema.schools.id))
+        .where(and(...existingConds))
+        .orderBy(desc(schema.rfps.lastSeenAt))
+        .limit(100);
+
+      const bySchool = new Map<string, typeof existingRows>();
+      for (const row of existingRows) {
+        const gk = `existing:${row.schoolId ?? row.schoolName}`;
+        const arr = bySchool.get(gk) ?? [];
+        arr.push(row);
+        bySchool.set(gk, arr);
+      }
+
+      for (const [gk, list] of bySchool.entries()) {
+        const first = list[0];
+        const docsCount = list.reduce((acc, r) => acc + (r.documents?.length ?? 0), 0);
+        entries.push({
           entryKey: gk,
-          id: first.id,
+          id: -first.id,
           schoolId: first.schoolId,
           schoolName: first.schoolName,
           schoolUrl: first.schoolUrl,
           pagecrawlLink: first.pagecrawlLink,
-          dayIst: first.dayIst,
-          detectedAt: first.detectedAt,
-          changeCount: items.length,
-          summaryLine: buildSummaryLine(items, showOtherChanges),
-          sources,
+          dayIst: new Date(first.firstSeenAt).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }),
+          latestDetectedAt: first.lastSeenAt,
+          summaryLine: `${list.length} existing RFP${list.length > 1 ? "s" : ""}`,
+          itemCount: list.length,
+          sources: Array.from(new Set(list.map((r) => r.sourceKey || "pagecrawl"))),
           docsCount,
-          isImportant: items.some((i) => i.isImportant),
-          needsReview: items.some((i) => i.needsReview),
-          reviewStatus: anyFlagged ? "flagged" : allReviewed ? "reviewed" : "new",
-          ownerEmail: first.ownerEmail,
-          assignedTo: Array.from(new Set(items.map((i) => i.assigneeName).filter(Boolean))),
-          items,
-        };
-      })
-      .filter((e): e is NonNullable<typeof e> => e !== null);
-  }
-
-  const pendingEvents = pendingRaw.map((p) => {
-    const body = (p.parsedBody ?? {}) as { title?: string; page?: { name?: string } };
-    return {
-      id: p.id,
-      schoolName: p.schoolName || body.page?.name || body.title || `Webhook Event #${p.id}`,
-      receivedAt: p.receivedAt,
-      processStatus: p.processStatus,
-      statusLabel: "Pending classification",
-    };
-  });
-
-  if (includeExisting && !isMemberRestricted && page === 1 && !needsReview && (!type || type === "existing")) {
-    const existingConds: SQL[] = [
-      eq(schema.rfps.isBaseline, true),
-      eq(schema.rfps.status, "existing"),
-    ];
-    const rfpScope = connectionOrSharedScopeCondition(schema.rfps.connectionId, allowedIds);
-    if (rfpScope) existingConds.push(rfpScope);
-    if (educationOnly) existingConds.push(eq(schema.rfps.isEducation, true));
-    if (school) existingConds.push(ilike(schema.rfps.agency, `%${school}%`));
-    if (hasDocuments === "true") {
-      existingConds.push(
-        sql`(jsonb_array_length(COALESCE(${schema.rfps.documents}, '[]'::jsonb)) > 0 OR COALESCE(${schema.rfps.detailUrl}, '') <> '')`
-      );
-    }
-    if (q) {
-      const pattern = `%${q}%`;
-      existingConds.push(
-        or(
-          ilike(schema.rfps.agency, pattern),
-          ilike(schema.rfps.title, pattern),
-          ilike(schema.rfps.rfpNumber, pattern)
-        )!
-      );
-    }
-    const existingRows = await db
-      .select({
-        id: schema.rfps.id,
-        schoolId: schema.rfps.schoolId,
-        schoolName: sql<string>`COALESCE(${schema.schools.name}, ${schema.rfps.agency})`,
-        schoolUrl: sql<string>`COALESCE(${schema.schools.pageUrl}, ${schema.rfps.sourcePageUrl})`,
-        pagecrawlLink: sql<string>`COALESCE(${schema.schools.pagecrawlLink}, '')`,
-        sourceKey: schema.rfps.sourceKey,
-        rfpTitle: schema.rfps.title,
-        rfpId: schema.rfps.rfpNumber,
-        dueDate: schema.rfps.dueDate,
-        detailUrl: schema.rfps.detailUrl,
-        documents: schema.rfps.documents,
-        firstSeenAt: schema.rfps.firstSeenAt,
-        lastSeenAt: schema.rfps.lastSeenAt,
-      })
-      .from(schema.rfps)
-      .leftJoin(schema.schools, eq(schema.rfps.schoolId, schema.schools.id))
-      .where(and(...existingConds))
-      .orderBy(desc(schema.rfps.lastSeenAt))
-      .limit(100);
-
-    const bySchool = new Map<string, typeof existingRows>();
-    for (const row of existingRows) {
-      const gk = `existing:${row.schoolId ?? row.schoolName}`;
-      const arr = bySchool.get(gk) ?? [];
-      arr.push(row);
-      bySchool.set(gk, arr);
-    }
-
-    for (const [gk, list] of bySchool.entries()) {
-      const first = list[0];
-      const docsCount = list.reduce((acc, r) => acc + (r.documents?.length ?? 0), 0);
-      entries.push({
-        entryKey: gk,
-        id: -first.id,
-        schoolId: first.schoolId,
-        schoolName: first.schoolName,
-        schoolUrl: first.schoolUrl,
-        pagecrawlLink: first.pagecrawlLink,
-        dayIst: new Date(first.firstSeenAt).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }),
-        latestDetectedAt: first.lastSeenAt,
-        summaryLine: `${list.length} existing RFP${list.length > 1 ? "s" : ""}`,
-        itemCount: list.length,
-        sources: Array.from(new Set(list.map((r) => r.sourceKey || "pagecrawl"))),
-        docsCount,
-        allReviewed: true,
-        anyFlagged: false,
-        items: list.map((r) => ({
-          id: -r.id,
-          schoolId: r.schoolId,
-          schoolName: r.schoolName,
-          schoolUrl: r.schoolUrl,
-          pagecrawlLink: r.pagecrawlLink,
-          sourceKey: r.sourceKey,
-          agencyName: r.schoolName,
-          educationLevel: "other",
-          rfpRowId: r.id,
-          sourceNotice: "existing baseline listing",
-          groupKey: gk,
-          dayIst: new Date(r.firstSeenAt).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }),
-          detectedAt: r.firstSeenAt,
-          changeType: "existing",
-          rfpTitle: r.rfpTitle,
-          rfpId: r.rfpId,
-          dueDate: r.dueDate,
-          oldValue: "",
-          newValue: "",
-          summary: "Existing RFP tracked on school page",
-          confidence: 1,
-          needsReview: false,
-          isImportant: false,
-          tags: [],
-          linksUnavailable: false,
-          detailUrl: r.detailUrl || "",
-          documents: r.documents ?? [],
-          reviewStatus: "reviewed",
-          notes: "",
-          ownerEmail: "",
-          isPastDue: isDueDatePastIst(r.dueDate),
-          updateOneLiner: "",
-          changedLinesPreview: [],
-        })),
-      });
-    }
-  }
-
-  if (shouldProcessWebhookInline()) {
-    const shouldDrainPending =
-      pendingEvents.length > 0 && Date.now() - lastChangesAutoDrainAt > 30_000;
-    const shouldCheckSources = Date.now() - lastChangesSourceCheckAt > 120_000;
-
-    if (shouldDrainPending || shouldCheckSources) {
-      if (shouldDrainPending) lastChangesAutoDrainAt = Date.now();
-      if (shouldCheckSources) lastChangesSourceCheckAt = Date.now();
-      try {
-        after(async () => {
-          try {
-            if (shouldDrainPending) {
-              await recoverStuckProcessingEvents(10, false).catch(() => null);
-              await drainPendingWebhooks(5);
-              await flushPendingAssignmentsToSheet({ includeFailed: false }).catch(() => null);
-            }
-            if (shouldCheckSources) {
-              await syncStaleActiveSourcesIfDue({ staleAfterMinutes: 10, maxRequests: 12 });
-            }
-          } catch (err) {
-            console.error("[changes] Background sync/drain failed:", err);
-          }
+          allReviewed: true,
+          anyFlagged: false,
+          items: list.map((r) => ({
+            id: -r.id,
+            schoolId: r.schoolId,
+            schoolName: r.schoolName,
+            schoolUrl: r.schoolUrl,
+            pagecrawlLink: r.pagecrawlLink,
+            sourceKey: r.sourceKey,
+            agencyName: r.schoolName,
+            educationLevel: "other",
+            rfpRowId: r.id,
+            sourceNotice: "existing baseline listing",
+            groupKey: gk,
+            dayIst: new Date(r.firstSeenAt).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }),
+            detectedAt: r.firstSeenAt,
+            changeType: "existing",
+            rfpTitle: r.rfpTitle,
+            rfpId: r.rfpId,
+            dueDate: r.dueDate,
+            oldValue: "",
+            newValue: "",
+            summary: "Existing RFP tracked on school page",
+            confidence: 1,
+            needsReview: false,
+            isImportant: false,
+            tags: [],
+            linksUnavailable: false,
+            detailUrl: r.detailUrl || "",
+            documents: r.documents ?? [],
+            reviewStatus: "reviewed",
+            notes: "",
+            ownerEmail: "",
+            isPastDue: isDueDatePastIst(r.dueDate),
+            updateOneLiner: "",
+            changedLinesPreview: [],
+          })),
         });
-      } catch {
-        // Outside Next.js request scope (e.g. unit tests)
       }
     }
-  }
 
-  const tDone = Date.now();
-  return NextResponse.json(
-    {
-      items: stripBlockedFields(entries, policy, effectiveRole),
-      pendingEvents,
-      hiddenByFilterCount: hiddenByEduRow?.count ?? 0,
-      total: countRow?.count ?? 0,
-      page,
-      limit,
-      totalPages: Math.max(1, Math.ceil((countRow?.count ?? 0) / limit)),
-      role: user.role,
-      owners,
-      assignees: isMemberRestricted ? [] : assigneesList,
-      currentUserAssigneeName,
-    },
-    {
-      headers: {
-        "Server-Timing": `auth;dur=${tAuth - tStart},query;dur=${tDone - tAuth},total;dur=${tDone - tStart}`,
-      },
+    if (shouldProcessWebhookInline()) {
+      const shouldDrainPending =
+        pendingEvents.length > 0 && Date.now() - lastChangesAutoDrainAt > 30_000;
+      const shouldCheckSources = Date.now() - lastChangesSourceCheckAt > 120_000;
+
+      if (shouldDrainPending || shouldCheckSources) {
+        if (shouldDrainPending) lastChangesAutoDrainAt = Date.now();
+        if (shouldCheckSources) lastChangesSourceCheckAt = Date.now();
+        try {
+          after(async () => {
+            try {
+              if (shouldDrainPending) {
+                await recoverStuckProcessingEvents(10, false).catch(() => null);
+                await drainPendingWebhooks(5);
+                await flushPendingAssignmentsToSheet({ includeFailed: false }).catch(() => null);
+              }
+              if (shouldCheckSources) {
+                await syncStaleActiveSourcesIfDue({ staleAfterMinutes: 10, maxRequests: 12 });
+              }
+            } catch (err) {
+              console.error("[changes] Background sync/drain failed:", err);
+            }
+          });
+        } catch {
+          // Outside Next.js request scope (e.g. unit tests)
+        }
+      }
     }
-  );
+
+    const tDone = Date.now();
+    return NextResponse.json(
+      {
+        items: stripBlockedFields(entries, policy, effectiveRole),
+        pendingEvents,
+        hiddenByFilterCount: hiddenByEduRow?.count ?? 0,
+        total: countRow?.count ?? 0,
+        page,
+        limit,
+        totalPages: Math.max(1, Math.ceil((countRow?.count ?? 0) / limit)),
+        role: user.role,
+        owners,
+        assignees: isMemberRestricted ? [] : assigneesList,
+        currentUserAssigneeName,
+      },
+      {
+        headers: {
+          "Server-Timing": `auth;dur=${tAuth - tStart},query;dur=${tDone - tAuth},total;dur=${tDone - tStart}`,
+        },
+      }
+    );
+  } catch (err) {
+    console.error("[changes GET] Failed:", err);
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to load RFP changes" },
+      { status: 500 }
+    );
+  }
 }

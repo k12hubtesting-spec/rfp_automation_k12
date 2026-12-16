@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { formatIstDate } from "@/lib/formatDate";
+import { Pagination } from "@/components/Pagination";
 import { type AdminTabActionHelpers, type AssignmentsAdminData, readApiJson } from "./types";
 
 interface AssignmentsTabProps extends AdminTabActionHelpers {
@@ -10,6 +11,7 @@ interface AssignmentsTabProps extends AdminTabActionHelpers {
   setAssignmentsData: React.Dispatch<React.SetStateAction<AssignmentsAdminData | null>>;
   startFromDraft: string;
   setStartFromDraft: (v: string) => void;
+  onPageChange?: (nextPage: number) => void;
 }
 
 export function AssignmentsTab({
@@ -17,6 +19,7 @@ export function AssignmentsTab({
   setAssignmentsData,
   startFromDraft,
   setStartFromDraft,
+  onPageChange,
   isActionBusy,
   runAction,
   setMessage,
@@ -93,7 +96,7 @@ export function AssignmentsTab({
         </div>
       )}
 
-      <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
         <div className="bg-white border border-slate-200 rounded-lg p-3">
           <div className="text-xs text-slate-500">Next in Rotation</div>
           <div className="text-lg font-bold text-slate-900 capitalize">
@@ -115,12 +118,6 @@ export function AssignmentsTab({
         <div className="bg-white border border-slate-200 rounded-lg p-3">
           <div className="text-xs text-slate-500">Failed</div>
           <div className="text-lg font-bold text-red-700">{assignmentsData.counts.failed}</div>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-lg p-3">
-          <div className="text-xs text-slate-500">Withdrawn</div>
-          <div className="text-lg font-bold text-slate-600">
-            {assignmentsData.counts.withdrawn}
-          </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-lg p-3">
           <div className="text-xs text-slate-500">Reassigned</div>
@@ -394,7 +391,7 @@ export function AssignmentsTab({
 
       <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
         <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-700 uppercase">
-          Assignments ({assignmentsData.assignments.length})
+          Assignments ({assignmentsData.pagination?.total ?? assignmentsData.assignments.length})
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
@@ -552,6 +549,15 @@ export function AssignmentsTab({
             </tbody>
           </table>
         </div>
+        {onPageChange && (
+          <Pagination
+            page={assignmentsData.pagination?.page ?? 1}
+            totalPages={assignmentsData.pagination?.totalPages ?? 1}
+            total={assignmentsData.pagination?.total ?? assignmentsData.assignments.length}
+            onPageChange={onPageChange}
+            itemLabel="assignments"
+          />
+        )}
       </div>
     </div>
   );

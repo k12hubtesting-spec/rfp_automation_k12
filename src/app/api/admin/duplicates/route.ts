@@ -14,13 +14,19 @@ export async function GET(req: NextRequest) {
   const authCheck = await requireMemberOrAdminApi(req);
   if (!authCheck.ok) return authCheck.response;
 
+  const sp = req.nextUrl.searchParams;
+  const rawPage = Number(sp.get("page") || "1");
+  const rawLimit = Number(sp.get("limit") || "25");
+  const page = Number.isFinite(rawPage) ? Math.max(1, Math.floor(rawPage)) : 1;
+  const limit = Number.isFinite(rawLimit) ? Math.min(25, Math.max(1, Math.floor(rawLimit))) : 25;
+
   const db = getDb();
   const pairs = await db
     .select()
     .from(schema.possibleDuplicates)
     .where(eq(schema.possibleDuplicates.status, "pending"))
     .orderBy(desc(schema.possibleDuplicates.similarity))
-    .limit(100);
+    .limit(200);
 
   const rfpIds = Array.from(new Set(pairs.flatMap((p) => [p.rfpIdA, p.rfpIdB])));
   const agencyIds = Array.from(
@@ -147,7 +153,18 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ items });
+  const total = items.length;
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const safePage = Math.min(page, totalPages);
+  const pagedItems = items.slice((safePage - 1) * limit, safePage * limit);
+
+  return NextResponse.json({
+    items: pagedItems,
+    total,
+    page: safePage,
+    limit,
+    totalPages,
+  });
 }
 
 export async function POST(req: NextRequest) {

@@ -47,6 +47,7 @@ export default function AdminStatusPage() {
   const [accessHistory, setAccessHistory] = useState<AccessHistoryRow[]>([]);
   const [previewAsMember, setPreviewAsMember] = useState(false);
   const [assignmentsData, setAssignmentsData] = useState<AssignmentsAdminData | null>(null);
+  const [assignmentsPage, setAssignmentsPage] = useState(1);
   const [startFromDraft, setStartFromDraft] = useState("");
   const [users, setUsers] = useState<UserRow[]>([]);
   const [connections, setConnections] = useState<ConnectionRow[]>([]);
@@ -178,7 +179,7 @@ export default function AdminStatusPage() {
         if (targetTab === "assignments") {
           const needUsers = isAdmin && usersCountRef.current === 0;
           const [aRes, uRes] = await Promise.all([
-            fetch("/api/admin/assignments", { cache: "no-store" }),
+            fetch(`/api/admin/assignments?page=${assignmentsPage}&limit=25`, { cache: "no-store" }),
             needUsers ? fetch("/api/admin/users", { cache: "no-store" }) : Promise.resolve(null),
           ]);
           if (aRes.ok) {
@@ -230,7 +231,7 @@ export default function AdminStatusPage() {
         }
       }
     },
-    [user.loaded, isAdmin, setMessage]
+    [user.loaded, isAdmin, assignmentsPage, setMessage]
   );
 
   const reload = useCallback(() => loadTab(tab, true, true), [loadTab, tab]);
@@ -239,6 +240,11 @@ export default function AdminStatusPage() {
     if (!user.loaded) return;
     void loadTab(tab, false, false);
   }, [user.loaded, tab, loadTab]);
+
+  useEffect(() => {
+    if (!user.loaded || tab !== "assignments") return;
+    void loadTab("assignments", true, true);
+  }, [assignmentsPage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const actionHelpers = {
     isActionBusy,
@@ -309,6 +315,7 @@ export default function AdminStatusPage() {
             setAssignmentsData={setAssignmentsData}
             startFromDraft={startFromDraft}
             setStartFromDraft={setStartFromDraft}
+            onPageChange={setAssignmentsPage}
             {...actionHelpers}
           />
         )}

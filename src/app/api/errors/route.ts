@@ -20,8 +20,8 @@ export async function GET(req: NextRequest) {
 
   const stateFilter = (sp.get("state") || sp.get("status") || "").trim();
   const q = sp.get("q")?.trim();
-  const page = Math.max(1, Number(sp.get("page") || "1"));
-  const limit = Math.min(100, Math.max(1, Number(sp.get("limit") || "25")));
+  const page = Math.max(1, Number(sp.get("page") || "1") || 1);
+  const limit = Math.min(25, Math.max(1, Number(sp.get("limit") || "25") || 25));
   const offset = (page - 1) * limit;
 
   const conditions: SQL[] = [

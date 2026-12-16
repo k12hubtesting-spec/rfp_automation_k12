@@ -23,7 +23,11 @@ export async function GET(
     return NextResponse.json({ error: "Invalid school ID" }, { status: 400 });
   }
 
-  const showOtherChanges = req.nextUrl.searchParams.get("showOtherChanges") === "true";
+  const sp = req.nextUrl.searchParams;
+  const showOtherChanges = sp.get("showOtherChanges") === "true";
+  const pageSize = 25;
+  const changesPage = Math.max(1, Number(sp.get("changesPage") || "1") || 1);
+  const listingsPage = Math.max(1, Number(sp.get("listingsPage") || "1") || 1);
 
   const [allowedIds, memberScope] = await Promise.all([
     getAllowedConnectionIds(authCheck.user),
@@ -62,7 +66,7 @@ export async function GET(
   const changeWhere = memberAssigneeCond ? and(baseChangeWhere, memberAssigneeCond) : baseChangeWhere;
 
   const db = getDb();
-  const [[school], rawChanges, currentListings] = await Promise.all([
+  const [[school], rawChanges, [changesCountRow], currentListings, [listingsCountRow]] = await Promise.all([
     db
       .select({
         id: schema.schools.id,
@@ -94,7 +98,12 @@ export async function GET(
       .from(schema.rfpChanges)
       .where(changeWhere)
       .orderBy(desc(schema.rfpChanges.detectedAt))
-      .limit(100),
+      .limit(pageSize)
+      .offset((changesPage - 1) * pageSize),
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.rfpChanges)
+      .where(changeWhere),
     db
       .select({
         id: schema.rfps.id,
@@ -110,7 +119,13 @@ export async function GET(
       })
       .from(schema.rfps)
       .where(eq(schema.rfps.schoolId, schoolId))
-      .orderBy(schema.rfps.isBaseline, desc(schema.rfps.lastSeenAt)),
+      .orderBy(schema.rfps.isBaseline, desc(schema.rfps.lastSeenAt))
+      .limit(pageSize)
+      .offset((listingsPage - 1) * pageSize),
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.rfps)
+      .where(eq(schema.rfps.schoolId, schoolId)),
   ]);
 
   if (!school) {
@@ -122,5 +137,24 @@ export async function GET(
     updateOneLiner: formatUpdateSummaryLine(c),
   }));
 
-  return NextResponse.json({ school, changes, currentListings });
+  const changesTotal = changesCountRow?.count ?? 0;
+  const listingsTotal = listingsCountRow?.count ?? 0;
+
+  return NextResponse.json({
+    school,
+    changes,
+    currentListings,
+    changesPagination: {
+      page: changesPage,
+      limit: pageSize,
+      total: changesTotal,
+      totalPages: Math.max(1, Math.ceil(changesTotal / pageSize)),
+    },
+    listingsPagination: {
+      page: listingsPage,
+      limit: pageSize,
+      total: listingsTotal,
+      totalPages: Math.max(1, Math.ceil(listingsTotal / pageSize)),
+    },
+  });
 }

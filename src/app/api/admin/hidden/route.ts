@@ -181,8 +181,8 @@ export async function GET(req: NextRequest) {
   const reasonFilter = sp.get("reason")?.trim() || "";
   const schoolFilter = sp.get("school")?.trim() || "";
   const isSample = sp.get("sample") === "20";
-  const pageNum = Math.max(1, Number(sp.get("page") || "1"));
-  const limit = Math.min(100, Math.max(1, Number(sp.get("limit") || "25")));
+  const pageNum = Math.max(1, Number(sp.get("page") || "1") || 1);
+  const limit = Math.min(25, Math.max(1, Number(sp.get("limit") || "25") || 25));
   const todayIst = getTodayIstDateString();
 
   const changeScope = connectionOrSharedScopeCondition(schema.rfpChanges.connectionId, allowedIds);

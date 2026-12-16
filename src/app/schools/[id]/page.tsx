@@ -6,6 +6,7 @@ import Link from "next/link";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
+import { Pagination } from "@/components/Pagination";
 import { formatIstDate } from "@/lib/formatDate";
 import { getDisplayStatusLabel, isShownUpdateType } from "@/lib/pipeline/updateLabels";
 
@@ -44,16 +45,21 @@ interface SchoolDetailData {
     firstSeenAt: string;
     lastSeenAt: string;
   }>;
+  changesPagination?: { page: number; limit: number; total: number; totalPages: number };
+  listingsPagination?: { page: number; limit: number; total: number; totalPages: number };
 }
 
 export default function SchoolDetailPage() {
   const params = useParams<{ id: string }>();
   const [data, setData] = useState<SchoolDetailData | null>(null);
+  const [changesPage, setChangesPage] = useState(1);
+  const [listingsPage, setListingsPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    fetch(`/api/schools/${params.id}`)
+    setLoading(true);
+    fetch(`/api/schools/${params.id}?changesPage=${changesPage}&listingsPage=${listingsPage}`)
       .then(async (r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json();
@@ -61,7 +67,7 @@ export default function SchoolDetailPage() {
       .then(setData)
       .catch((err) => setError(err instanceof Error ? err.message : "Failed to load"))
       .finally(() => setLoading(false));
-  }, [params.id]);
+  }, [params.id, changesPage, listingsPage]);
 
   return (
     <AppShell>
@@ -101,7 +107,7 @@ export default function SchoolDetailPage() {
 
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
               <div className="px-4 py-3 border-b border-slate-200 font-semibold text-sm">
-                Current RFPs on this page ({data.currentListings?.length ?? 0})
+                Current RFPs on this page ({data.listingsPagination?.total ?? data.currentListings?.length ?? 0})
               </div>
               {!data.currentListings || data.currentListings.length === 0 ? (
                 <div className="p-6 text-sm text-slate-500 text-center">
@@ -172,11 +178,20 @@ export default function SchoolDetailPage() {
                   })}
                 </div>
               )}
+              {data.listingsPagination && (
+                <Pagination
+                  page={data.listingsPagination.page}
+                  totalPages={data.listingsPagination.totalPages}
+                  total={data.listingsPagination.total}
+                  onPageChange={setListingsPage}
+                  itemLabel="listings"
+                />
+              )}
             </div>
 
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
               <div className="px-4 py-3 border-b border-slate-200 font-semibold text-sm">
-                Change History ({data.changes.length})
+                Change History ({data.changesPagination?.total ?? data.changes.length})
               </div>
               {data.changes.length === 0 ? (
                 <div className="p-6 text-sm text-slate-500 text-center">
@@ -225,6 +240,15 @@ export default function SchoolDetailPage() {
                     </div>
                   ))}
                 </div>
+              )}
+              {data.changesPagination && (
+                <Pagination
+                  page={data.changesPagination.page}
+                  totalPages={data.changesPagination.totalPages}
+                  total={data.changesPagination.total}
+                  onPageChange={setChangesPage}
+                  itemLabel="changes"
+                />
               )}
             </div>
           </>

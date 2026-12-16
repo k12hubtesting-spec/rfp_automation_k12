@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
+import { DEFAULT_VISIBLE_CHANGE_TYPES } from "@/config/classifier";
 import {
   connectionOrSharedScopeCondition,
   getAllowedConnectionIds,
@@ -11,10 +12,86 @@ import { isActionBlocked } from "@/lib/accessPolicy";
 import { NormalizedDiff } from "@/lib/pagecrawl/types";
 
 const bulkSchema = z.object({
-  ids: z.array(z.number().int().positive()).min(1).max(200),
-  action: z.enum(["review", "dismiss_not_relevant", "restore"]).default("review"),
+  ids: z.array(z.number().int().positive()).max(200).optional(),
+  action: z
+    .enum([
+      "review",
+      "dismiss_not_relevant",
+      "restore",
+      "restore_undo_snapshots",
+      "promote_new_rfp",
+    ])
+    .default("review"),
   reviewStatus: z.enum(["new", "reviewed", "flagged"]).default("reviewed"),
 });
+
+async function reactivateAndAssignRestoredChanges(
+  assignableIds: number[],
+  preferredUserId: number
+) {
+  if (assignableIds.length === 0) return { restoredAssignments: 0, assignmentInfo: null };
+  const db = getDb();
+  const existingRows = await db
+    .select({
+      id: schema.rfpAssignments.id,
+      rfpChangeId: schema.rfpAssignments.rfpChangeId,
+      status: schema.rfpAssignments.status,
+      sheetRowNumber: schema.rfpAssignments.sheetRowNumber,
+    })
+    .from(schema.rfpAssignments)
+    .where(inArray(schema.rfpAssignments.rfpChangeId, assignableIds));
+
+  const alreadyActiveChangeIds = new Set<number>();
+  const writtenRestoreIds: number[] = [];
+  const pendingRestoreIds: number[] = [];
+
+  for (const row of existingRows) {
+    if (row.rfpChangeId == null) continue;
+    if (row.status === "withdrawn") {
+      if (row.sheetRowNumber != null) {
+        writtenRestoreIds.push(row.id);
+      } else {
+        pendingRestoreIds.push(row.id);
+      }
+      alreadyActiveChangeIds.add(row.rfpChangeId);
+    } else if (row.status !== "reassigned") {
+      alreadyActiveChangeIds.add(row.rfpChangeId);
+    }
+  }
+
+  if (writtenRestoreIds.length > 0) {
+    await db
+      .update(schema.rfpAssignments)
+      .set({ status: "written", lastError: "" })
+      .where(inArray(schema.rfpAssignments.id, writtenRestoreIds));
+  }
+  if (pendingRestoreIds.length > 0) {
+    await db
+      .update(schema.rfpAssignments)
+      .set({ status: "pending_write", lastError: "" })
+      .where(inArray(schema.rfpAssignments.id, pendingRestoreIds));
+  }
+
+  const missingIds = assignableIds.filter((id) => !alreadyActiveChangeIds.has(id));
+  const { triggerAssignmentForChangesDetailed } = await import("@/lib/sheets/assignTrigger");
+  const { flushPendingAssignmentsToSheet } = await import("@/lib/sheets/assign");
+
+  let assignmentInfo = null;
+  if (missingIds.length > 0) {
+    assignmentInfo = await triggerAssignmentForChangesDetailed(missingIds, {
+      respectStartFrom: false,
+      preferredUserId,
+      flushNow: true,
+    }).catch(() => null);
+  } else if (pendingRestoreIds.length > 0) {
+    await flushPendingAssignmentsToSheet({ includeFailed: false }).catch(() => null);
+  }
+
+  return {
+    restoredAssignments: writtenRestoreIds.length + pendingRestoreIds.length,
+    assignmentInfo,
+  };
+}
 
 export async function POST(req: NextRequest) {
   const authCheck = await requireMemberOrAdminApi(req);
@@ -26,21 +103,31 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
   }
 
+  const ids = parsed.data.ids ?? [];
+  if (parsed.data.action !== "restore_undo_snapshots" && ids.length === 0) {
+    return NextResponse.json({ error: "Select at least one item" }, { status: 400 });
+  }
+
   const actionName =
     parsed.data.action === "dismiss_not_relevant"
       ? "dismiss"
-      : parsed.data.action === "restore"
+      : parsed.data.action === "restore" || parsed.data.action === "restore_undo_snapshots"
         ? "restore"
-        : parsed.data.action;
+        : parsed.data.action === "promote_new_rfp"
+          ? "confirm"
+          : parsed.data.action;
   if (isActionBlocked(actionName, authCheck.policy, authCheck.effectiveRole)) {
     return NextResponse.json({ error: `Action "${actionName}" is blocked by access policy` }, { status: 403 });
   }
 
-  const allowedIds = await getAllowedConnectionIds(authCheck.user);
+  const allowedIds = await getAllowedConnectionIds(authCheck.user, null, authCheck.policy);
   const scopeCond = connectionOrSharedScopeCondition(schema.rfpChanges.connectionId, allowedIds);
-  const whereCond = scopeCond
-    ? and(inArray(schema.rfpChanges.id, parsed.data.ids), scopeCond)
-    : inArray(schema.rfpChanges.id, parsed.data.ids);
+  const whereCond =
+    ids.length > 0
+      ? scopeCond
+        ? and(inArray(schema.rfpChanges.id, ids), scopeCond)
+        : inArray(schema.rfpChanges.id, ids)
+      : scopeCond;
 
   const db = getDb();
 
@@ -103,16 +190,34 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ updatedCount: updatedIds.length, ids: updatedIds });
   }
 
-  if (parsed.data.action === "restore") {
+  if (
+    parsed.data.action === "restore" ||
+    parsed.data.action === "restore_undo_snapshots" ||
+    parsed.data.action === "promote_new_rfp"
+  ) {
+    const queryCond =
+      parsed.data.action === "restore_undo_snapshots"
+        ? and(
+            eq(schema.rfpChanges.changeType, "not_relevant"),
+            sql`${schema.rfpChanges.rawDiff} ? '_undoSnapshot'`,
+            whereCond ?? sql`true`
+          )
+        : whereCond;
+
     const rows = await db
       .select({
         id: schema.rfpChanges.id,
         rawDiff: schema.rfpChanges.rawDiff,
+        summary: schema.rfpChanges.summary,
       })
       .from(schema.rfpChanges)
-      .where(whereCond);
+      .where(queryCond)
+      .orderBy(desc(schema.rfpChanges.updatedAt))
+      .limit(200);
 
     const restoredIds: number[] = [];
+    const assignableIds: number[] = [];
+
     for (const row of rows) {
       const raw = { ...(row.rawDiff ?? {}) } as Record<string, unknown>;
       const snap = (raw._undoSnapshot ?? {}) as {
@@ -123,20 +228,60 @@ export async function POST(req: NextRequest) {
       };
       delete raw._undoSnapshot;
 
+      const nextChangeType =
+        parsed.data.action === "promote_new_rfp"
+          ? "new_rfp"
+          : snap.changeType || "other";
+      const nextNeedsReview =
+        parsed.data.action === "promote_new_rfp"
+          ? false
+          : snap.needsReview ?? true;
+      const nextReviewStatus =
+        parsed.data.action === "promote_new_rfp"
+          ? "reviewed"
+          : snap.reviewStatus || "new";
+      const nextIsImportant =
+        parsed.data.action === "promote_new_rfp"
+          ? true
+          : snap.isImportant ?? false;
+
       await db
         .update(schema.rfpChanges)
         .set({
-          changeType: snap.changeType || "other",
-          needsReview: snap.needsReview ?? true,
-          reviewStatus: snap.reviewStatus || "new",
-          isImportant: snap.isImportant ?? false,
+          changeType: nextChangeType,
+          needsReview: nextNeedsReview,
+          reviewStatus: nextReviewStatus,
+          isImportant: nextIsImportant,
+          adminCorrected: true,
+          needsReclassify: false,
           rawDiff: raw,
+          ...(parsed.data.action === "promote_new_rfp" && !row.summary
+            ? { summary: "Confirmed as New RFP from Filtered Reports." }
+            : {}),
           updatedAt: new Date(),
         })
-        .where(inArray(schema.rfpChanges.id, [row.id]));
+        .where(eq(schema.rfpChanges.id, row.id));
+
       restoredIds.push(row.id);
+      if (
+        !nextNeedsReview &&
+        (DEFAULT_VISIBLE_CHANGE_TYPES as readonly string[]).includes(nextChangeType)
+      ) {
+        assignableIds.push(row.id);
+      }
     }
-    return NextResponse.json({ updatedCount: restoredIds.length, ids: restoredIds });
+
+    const { restoredAssignments, assignmentInfo } = await reactivateAndAssignRestoredChanges(
+      assignableIds,
+      authCheck.user.userId
+    );
+
+    return NextResponse.json({
+      updatedCount: restoredIds.length,
+      ids: restoredIds,
+      restoredAssignments,
+      assignmentInfo,
+    });
   }
 
   const updated = await db

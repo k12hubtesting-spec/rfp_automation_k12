@@ -26,14 +26,26 @@ export async function GET(req: NextRequest) {
   await ensureAssignmentDefaults();
   const db = getDb();
 
+  const sp = req.nextUrl.searchParams;
+  const rawPage = Number(sp.get("page") || "1");
+  const rawLimit = Number(sp.get("limit") || "25");
+  const page = Number.isFinite(rawPage) ? Math.max(1, Math.floor(rawPage)) : 1;
+  const limit = Number.isFinite(rawLimit) ? Math.min(25, Math.max(1, Math.floor(rawLimit))) : 25;
+  const offset = (page - 1) * limit;
+
   const todayIst = getTodayIstIso();
   const weekAgoIst = getIstDaysAgoIso(6);
+  const visibleAssignmentCond = and(
+    eq(schema.rfpAssignments.isTest, false),
+    ne(schema.rfpAssignments.status, "withdrawn")
+  );
 
   const [
     [settings],
     assignees,
     adminUsers,
     allAssignments,
+    [totalRow],
     countRows,
     effectiveWritesEnabled,
   ] = await Promise.all([
@@ -63,9 +75,14 @@ export async function GET(req: NextRequest) {
     db
       .select()
       .from(schema.rfpAssignments)
-      .where(eq(schema.rfpAssignments.isTest, false))
+      .where(visibleAssignmentCond)
       .orderBy(desc(schema.rfpAssignments.assignedAt), desc(schema.rfpAssignments.id))
-      .limit(200),
+      .limit(limit)
+      .offset(offset),
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.rfpAssignments)
+      .where(visibleAssignmentCond),
     db
       .select({
         assigneeId: schema.rfpAssignments.assigneeId,
@@ -136,6 +153,12 @@ export async function GET(req: NextRequest) {
     })),
     adminUsers,
     counts: statusCounts,
+    pagination: {
+      page,
+      limit,
+      total: totalRow?.count ?? 0,
+      totalPages: Math.max(1, Math.ceil((totalRow?.count ?? 0) / limit)),
+    },
     assignments: allAssignments.map((a) => ({
       id: a.id,
       rfpChangeId: a.rfpChangeId,
