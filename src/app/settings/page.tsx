@@ -261,34 +261,36 @@ export default function SettingsAndJobsPage() {
     <AppShell>
       <div className="space-y-5">
         {(!user.loaded || tabLoading) && (
-          <LoadingSpinner fullScreen label="Loading settings & jobs..." />
+          <LoadingSpinner fullScreen label="Loading settings..." />
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">Settings &amp; Jobs</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">Settings</h1>
             <p className="text-xs text-slate-500 mt-0.5">
               Manage PageCrawl connections, integrated sources, sync jobs, assignments, and access control.
             </p>
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {tabs.map((t) => (
-              <button
-                key={t}
-                onClick={() => setTab(t)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-lg capitalize cursor-pointer transition-colors ${
-                  tab === t
-                    ? "bg-sky-600 text-white shadow-xs"
-                    : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
-                }`}
-              >
-                {t}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex flex-wrap rounded-xl border border-slate-200/90 bg-slate-100/90 p-1 gap-0.5">
+              {tabs.map((t) => (
+                <button
+                  key={t}
+                  onClick={() => setTab(t)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-lg capitalize cursor-pointer transition-all ${
+                    tab === t
+                      ? "bg-white text-slate-900 shadow-xs font-semibold"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
             <button
               onClick={() => void reload()}
               disabled={refreshingTab}
-              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg hover:bg-slate-50 text-slate-700 cursor-pointer transition-colors disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-xl shadow-xs hover:bg-slate-50 text-slate-700 cursor-pointer transition-colors disabled:opacity-60"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${refreshingTab ? "animate-spin" : ""}`} />{" "}
               {refreshingTab ? "Refreshing..." : "Refresh"}

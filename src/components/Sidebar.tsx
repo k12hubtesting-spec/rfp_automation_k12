@@ -33,24 +33,24 @@ interface NavItem {
 }
 
 const NAV_ITEMS: readonly NavItem[] = [
-  { href: "/", label: "Live RFPs", section: "monitoring", icon: Radio, adminOnly: false },
+  { href: "/", label: "New RFPs", section: "monitoring", icon: Radio, adminOnly: false },
   {
-    href: "/review-queue",
-    label: "Review Queue",
+    href: "/manual-review",
+    label: "Manual Review",
     section: "monitoring",
     icon: ClipboardCheck,
     adminOnly: false,
   },
   {
-    href: "/portals",
-    label: "Tracked Portals",
+    href: "/schools",
+    label: "All Schools",
     section: "monitoring",
     icon: Globe,
     adminOnly: false,
   },
   {
-    href: "/filtered-hidden",
-    label: "Filtered & Hidden",
+    href: "/filtered-records",
+    label: "Filtered-Out Records",
     section: "operations",
     icon: FilterX,
     adminOnly: false,
@@ -64,7 +64,7 @@ const NAV_ITEMS: readonly NavItem[] = [
   },
   {
     href: "/settings",
-    label: "Settings & Jobs",
+    label: "Settings",
     section: "operations",
     icon: Settings,
     adminOnly: true,
@@ -243,7 +243,7 @@ export function Sidebar({
         >
           <Link
             href="/"
-            title="Live RFPs"
+            title="New RFPs"
             className={`flex items-center gap-3 min-w-0 ${isDesktopRail ? "md:justify-center" : ""}`}
           >
             <BrandEmblem />

@@ -1048,11 +1048,15 @@ export async function processWebhookEvent(
           ? "needs_review"
           : "saved";
 
+    const firstMatchedItem = classified.items[0];
+    const matchedHint = firstMatchedItem?.rfp_title
+      ? `"${firstMatchedItem.rfp_title.slice(0, 80)}"${firstMatchedItem.rfp_id ? ` (${firstMatchedItem.rfp_id})` : ""}`
+      : `#${matchedExistingIds[0]}`;
     const details =
       createdChangeIds.length > 0
         ? `Saved ${createdChangeIds.length} RFP change(s)${classified.fallbackReason ? ` (${classified.fallbackReason})` : ""}`
         : matchedExistingIds.length > 0
-          ? `Deduplicated against ${matchedExistingIds.length} existing RFP change(s)`
+          ? `Duplicate of existing RFP ${matchedHint} — already tracked`
           : "Classifier marked all items not_relevant";
 
     await db.insert(schema.processingLog).values({

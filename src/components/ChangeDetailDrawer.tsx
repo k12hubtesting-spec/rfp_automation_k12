@@ -59,6 +59,14 @@ export interface ChangeDetail {
   aiSummary: string;
   aiPriorityScore: number | null;
   filterReason?: string;
+  duplicateMatch?: {
+    matchedChangeId?: number | null;
+    matchedTitle?: string;
+    matchedNumber?: string;
+    matchedLocation?: string;
+    matchedDetectedAt?: string;
+    similarity?: number;
+  };
   updateHistory?: Array<{
     id: number;
     detectedAt: string;
@@ -268,6 +276,16 @@ export function ChangeDetailView({
           sheetWritten?: number;
         };
       } | null;
+      setDetail((prev) =>
+        prev
+          ? {
+            ...prev,
+            changeType: nextType,
+            needsReview: false,
+            reviewStatus: "reviewed",
+          }
+          : prev
+      );
       if (nextType === "new_rfp") {
         const assigned = payload?.assignmentInfo?.assignments?.[0];
         if (assigned && (payload?.assignmentInfo?.sheetWritten ?? 0) > 0) {
@@ -282,7 +300,7 @@ export function ChangeDetailView({
           toast.success("Confirmed as New RFP and saved for AI learning.");
         }
       } else {
-        toast.info("Marked as Not New RFP — AI updated for future checks.");
+        toast.info("Moved to Filtered-Out Records — AI updated for future checks.");
       }
       onUpdated?.();
       onClose?.();
@@ -305,8 +323,59 @@ export function ChangeDetailView({
       : entryItems;
 
   return (
-    <div className="relative p-6 pb-12 space-y-5 flex-1 min-h-[260px]">
-      {loading && <LoadingSpinner overlay label="Loading RFP details..." />}
+    <div className="relative p-6 pb-12 space-y-5 flex-1 min-h-[360px]">
+      {loading && detail && <LoadingSpinner overlay label="Loading RFP details..." />}
+      {loading && !detail && (
+        <div role="status" aria-live="polite" className="space-y-5 animate-pulse">
+          <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-200/80">
+            <div className="space-y-2 flex-1">
+              <div className="flex items-center gap-2">
+                <div className="h-3.5 w-14 rounded bg-slate-200" />
+                <div className="h-5 w-20 rounded-full bg-emerald-100/80" />
+                <div className="h-5 w-24 rounded-full bg-indigo-100/80" />
+              </div>
+              <div className="h-6 w-2/3 rounded-lg bg-slate-200" />
+              <div className="h-3.5 w-40 rounded bg-slate-200/80" />
+            </div>
+            <div className="h-9 w-48 rounded-xl bg-slate-100 border border-slate-200/70 shrink-0" />
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200/80 flex items-center justify-between gap-3">
+            <div className="space-y-1.5 flex-1">
+              <div className="h-3.5 w-32 rounded bg-amber-200/70" />
+              <div className="h-3 w-72 max-w-full rounded bg-amber-200/50" />
+            </div>
+            <div className="h-8 w-24 rounded-lg bg-slate-200/80 shrink-0" />
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-slate-50/80 p-4 rounded-2xl border border-slate-200/90">
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <div key={idx} className="space-y-1.5">
+                <div className="h-3 w-16 rounded bg-slate-200" />
+                <div className="h-4 w-28 rounded bg-slate-200/90" />
+              </div>
+            ))}
+          </div>
+
+          <div className="p-4 rounded-2xl border border-slate-200/90 bg-white space-y-2.5">
+            <div className="h-3 w-20 rounded bg-slate-200" />
+            <div className="h-5 w-3/4 rounded bg-slate-200" />
+            <div className="pt-2 space-y-2">
+              <div className="h-3 w-16 rounded bg-slate-200" />
+              <div className="h-3.5 w-full rounded bg-slate-100" />
+              <div className="h-3.5 w-11/12 rounded bg-slate-100" />
+              <div className="h-3.5 w-2/3 rounded bg-slate-100" />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-center pt-1">
+            <div className="inline-flex items-center gap-2.5 px-4 py-2 rounded-full bg-slate-100 border border-slate-200/80 text-xs font-medium text-slate-600">
+              <span className="w-3.5 h-3.5 rounded-full border-2 border-sky-600 border-t-transparent animate-spin" />
+              Loading RFP details...
+            </div>
+          </div>
+        </div>
+      )}
       {visibleEntryItems && visibleEntryItems.length > 1 && (
         <div className="rounded-2xl border border-slate-200/90 bg-slate-50/70 overflow-hidden shadow-2xs">
           <div className="px-4 py-2.5 border-b border-slate-200/80 flex items-center justify-between gap-2 bg-white/80">
@@ -416,10 +485,41 @@ export function ChangeDetailView({
                     needsReview: detail.needsReview,
                     showOtherChanges,
                   });
+                  const extraTags = Array.isArray(detail.tags)
+                    ? Array.from(
+                        new Set(
+                          detail.tags
+                            .map((t) => String(t ?? "").trim())
+                            .filter(
+                              (t) =>
+                                t.length > 0 &&
+                                t.toLowerCase() !== primaryBadge.label.toLowerCase() &&
+                                t.toLowerCase() !== detail.changeType.toLowerCase()
+                            )
+                        )
+                      )
+                    : [];
                   return (
-                    <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${primaryBadge.cls}`}>
-                      {primaryBadge.label}
-                    </span>
+                    <>
+                      <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${primaryBadge.cls}`}>
+                        {primaryBadge.label}
+                      </span>
+                      {extraTags.map((tag) => {
+                        const isDupTag = tag.toLowerCase() === "duplicate";
+                        return (
+                          <span
+                            key={tag}
+                            className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
+                              isDupTag
+                                ? "bg-orange-100 text-orange-800 border border-orange-200"
+                                : "bg-slate-100 text-slate-700 border border-slate-200"
+                            }`}
+                          >
+                            {isDupTag ? "Duplicate" : tag}
+                          </span>
+                        );
+                      })}
+                    </>
                   );
                 })()}
                 {detail.sourceNotice === "first seen as an update" && (
@@ -444,30 +544,30 @@ export function ChangeDetailView({
                 )}
               </div>
               <h3 className="text-lg font-bold text-slate-900 mt-1">{detail.schoolName}</h3>
-                {(detail.detailUrl || detail.schoolUrl || detail.pagecrawlLink) && (
-                  <div className="flex flex-wrap gap-3 mt-1.5 text-xs">
-                    {(detail.detailUrl || detail.schoolUrl) && (
-                      <a
-                        href={detail.detailUrl || detail.schoolUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-sky-600 hover:underline font-medium"
-                      >
-                        Open Solicitation Page <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
-                    )}
-                    {detail.pagecrawlLink && (
-                      <a
-                        href={detail.pagecrawlLink}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-sky-600 hover:underline font-medium"
-                      >
-                        PageCrawl <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
-                    )}
-                  </div>
-                )}
+              {(detail.detailUrl || detail.schoolUrl || detail.pagecrawlLink) && (
+                <div className="flex flex-wrap gap-3 mt-1.5 text-xs">
+                  {(detail.detailUrl || detail.schoolUrl) && (
+                    <a
+                      href={detail.detailUrl || detail.schoolUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-sky-600 hover:underline font-medium"
+                    >
+                      Open Solicitation Page <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                  {detail.pagecrawlLink && (
+                    <a
+                      href={detail.pagecrawlLink}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-sky-600 hover:underline font-medium"
+                    >
+                      PageCrawl <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                </div>
+              )}
             </div>
 
             {!hideStatusTabs && (
@@ -503,16 +603,42 @@ export function ChangeDetailView({
           </div>
 
           {(filterReason || detail.filterReason) && (
-            <div className="p-3.5 rounded-xl bg-slate-100/90 border border-slate-300/80 flex items-start gap-2.5">
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-              <div className="text-xs">
-                <div className="font-semibold text-slate-900">Filter / Hidden Reason</div>
-                <div className="text-slate-700 mt-0.5 leading-relaxed">{filterReason || detail.filterReason}</div>
+            <div className="p-3.5 rounded-xl bg-slate-100/90 border border-slate-300/80 flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div className="text-xs">
+                  <div className="font-semibold text-slate-900">Filter / Hidden Reason</div>
+                  <div className="text-slate-700 mt-0.5 leading-relaxed">{filterReason || detail.filterReason}</div>
+                  {detail.duplicateMatch && (
+                    <div className="flex flex-wrap items-center gap-2 mt-2">
+                      {detail.duplicateMatch.matchedLocation && (
+                        <span className="px-2 py-0.5 rounded-full bg-orange-100 text-orange-900 border border-orange-200 text-[11px] font-semibold">
+                          Original record in: {detail.duplicateMatch.matchedLocation}
+                        </span>
+                      )}
+                      {detail.duplicateMatch.matchedDetectedAt && (
+                        <span className="text-[11px] text-slate-500">
+                          Originally detected: {formatIstDate(detail.duplicateMatch.matchedDetectedAt, showRawIso)}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
+              {detail.duplicateMatch?.matchedChangeId && (
+                <a
+                  href={`/rfp/${detail.duplicateMatch.matchedChangeId}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-orange-300 text-xs font-semibold text-orange-900 hover:bg-orange-50 shrink-0 shadow-2xs"
+                >
+                  Inspect Original Entry <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              )}
             </div>
           )}
 
-          {(detail.needsReview || Boolean(onDecisionOverride)) && (
+          {(detail.needsReview || Boolean(onDecisionOverride)) ? (
             <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="text-xs font-semibold text-amber-900">
@@ -541,6 +667,26 @@ export function ChangeDetailView({
                 </button>
               </div>
             </div>
+          ) : (
+            detail.changeType !== "not_relevant" &&
+            detail.changeType !== "filtered_noise" && (
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-semibold text-amber-900">Not a New RFP?</div>
+                  <div className="text-[11px] text-amber-800/90">
+                    Move this record to Filtered-Out Records and train the AI to skip similar entries.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => handleNeedsReviewDecision("not_relevant")}
+                  className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer shadow-xs"
+                >
+                  Not New RFP
+                </button>
+              </div>
+            )
           )}
 
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-slate-50/80 p-4 rounded-2xl border border-slate-200/90 text-xs">
@@ -645,16 +791,16 @@ export function ChangeDetailView({
               )}
               {(detail.detailUrl || detail.schoolUrl || detail.pagecrawlLink) && (
                 <div className="flex flex-wrap items-center gap-4 pt-1">
-                    {(detail.detailUrl || detail.schoolUrl) && (
-                      <a
-                        href={detail.detailUrl || detail.schoolUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 text-sky-600 hover:underline font-medium"
-                      >
-                        Open Solicitation Page <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
-                    )}
+                  {(detail.detailUrl || detail.schoolUrl) && (
+                    <a
+                      href={detail.detailUrl || detail.schoolUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 text-sky-600 hover:underline font-medium"
+                    >
+                      Open Solicitation Page <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
                   {detail.pagecrawlLink && (
                     <a
                       href={detail.pagecrawlLink}
@@ -923,6 +1069,28 @@ export function ChangeDetailView({
               </div>
             </div>
           )}
+
+          {!detail.needsReview &&
+            !onDecisionOverride &&
+            detail.changeType !== "not_relevant" &&
+            detail.changeType !== "filtered_noise" && (
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-semibold text-slate-900">Not a New RFP?</div>
+                  <div className="text-[11px] text-slate-600">
+                    Move this record to Filtered-Out Records and train the AI to skip similar entries.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => handleNeedsReviewDecision("not_relevant")}
+                  className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer shadow-xs"
+                >
+                  Not New RFP
+                </button>
+              </div>
+            )}
 
           {isAdmin && (
             <>

@@ -12,7 +12,7 @@ import {
 } from "@/lib/api-auth";
 import { stripBlockedFields } from "@/lib/accessPolicy";
 import { parseMarkdownDiffLines, parsePageCrawlWebhookPayload } from "@/lib/pagecrawl/parsePayload";
-import { deriveFilterReason } from "@/lib/pipeline/filterReason";
+import { deriveFilterReason, describeMatchedChangeLocation } from "@/lib/pipeline/filterReason";
 import { NormalizedDiff } from "@/lib/pagecrawl/types";
 
 const QUICK_SIGNAL_RE =
@@ -30,6 +30,7 @@ function extractDiffLinesFromMarkdown(md: string): string {
 }
 
 export type FilteredCategory =
+  | "duplicate"
   | "not_relevant"
   | "filtered_noise"
   | "no_content_change"
@@ -39,10 +40,23 @@ export type FilteredCategory =
   | "non_new_rfp"
   | "rejected_webhook";
 
+export interface DuplicateMatchInfo {
+  pairId: number;
+  rfpTitle: string;
+  rfpNumber: string;
+  schoolName: string;
+  sourceKey: string;
+  similarity: number;
+  matchedChangeId?: number | null;
+  matchedLocation?: string;
+  matchedDetectedAt?: string;
+}
+
 export interface FilteredReportItem {
   uid: string;
-  refKind: "check_ledger" | "rfp_change" | "webhook_attempt";
+  refKind: "check_ledger" | "rfp_change" | "webhook_attempt" | "processing_log" | "possible_duplicate";
   refId: number;
+  inspectChangeId?: number | null;
   schoolId: number | null;
   schoolName: string;
   schoolUrl: string;
@@ -55,6 +69,7 @@ export interface FilteredReportItem {
   timestamp: string;
   category: FilteredCategory;
   reason: string;
+  duplicateOf?: DuplicateMatchInfo;
   diffLines: string;
   diffSummary?: {
     addedLines: string[];
@@ -196,8 +211,16 @@ function extractDiffLinesFromWebhookBody(rawBodyObj: Record<string, unknown> | n
   return buildDiffSummaryFromMarkdown(md);
 }
 
-function classifyLedgerCategory(outcome: string, outcomeDetail: string): FilteredCategory {
+function classifyLedgerCategory(
+  outcome: string,
+  outcomeDetail: string,
+  logDetail = ""
+): FilteredCategory {
   const detail = outcomeDetail.toLowerCase();
+  const log = logDetail.toLowerCase();
+  if (outcome === "duplicate" || detail.includes("duplicate") || log.includes("deduplicated")) {
+    return "duplicate";
+  }
   if (outcome === "no_content_change") return "no_content_change";
   if (outcome === "unreadable_content") return "unreadable_content";
   if (detail.includes("baseline")) return "baseline";
@@ -236,11 +259,15 @@ export async function GET(req: NextRequest) {
 
     let logDetail = "";
     if (ledgerRow.cl.webhookEventId) {
-      const [logRow] = await db
+      const logQuery = db
         .select({ details: schema.processingLog.details })
         .from(schema.processingLog)
-        .where(eq(schema.processingLog.webhookEventId, ledgerRow.cl.webhookEventId))
-        .limit(1);
+        .where(eq(schema.processingLog.webhookEventId, ledgerRow.cl.webhookEventId));
+      const [logRow] = await (
+        "id" in schema.processingLog && schema.processingLog.id
+          ? logQuery.orderBy(desc(schema.processingLog.id)).limit(1)
+          : logQuery.limit(1)
+      );
       logDetail = logRow?.details ?? "";
     }
 
@@ -311,12 +338,86 @@ export async function GET(req: NextRequest) {
       } catch {}
     }
 
-    const changeTypeGuess = ledgerRow.cl.outcomeDetail.includes("not_relevant")
-      ? "not_relevant"
-      : ledgerRow.cl.outcomeDetail.includes("noise") || ledgerRow.cl.outcome === "filtered_noise"
-        ? "filtered_noise"
-        : "other";
-    const explicitReason = logDetail || ledgerRow.cl.outcomeDetail || ledgerRow.cl.outcome;
+    const isDuplicateLedger =
+      classifyLedgerCategory(ledgerRow.cl.outcome, ledgerRow.cl.outcomeDetail, logDetail) === "duplicate";
+    const linkedIds = Array.isArray(ledgerRow.cl.linkedChangeIds) ? ledgerRow.cl.linkedChangeIds : [];
+    const todayDetailIst = getTodayIstDateString();
+    let duplicateReason = "";
+    let duplicateMatch:
+      | {
+          matchedChangeId: number | null;
+          matchedTitle: string;
+          matchedNumber: string;
+          matchedLocation: string;
+          matchedDetectedAt: string;
+          similarity: number;
+        }
+      | undefined;
+    if (isDuplicateLedger) {
+      let matchedTarget:
+        | {
+            id?: number;
+            rfpTitle: string;
+            rfpId: string;
+            changeType?: string;
+            needsReview?: boolean;
+            dueDateParsed?: string;
+            detectedAt?: Date | string;
+          }
+        | undefined;
+      if (linkedIds.length > 0 && "rfpTitle" in schema.rfpChanges) {
+        try {
+          const [m] = await db
+            .select({
+              id: schema.rfpChanges.id,
+              rfpTitle: schema.rfpChanges.rfpTitle,
+              rfpId: schema.rfpChanges.rfpId,
+              changeType: schema.rfpChanges.changeType,
+              needsReview: schema.rfpChanges.needsReview,
+              dueDateParsed: schema.rfpChanges.dueDateParsed,
+              detectedAt: schema.rfpChanges.detectedAt,
+            })
+            .from(schema.rfpChanges)
+            .where(eq(schema.rfpChanges.id, linkedIds[0]))
+            .limit(1);
+          if (m) matchedTarget = m;
+        } catch {}
+      }
+      const targetName = matchedTarget?.rfpTitle || rfpTitle || matchedTarget?.rfpId || rfpId;
+      const targetNum = matchedTarget?.rfpId || rfpId;
+      const matchedLoc = matchedTarget?.changeType
+        ? describeMatchedChangeLocation(matchedTarget, todayDetailIst, DEFAULT_VISIBLE_CHANGE_TYPES)
+        : "Filtered-Out Records / Archive";
+      const matchedDet =
+        matchedTarget?.detectedAt instanceof Date
+          ? matchedTarget.detectedAt.toISOString()
+          : matchedTarget?.detectedAt
+            ? String(matchedTarget.detectedAt)
+            : "";
+      duplicateReason = targetName
+        ? `Duplicate of "${targetName}"${targetNum && targetNum !== targetName ? ` (${targetNum})` : ""} — currently in ${matchedLoc}`
+        : `Duplicate check — matching RFP listing already tracked (${matchedLoc})`;
+      duplicateMatch = {
+        matchedChangeId: matchedTarget?.id ?? linkedIds[0] ?? null,
+        matchedTitle: targetName || "",
+        matchedNumber: targetNum || "",
+        matchedLocation: matchedLoc,
+        matchedDetectedAt: matchedDet,
+        similarity: 1,
+      };
+    }
+
+    const changeTypeGuess = isDuplicateLedger
+      ? "duplicate"
+      : ledgerRow.cl.outcomeDetail.includes("not_relevant")
+        ? "not_relevant"
+        : ledgerRow.cl.outcomeDetail.includes("noise") || ledgerRow.cl.outcome === "filtered_noise"
+          ? "filtered_noise"
+          : "other";
+    const cleanLogDetail = logDetail && /^saved\s+\d+/i.test(logDetail.trim()) ? "" : logDetail;
+    const explicitReason = isDuplicateLedger
+      ? duplicateReason
+      : cleanLogDetail || ledgerRow.cl.outcomeDetail || ledgerRow.cl.outcome;
 
     const detail = {
       id: ledgerRow.cl.id,
@@ -340,7 +441,8 @@ export async function GET(req: NextRequest) {
       confidence: 0,
       needsReview: true,
       isImportant: false,
-      tags: [],
+      tags: isDuplicateLedger ? ["duplicate"] : [],
+      ...(duplicateMatch ? { duplicateMatch } : {}),
       linksUnavailable: extractedLinks.documents.length === 0 && !extractedLinks.detailUrl,
       detailUrl: extractedLinks.detailUrl,
       documents: extractedLinks.documents,
@@ -397,15 +499,10 @@ export async function GET(req: NextRequest) {
     or(isNull(schema.rfpChanges.schoolId), eq(schema.schools.isTest, false)),
     or(
       inArray(schema.rfpChanges.changeType, ["not_relevant", "filtered_noise"]),
+      sql`${schema.rfpChanges.dueDateParsed} IS NOT NULL AND ${schema.rfpChanges.dueDateParsed} <> '' AND ${schema.rfpChanges.dueDateParsed} < ${todayIst}`,
       and(
         eq(schema.rfpChanges.needsReview, false),
-        or(
-          notInArray(schema.rfpChanges.changeType, [...DEFAULT_VISIBLE_CHANGE_TYPES]),
-          and(
-            inArray(schema.rfpChanges.changeType, [...DEFAULT_VISIBLE_CHANGE_TYPES]),
-            sql`${schema.rfpChanges.dueDateParsed} IS NOT NULL AND ${schema.rfpChanges.dueDateParsed} <> '' AND ${schema.rfpChanges.dueDateParsed} < ${todayIst}`
-          )
-        )
+        notInArray(schema.rfpChanges.changeType, [...DEFAULT_VISIBLE_CHANGE_TYPES])
       )
     ),
   ];
@@ -422,15 +519,39 @@ export async function GET(req: NextRequest) {
   }
   if (windowStart) attemptConds.push(gte(schema.webhookAttempts.attemptedAt, windowStart));
 
-  const rowCap = Math.min(400, Math.max(120, pageNum * limit * 4));
-  const [ledgerRows, rcRows, attemptRows, undoCountRows] = await Promise.all([
+  const hasProcessingLogFull = Boolean(
+    schema.processingLog &&
+      "processedAt" in schema.processingLog &&
+      schema.processingLog.processedAt
+  );
+  const plConds = hasProcessingLogFull
+    ? [
+        eq(schema.schools.isTest, false),
+        inArray(schema.processingLog.outcome, ["filtered_noise", "baseline"]),
+      ]
+    : [];
+  if (hasProcessingLogFull && schoolScope) plConds.push(schoolScope);
+  if (hasProcessingLogFull && windowStart) {
+    plConds.push(gte(schema.processingLog.processedAt, windowStart));
+  }
+
+  const hasPossibleDuplicates = Boolean(schema.possibleDuplicates);
+  const dupConds = hasPossibleDuplicates
+    ? [eq(schema.possibleDuplicates.status, "pending")]
+    : [];
+  if (hasPossibleDuplicates && windowStart) {
+    dupConds.push(gte(schema.possibleDuplicates.createdAt, windowStart));
+  }
+
+  const INDEX_ROW_CAP = 5000;
+  const [ledgerRows, rcRows, attemptRows, undoCountRows, plExtraRows, dupPairs] = await Promise.all([
     db
       .select({
         id: schema.checkLedger.id,
         schoolId: schema.checkLedger.schoolId,
-        schoolName: sql<string>`COALESCE(${schema.schools.name}, ${schema.webhookEvents.parsedBody}->'page'->>'name', 'Page #' || ${schema.checkLedger.pageId})`,
-        schoolUrl: sql<string>`COALESCE(${schema.schools.pageUrl}, ${schema.webhookEvents.parsedBody}->'page'->>'url', '')`,
-        pagecrawlLink: sql<string>`COALESCE(${schema.schools.pagecrawlLink}, ${schema.webhookEvents.parsedBody}->'page'->>'link', '')`,
+        schoolName: sql<string>`COALESCE(${schema.schools.name}, 'Page #' || ${schema.checkLedger.pageId})`,
+        schoolUrl: sql<string>`COALESCE(${schema.schools.pageUrl}, '')`,
+        pagecrawlLink: sql<string>`COALESCE(${schema.schools.pagecrawlLink}, '')`,
         sourcePath: schema.checkLedger.sourcePath,
         pageId: schema.checkLedger.pageId,
         checkId: schema.checkLedger.checkId,
@@ -441,14 +562,12 @@ export async function GET(req: NextRequest) {
         linkedChangeIds: schema.checkLedger.linkedChangeIds,
         adminPreserved: schema.checkLedger.adminPreserved,
         webhookEventId: schema.checkLedger.webhookEventId,
-        markdownDiff: sql<string>`LEFT(COALESCE(${schema.webhookEvents.parsedBody}->>'markdown_difference', ${schema.webhookEvents.parsedBody}->>'human_difference', ''), 2500)`,
       })
       .from(schema.checkLedger)
       .leftJoin(schema.schools, eq(schema.checkLedger.schoolId, schema.schools.id))
-      .leftJoin(schema.webhookEvents, eq(schema.checkLedger.webhookEventId, schema.webhookEvents.id))
       .where(and(...ledgerConds))
       .orderBy(desc(schema.checkLedger.updatedAt))
-      .limit(rowCap),
+      .limit(INDEX_ROW_CAP),
     db
       .select({
         id: schema.rfpChanges.id,
@@ -467,9 +586,6 @@ export async function GET(req: NextRequest) {
         summary: schema.rfpChanges.summary,
         reviewStatus: schema.rfpChanges.reviewStatus,
         adminCorrected: schema.rfpChanges.adminCorrected,
-        rawAdded: sql<unknown>`${schema.rfpChanges.rawDiff}->'added_lines'`,
-        rawEdited: sql<unknown>`${schema.rfpChanges.rawDiff}->'edited_lines'`,
-        rawRemoved: sql<unknown>`${schema.rfpChanges.rawDiff}->'removed_lines'`,
         createdAt: schema.rfpChanges.createdAt,
         detectedAt: schema.rfpChanges.detectedAt,
       })
@@ -477,7 +593,7 @@ export async function GET(req: NextRequest) {
       .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
       .where(and(...rcConds))
       .orderBy(desc(schema.rfpChanges.createdAt))
-      .limit(rowCap),
+      .limit(INDEX_ROW_CAP),
     db
       .select({
         id: schema.webhookAttempts.id,
@@ -490,7 +606,7 @@ export async function GET(req: NextRequest) {
       .from(schema.webhookAttempts)
       .where(attemptConds.length > 0 ? and(...attemptConds) : undefined)
       .orderBy(desc(schema.webhookAttempts.attemptedAt))
-      .limit(Math.min(300, rowCap)),
+      .limit(INDEX_ROW_CAP),
     Promise.resolve(
       db
         .select({ count: sql<number>`count(*)::int` })
@@ -505,6 +621,35 @@ export async function GET(req: NextRequest) {
           )
         )
     ).catch(() => [{ count: 0 }]),
+    hasProcessingLogFull
+      ? db
+          .select({
+            id: schema.processingLog.id,
+            schoolId: schema.processingLog.schoolId,
+            schoolName: schema.schools.name,
+            schoolUrl: schema.schools.pageUrl,
+            pagecrawlLink: schema.schools.pagecrawlLink,
+            webhookEventId: schema.processingLog.webhookEventId,
+            processedAt: schema.processingLog.processedAt,
+            outcome: schema.processingLog.outcome,
+            details: schema.processingLog.details,
+          })
+          .from(schema.processingLog)
+          .innerJoin(schema.schools, eq(schema.processingLog.schoolId, schema.schools.id))
+          .where(and(...plConds))
+          .orderBy(desc(schema.processingLog.processedAt))
+          .limit(INDEX_ROW_CAP)
+          .catch(() => [])
+      : Promise.resolve([]),
+    hasPossibleDuplicates
+      ? db
+          .select()
+          .from(schema.possibleDuplicates)
+          .where(and(...dupConds))
+          .orderBy(desc(schema.possibleDuplicates.createdAt))
+          .limit(INDEX_ROW_CAP)
+          .catch(() => [])
+      : Promise.resolve([]),
   ]);
   const undoableDismissCount = Number(
     (undoCountRows[0] as { count?: unknown } | undefined)?.count ?? 0
@@ -537,18 +682,68 @@ export async function GET(req: NextRequest) {
   const eventIds = ledgerRows.map((r) => r.webhookEventId).filter((id): id is number => id != null);
   const logDetailsByEventId = new Map<number, string>();
   if (eventIds.length > 0) {
-    const logRows = await db
+    const baseLogQuery = db
       .select({
         webhookEventId: schema.processingLog.webhookEventId,
         details: schema.processingLog.details,
       })
       .from(schema.processingLog)
       .where(inArray(schema.processingLog.webhookEventId, eventIds));
+    const logRows = await (
+      "id" in schema.processingLog && schema.processingLog.id
+        ? baseLogQuery.orderBy(desc(schema.processingLog.id))
+        : baseLogQuery
+    );
     for (const lr of logRows) {
-      if (lr.webhookEventId && lr.details) {
+      if (lr.webhookEventId && lr.details && !logDetailsByEventId.has(lr.webhookEventId)) {
         logDetailsByEventId.set(lr.webhookEventId, lr.details);
       }
     }
+  }
+
+  const dupLinkedChangeIds = Array.from(
+    new Set(
+      ledgerRows
+        .filter((lr) => {
+          const ld = lr.webhookEventId ? logDetailsByEventId.get(lr.webhookEventId) ?? "" : "";
+          return classifyLedgerCategory(lr.outcome, lr.outcomeDetail, ld) === "duplicate";
+        })
+        .flatMap((lr) => (Array.isArray(lr.linkedChangeIds) ? lr.linkedChangeIds : []))
+        .filter((cid): cid is number => Number.isInteger(cid) && cid > 0)
+    )
+  );
+  const dupTargetByChangeId = new Map<
+    number,
+    {
+      id: number;
+      rfpTitle: string;
+      rfpId: string;
+      agencyName: string;
+      changeType: string;
+      needsReview: boolean;
+      dueDateParsed: string;
+      detectedAt: Date;
+    }
+  >();
+  if (dupLinkedChangeIds.length > 0 && "rfpTitle" in schema.rfpChanges) {
+    try {
+      const targetRows = await db
+        .select({
+          id: schema.rfpChanges.id,
+          rfpTitle: schema.rfpChanges.rfpTitle,
+          rfpId: schema.rfpChanges.rfpId,
+          agencyName: schema.rfpChanges.agencyName,
+          changeType: schema.rfpChanges.changeType,
+          needsReview: schema.rfpChanges.needsReview,
+          dueDateParsed: schema.rfpChanges.dueDateParsed,
+          detectedAt: schema.rfpChanges.detectedAt,
+        })
+        .from(schema.rfpChanges)
+        .where(inArray(schema.rfpChanges.id, dupLinkedChangeIds));
+      for (const tr of targetRows) {
+        dupTargetByChangeId.set(tr.id, tr);
+      }
+    } catch {}
   }
 
   const acceptedWebhooks = attemptRows.filter((a) => a.result === "accepted").length;
@@ -570,17 +765,50 @@ export async function GET(req: NextRequest) {
     }
     if (lr.outcome === "pending") continue;
 
-    const category = classifyLedgerCategory(lr.outcome, lr.outcomeDetail);
-    const logDetail = lr.webhookEventId ? logDetailsByEventId.get(lr.webhookEventId) : undefined;
+    const rawLogDetail = lr.webhookEventId ? logDetailsByEventId.get(lr.webhookEventId) ?? "" : "";
+    const category = classifyLedgerCategory(lr.outcome, lr.outcomeDetail, rawLogDetail);
+    const cleanLogDetail =
+      rawLogDetail && /^saved\s+\d+/i.test(rawLogDetail.trim()) ? "" : rawLogDetail;
+    const matchedTarget = linked.length > 0 ? dupTargetByChangeId.get(linked[0]) : undefined;
+    const matchedLocation = matchedTarget
+      ? describeMatchedChangeLocation(matchedTarget, todayIst, DEFAULT_VISIBLE_CHANGE_TYPES)
+      : undefined;
+    const matchedDetectedAt =
+      matchedTarget?.detectedAt instanceof Date
+        ? matchedTarget.detectedAt.toISOString()
+        : matchedTarget?.detectedAt
+          ? String(matchedTarget.detectedAt)
+          : undefined;
+    const duplicateOfInfo: DuplicateMatchInfo | undefined =
+      category === "duplicate" && matchedTarget && (matchedTarget.rfpTitle || matchedTarget.rfpId)
+        ? {
+            pairId: lr.id,
+            rfpTitle: matchedTarget.rfpTitle ?? "",
+            rfpNumber: matchedTarget.rfpId ?? "",
+            schoolName: matchedTarget.agencyName || lr.schoolName || "",
+            sourceKey: "pagecrawl",
+            similarity: 1,
+            matchedChangeId: matchedTarget.id,
+            matchedLocation,
+            matchedDetectedAt,
+          }
+        : undefined;
     const isUserTrainedNotRel =
       lr.outcomeDetail === "user_marked_not_relevant" || Boolean(lr.adminPreserved && category === "not_relevant");
     const reason =
-      lr.outcomeDetail === "user_marked_not_relevant"
-        ? "User marked Not New RFP (saved for AI learning)"
-        : logDetail || lr.outcomeDetail || lr.outcome;
+      category === "duplicate"
+        ? matchedTarget?.rfpTitle || matchedTarget?.rfpId
+          ? `Duplicate of "${matchedTarget.rfpTitle || matchedTarget.rfpId}"${matchedTarget.rfpId && matchedTarget.rfpId !== matchedTarget.rfpTitle ? ` (${matchedTarget.rfpId})` : ""}${matchedLocation ? ` — currently in ${matchedLocation}` : " — already tracked"}`
+          : cleanLogDetail && !cleanLogDetail.toLowerCase().startsWith("deduplicated against")
+            ? cleanLogDetail
+            : "Duplicate check — matching RFP listing already tracked"
+        : lr.outcomeDetail === "user_marked_not_relevant"
+          ? "User marked Not New RFP (saved for AI learning)"
+          : cleanLogDetail || lr.outcomeDetail || lr.outcome;
     const fallbackParsedBody = (lr as { parsedBody?: Record<string, unknown> | null }).parsedBody;
-    const { diffSummary, diffLines } = lr.markdownDiff
-      ? buildDiffSummaryFromMarkdown(lr.markdownDiff)
+    const fallbackMdDiff = (lr as { markdownDiff?: string | null }).markdownDiff;
+    const { diffSummary, diffLines } = fallbackMdDiff
+      ? buildDiffSummaryFromMarkdown(fallbackMdDiff)
       : extractDiffLinesFromWebhookBody(fallbackParsedBody);
 
     items.push({
@@ -599,10 +827,11 @@ export async function GET(req: NextRequest) {
       timestamp: (lr.updatedAt || lr.receivedAt).toISOString(),
       category,
       reason,
+      ...(duplicateOfInfo ? { duplicateOf: duplicateOfInfo } : {}),
       diffLines: diffLines || "(no diff text stored)",
       diffSummary,
-      rfpId: "",
-      rfpTitle: "",
+      rfpId: matchedTarget?.rfpId ?? "",
+      rfpTitle: matchedTarget?.rfpTitle ?? "",
       dueDate: "",
       hasProcurementSignal: QUICK_SIGNAL_RE.test(diffLines),
       canRestore: Boolean(lr.webhookEventId && category !== "no_content_change"),
@@ -615,7 +844,6 @@ export async function GET(req: NextRequest) {
     const isNoiseOrNotRel = r.changeType === "not_relevant" || r.changeType === "filtered_noise";
     const isPastDueOnly =
       !isNoiseOrNotRel &&
-      (DEFAULT_VISIBLE_CHANGE_TYPES as readonly string[]).includes(r.changeType) &&
       Boolean(r.dueDateParsed && r.dueDateParsed < todayIst);
 
     const category: FilteredCategory =
@@ -635,11 +863,7 @@ export async function GET(req: NextRequest) {
           : r.summary || r.changeType;
 
     const fallbackRawDiff = (r as { rawDiff?: unknown }).rawDiff;
-    const rawObj = fallbackRawDiff ?? {
-      added_lines: r.rawAdded,
-      edited_lines: r.rawEdited,
-      removed_lines: r.rawRemoved,
-    };
+    const rawObj = fallbackRawDiff ?? {};
     const { diffSummary, diffLines } = buildDiffSummaryFromRaw(rawObj, r.oldValue, r.newValue);
     items.push({
       uid: `change:${r.id}`,
@@ -699,6 +923,199 @@ export async function GET(req: NextRequest) {
     });
   }
 
+  // Fallback processing_log rows not already represented in checkLedger
+  const ledgerEventIds = new Set(eventIds);
+  if (plExtraRows.length > 0) {
+    const plVerdicts = new Map<number, string>();
+    const plStatusMap = new Map<number, "new" | "reviewed" | "flagged">();
+    if (schema.hiddenSampleReviews) {
+      try {
+        const plIds = plExtraRows.map((p) => p.id);
+        const rows = await db
+          .select()
+          .from(schema.hiddenSampleReviews)
+          .where(inArray(schema.hiddenSampleReviews.refId, plIds));
+        for (const v of rows) {
+          if (v.refKind === "processing_log_status") {
+            if (v.verdict === "new" || v.verdict === "reviewed" || v.verdict === "flagged") {
+              plStatusMap.set(v.refId, v.verdict);
+            }
+          } else if (v.refKind === "processing_log") {
+            plVerdicts.set(v.refId, v.verdict);
+          }
+        }
+      } catch {}
+    }
+
+    for (const p of plExtraRows) {
+      if (p.webhookEventId != null && ledgerEventIds.has(p.webhookEventId)) {
+        continue;
+      }
+      const fallbackMd = (p as { markdownDiff?: string | null }).markdownDiff ?? "";
+      const { diffSummary, diffLines } = fallbackMd
+        ? buildDiffSummaryFromMarkdown(fallbackMd)
+        : { diffSummary: undefined, diffLines: "" };
+      const cat: FilteredCategory = p.outcome === "baseline" ? "baseline" : "filtered_noise";
+      const verdict = plVerdicts.get(p.id) ?? null;
+      items.push({
+        uid: `log:${p.id}`,
+        refKind: "processing_log",
+        refId: p.id,
+        schoolId: p.schoolId,
+        schoolName: p.schoolName || "Unknown School",
+        schoolUrl: p.schoolUrl || "",
+        pagecrawlLink: p.pagecrawlLink || "",
+        sourceKey: "pagecrawl",
+        sourcePath: "processing_log",
+        captureLabel: "Filtered Log",
+        pageId: "",
+        checkId: "",
+        timestamp: (p.processedAt instanceof Date ? p.processedAt : new Date(p.processedAt)).toISOString(),
+        category: cat,
+        reason: p.details || p.outcome,
+        diffLines: diffLines || "(no diff text stored)",
+        diffSummary,
+        rfpId: "",
+        rfpTitle: "",
+        dueDate: "",
+        hasProcurementSignal: QUICK_SIGNAL_RE.test(diffLines),
+        canRestore: true,
+        userTrainedNotRelevant: verdict === "correct_hide",
+        reviewStatus: plStatusMap.get(p.id) ?? "new",
+      });
+    }
+  }
+
+  // Pending duplicate pairs surfaced directly in the unified filtered list with what they duplicate with
+  if (dupPairs.length > 0) {
+    const dupRfpIds = Array.from(new Set(dupPairs.flatMap((p) => [p.rfpIdA, p.rfpIdB])));
+    const [dupRfpRows, dupLatestChanges] = await Promise.all([
+      db.select().from(schema.rfps).where(inArray(schema.rfps.id, dupRfpIds)),
+      db
+        .select({
+          id: schema.rfpChanges.id,
+          rfpRowId: schema.rfpChanges.rfpRowId,
+          reviewStatus: schema.rfpChanges.reviewStatus,
+          changeType: schema.rfpChanges.changeType,
+          needsReview: schema.rfpChanges.needsReview,
+          dueDateParsed: schema.rfpChanges.dueDateParsed,
+          detectedAt: schema.rfpChanges.detectedAt,
+        })
+        .from(schema.rfpChanges)
+        .where(inArray(schema.rfpChanges.rfpRowId, dupRfpIds))
+        .orderBy(desc(schema.rfpChanges.detectedAt), desc(schema.rfpChanges.id)),
+    ]);
+
+    const dupSchoolIds = Array.from(
+      new Set(dupRfpRows.map((r) => r.schoolId).filter((id): id is number => id != null))
+    );
+    const dupSchoolRows =
+      dupSchoolIds.length > 0
+        ? await db
+            .select({
+              id: schema.schools.id,
+              name: schema.schools.name,
+              pageUrl: schema.schools.pageUrl,
+              pagecrawlLink: schema.schools.pagecrawlLink,
+            })
+            .from(schema.schools)
+            .where(inArray(schema.schools.id, dupSchoolIds))
+        : [];
+
+    const rfpMap = new Map(dupRfpRows.map((r) => [r.id, r]));
+    const dupSchoolMap = new Map(dupSchoolRows.map((s) => [s.id, s]));
+    const latestByRfp = new Map<
+      number,
+      {
+        id: number;
+        reviewStatus: string;
+        changeType: string;
+        needsReview: boolean;
+        dueDateParsed: string;
+        detectedAt: string;
+      }
+    >();
+    for (const ch of dupLatestChanges) {
+      if (ch.rfpRowId && !latestByRfp.has(ch.rfpRowId)) {
+        latestByRfp.set(ch.rfpRowId, {
+          id: ch.id,
+          reviewStatus: ch.reviewStatus,
+          changeType: ch.changeType,
+          needsReview: ch.needsReview,
+          dueDateParsed: ch.dueDateParsed,
+          detectedAt: ch.detectedAt instanceof Date ? ch.detectedAt.toISOString() : String(ch.detectedAt),
+        });
+      }
+    }
+    const allowedSet = allowedIds ? new Set(allowedIds) : null;
+
+    for (const p of dupPairs) {
+      const a = rfpMap.get(p.rfpIdA);
+      const b = rfpMap.get(p.rfpIdB);
+      if (!a || !b) continue;
+      if (
+        allowedSet &&
+        !(
+          (a.connectionId != null && allowedSet.has(a.connectionId)) ||
+          (b.connectionId != null && allowedSet.has(b.connectionId)) ||
+          (a.connectionId == null && b.connectionId == null)
+        )
+      ) {
+        continue;
+      }
+      const schoolA = a.schoolId ? dupSchoolMap.get(a.schoolId) : undefined;
+      const schoolB = b.schoolId ? dupSchoolMap.get(b.schoolId) : undefined;
+      const changeB = latestByRfp.get(b.id);
+      const changeA = latestByRfp.get(a.id);
+      const matchedLocA = changeA
+        ? describeMatchedChangeLocation(changeA, todayIst, DEFAULT_VISIBLE_CHANGE_TYPES)
+        : "Tracked RFPs Archive";
+      const primaryTitle = a.title || a.rfpNumber || "Existing RFP";
+      const pct = Math.round(p.similarity * 100);
+      const reasonText = `Duplicate of "${primaryTitle}"${a.rfpNumber ? ` (${a.rfpNumber})` : ""} — ${pct}% match (${p.reason}) · currently in ${matchedLocA}`;
+
+      items.push({
+        uid: `duplicate:${p.id}`,
+        refKind: "possible_duplicate",
+        refId: p.id,
+        inspectChangeId: changeB?.id ?? changeA?.id ?? null,
+        schoolId: b.schoolId,
+        schoolName: schoolB?.name ?? b.agency ?? schoolA?.name ?? a.agency ?? "Unknown School",
+        schoolUrl: schoolB?.pageUrl || b.sourcePageUrl || b.detailUrl || "",
+        pagecrawlLink: schoolB?.pagecrawlLink ?? "",
+        sourceKey: b.sourceKey || "pagecrawl",
+        sourcePath: b.sourceKey || "pagecrawl",
+        captureLabel: "Duplicate Check",
+        pageId: "",
+        checkId: "",
+        timestamp: (p.createdAt instanceof Date ? p.createdAt : new Date(p.createdAt)).toISOString(),
+        category: "duplicate",
+        reason: reasonText,
+        duplicateOf: {
+          pairId: p.id,
+          rfpTitle: a.title,
+          rfpNumber: a.rfpNumber,
+          schoolName: schoolA?.name ?? a.agency ?? "",
+          sourceKey: a.sourceKey,
+          similarity: p.similarity,
+          matchedChangeId: changeA?.id ?? null,
+          matchedLocation: matchedLocA,
+          matchedDetectedAt: changeA?.detectedAt,
+        },
+        diffLines: b.description || b.title || "(duplicate RFP record)",
+        rfpId: b.rfpNumber,
+        rfpTitle: b.title,
+        dueDate: b.dueDate,
+        hasProcurementSignal: QUICK_SIGNAL_RE.test(`${b.title} ${b.rfpNumber}`),
+        canRestore: true,
+        reviewStatus:
+          changeB?.reviewStatus === "reviewed" || changeB?.reviewStatus === "flagged"
+            ? changeB.reviewStatus
+            : "new",
+      });
+    }
+  }
+
   const summary = {
     totalChecked: ledgerRows.length + rejectedAttempts.length,
     acceptedWebhooks,
@@ -709,6 +1126,7 @@ export async function GET(req: NextRequest) {
     ).length,
     pastDueHiddenCount: items.filter((i) => i.category === "past_due").length,
     nonNewRfpCount: items.filter((i) => i.category === "non_new_rfp").length,
+    duplicateCount: items.filter((i) => i.category === "duplicate").length,
   };
 
   let filtered = items;
@@ -738,6 +1156,104 @@ export async function GET(req: NextRequest) {
   const totalPages = Math.max(1, Math.ceil(total / limit));
   const safePage = Math.min(pageNum, totalPages);
   const paged = filtered.slice((safePage - 1) * limit, safePage * limit);
+
+  // Hydrate markdown/raw diffs ONLY for the <= 25 items on the active page
+  const ledgerByUid = new Map(ledgerRows.map((r) => [`ledger:${r.id}`, r]));
+  const plByUid = new Map(plExtraRows.map((p) => [`log:${p.id}`, p]));
+  const pageWebhookIds = Array.from(
+    new Set(
+      paged
+        .flatMap((it) => {
+          if (it.refKind === "check_ledger") {
+            const row = ledgerByUid.get(it.uid);
+            return row?.webhookEventId && !(row as { parsedBody?: unknown }).parsedBody
+              ? [row.webhookEventId]
+              : [];
+          }
+          if (it.refKind === "processing_log") {
+            const row = plByUid.get(it.uid);
+            return row?.webhookEventId ? [row.webhookEventId] : [];
+          }
+          return [];
+        })
+    )
+  );
+  const pageRcIds = paged
+    .filter((it) => it.refKind === "rfp_change")
+    .map((it) => it.refId);
+
+  const [hydratedEvents, hydratedRcs] = await Promise.all([
+    pageWebhookIds.length > 0 && "id" in schema.webhookEvents
+      ? Promise.resolve(
+          db
+            .select({
+              id: schema.webhookEvents.id,
+              pageName: sql<string>`COALESCE(${schema.webhookEvents.parsedBody}->'page'->>'name', '')`,
+              pageUrl: sql<string>`COALESCE(${schema.webhookEvents.parsedBody}->'page'->>'url', '')`,
+              pageLink: sql<string>`COALESCE(${schema.webhookEvents.parsedBody}->'page'->>'link', '')`,
+              markdownDiff: sql<string>`LEFT(COALESCE(${schema.webhookEvents.parsedBody}->>'markdown_difference', ${schema.webhookEvents.parsedBody}->>'human_difference', ''), 2500)`,
+            })
+            .from(schema.webhookEvents)
+            .where(inArray(schema.webhookEvents.id, pageWebhookIds))
+        ).catch(() => [])
+      : Promise.resolve([]),
+    pageRcIds.length > 0 && "rawDiff" in schema.rfpChanges
+      ? Promise.resolve(
+          db
+            .select({
+              id: schema.rfpChanges.id,
+              rawAdded: sql<unknown>`${schema.rfpChanges.rawDiff}->'added_lines'`,
+              rawEdited: sql<unknown>`${schema.rfpChanges.rawDiff}->'edited_lines'`,
+              rawRemoved: sql<unknown>`${schema.rfpChanges.rawDiff}->'removed_lines'`,
+            })
+            .from(schema.rfpChanges)
+            .where(inArray(schema.rfpChanges.id, pageRcIds))
+        ).catch(() => [])
+      : Promise.resolve([]),
+  ]);
+
+  const hydratedEventMap = new Map(hydratedEvents.map((e) => [e.id, e]));
+  const hydratedRcMap = new Map(hydratedRcs.map((r) => [r.id, r]));
+  for (const it of paged) {
+    if (it.refKind === "check_ledger") {
+      const row = ledgerByUid.get(it.uid);
+      const ev = row?.webhookEventId ? hydratedEventMap.get(row.webhookEventId) : undefined;
+      if (ev) {
+        if (!it.schoolId && ev.pageName) it.schoolName = ev.pageName;
+        if (!it.schoolUrl && ev.pageUrl) it.schoolUrl = ev.pageUrl;
+        if (!it.pagecrawlLink && ev.pageLink) it.pagecrawlLink = ev.pageLink;
+        if (ev.markdownDiff && !it.diffSummary) {
+          const parsed = buildDiffSummaryFromMarkdown(ev.markdownDiff);
+          it.diffSummary = parsed.diffSummary;
+          if (parsed.diffLines) it.diffLines = parsed.diffLines;
+          it.hasProcurementSignal = QUICK_SIGNAL_RE.test(it.diffLines);
+        }
+      }
+    } else if (it.refKind === "processing_log") {
+      const row = plByUid.get(it.uid);
+      const ev = row?.webhookEventId ? hydratedEventMap.get(row.webhookEventId) : undefined;
+      if (ev?.markdownDiff && !it.diffSummary) {
+        const parsed = buildDiffSummaryFromMarkdown(ev.markdownDiff);
+        it.diffSummary = parsed.diffSummary;
+        if (parsed.diffLines) it.diffLines = parsed.diffLines;
+        it.hasProcurementSignal = QUICK_SIGNAL_RE.test(it.diffLines);
+      }
+    } else if (it.refKind === "rfp_change") {
+      const rcExtra = hydratedRcMap.get(it.refId);
+      if (rcExtra && !it.diffSummary) {
+        const parsed = buildDiffSummaryFromRaw({
+          added_lines: rcExtra.rawAdded,
+          edited_lines: rcExtra.rawEdited,
+          removed_lines: rcExtra.rawRemoved,
+        });
+        if (parsed.diffSummary) {
+          it.diffSummary = parsed.diffSummary;
+          it.diffLines = parsed.diffLines || it.diffLines;
+          it.hasProcurementSignal = QUICK_SIGNAL_RE.test(`${it.rfpTitle} ${it.rfpId} ${it.diffLines}`);
+        }
+      }
+    }
+  }
 
   return NextResponse.json({
     items: paged,

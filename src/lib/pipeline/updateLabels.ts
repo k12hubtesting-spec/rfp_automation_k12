@@ -30,6 +30,7 @@ export const SOURCE_DISPLAY_BADGES: Record<string, { label: string; cls: string 
 
 const OTHER_BADGE_COLORS: Record<string, string> = {
   new_rfp: "bg-emerald-100 text-emerald-800",
+  duplicate: "bg-orange-100 text-orange-800 border border-orange-200",
   due_date_changed: "bg-sky-100 text-sky-800",
   status_changed: "bg-sky-100 text-sky-800",
   addendum: "bg-amber-100 text-amber-800",
@@ -37,7 +38,8 @@ const OTHER_BADGE_COLORS: Record<string, string> = {
   closed_or_awarded: "bg-slate-200 text-slate-800",
   removed: "bg-red-100 text-red-800",
   existing: "bg-slate-100 text-slate-700",
-  not_relevant: "bg-slate-100 text-slate-500",
+  filtered_noise: "bg-zinc-100 text-zinc-700",
+  not_relevant: "bg-slate-100 text-slate-600",
 };
 
 export function getPrimaryDisplayBadge(opts: {
@@ -46,6 +48,9 @@ export function getPrimaryDisplayBadge(opts: {
   showOtherChanges?: boolean;
 }): { label: string; cls: string } {
   const { changeType, needsReview = false, showOtherChanges = false } = opts;
+  if (changeType === "duplicate") {
+    return { label: "Duplicate", cls: OTHER_BADGE_COLORS.duplicate };
+  }
   if (!showOtherChanges && needsReview && changeType !== "new_rfp") {
     return { label: "Needs review", cls: "bg-amber-100 text-amber-900" };
   }
@@ -57,6 +62,12 @@ export function getPrimaryDisplayBadge(opts: {
   }
   if (changeType === "existing") {
     return { label: "Existing", cls: "bg-slate-100 text-slate-700" };
+  }
+  if (changeType === "not_relevant") {
+    return { label: "Not Relevant", cls: OTHER_BADGE_COLORS.not_relevant };
+  }
+  if (changeType === "filtered_noise") {
+    return { label: "Filtered Noise", cls: OTHER_BADGE_COLORS.filtered_noise };
   }
   return {
     label: changeType,

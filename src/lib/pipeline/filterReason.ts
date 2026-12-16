@@ -50,3 +50,23 @@ export function deriveFilterReason(input: FilterReasonInput): string | undefined
 
   return reasons.length > 0 ? reasons.join(" ") : undefined;
 }
+
+/** Describe which queue/tab a matched rfp_changes record currently appears in. */
+export function describeMatchedChangeLocation(
+  row: {
+    changeType?: string | null;
+    needsReview?: boolean | null;
+    dueDateParsed?: string | null;
+  },
+  todayIst: string,
+  visibleTypes: readonly string[]
+): string {
+  const isPastDue = Boolean(row.dueDateParsed && row.dueDateParsed < todayIst);
+  if (isPastDue) return "Filtered-Out Records (Past Due)";
+  if (row.needsReview) return "Manual Review";
+  const ct = row.changeType || "";
+  if (visibleTypes.includes(ct)) return "New RFPs";
+  if (ct === "not_relevant") return "Filtered-Out Records (Not Relevant)";
+  if (ct === "filtered_noise") return "Filtered-Out Records (Filtered Noise)";
+  return ct ? `Filtered-Out Records (${ct})` : "Filtered-Out Records";
+}

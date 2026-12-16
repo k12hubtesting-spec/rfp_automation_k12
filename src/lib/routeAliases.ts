@@ -1,7 +1,9 @@
 const LEGACY_TO_CANONICAL_PREFIXES: ReadonlyArray<[string, string]> = [
-  ["/needs-review", "/review-queue"],
-  ["/schools", "/portals"],
-  ["/filtered", "/filtered-hidden"],
+  ["/needs-review", "/manual-review"],
+  ["/review-queue", "/manual-review"],
+  ["/portals", "/schools"],
+  ["/filtered", "/filtered-records"],
+  ["/filtered-hidden", "/filtered-records"],
   ["/errors", "/crawl-errors"],
   ["/portal-health", "/crawl-errors"],
   ["/admin", "/settings"],

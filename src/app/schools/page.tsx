@@ -20,7 +20,7 @@ interface SchoolRow {
   latestChangeAt: string | null;
 }
 
-export default function TrackedPortalsPage() {
+export default function AllSchoolsPage() {
   const [items, setItems] = useState<SchoolRow[]>([]);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
@@ -59,10 +59,10 @@ export default function TrackedPortalsPage() {
   return (
     <AppShell>
       <div className="space-y-4">
-        {loading && <LoadingSpinner fullScreen label="Loading tracked portals..." />}
+        {loading && <LoadingSpinner fullScreen label="Loading all schools..." />}
 
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Tracked Portals</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">All Schools</h1>
           <p className="text-xs text-slate-500 mt-0.5">
             Monitor procurement portal status, content state, and detected solicitations per school.
           </p>
@@ -103,9 +103,9 @@ export default function TrackedPortalsPage() {
           {error && <div className="p-4 text-sm text-red-700 bg-red-50">{error}</div>}
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-600">
+              <thead className="bg-slate-50/90 border-b border-slate-200/80 text-[11px] font-semibold tracking-wider uppercase text-slate-500">
                 <tr>
-                  <th className="px-4 py-3">Portal / School</th>
+                  <th className="px-4 py-3">School / Portal</th>
                   <th className="px-4 py-3">Content State</th>
                   <th className="px-4 py-3">Changes</th>
                   <th className="px-4 py-3">RFPs</th>
@@ -117,7 +117,7 @@ export default function TrackedPortalsPage() {
                 {items.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="px-4 py-10 text-center text-slate-500">
-                      {loading ? "Loading portals..." : "No tracked portals found."}
+                      {loading ? "Loading schools..." : "No schools found."}
                     </td>
                   </tr>
                 ) : (
@@ -125,7 +125,7 @@ export default function TrackedPortalsPage() {
                     <tr key={s.id} className="hover:bg-slate-50">
                       <td className="px-4 py-3">
                         <Link
-                          href={`/portals/${s.id}`}
+                          href={`/schools/${s.id}`}
                           className="font-medium text-sky-700 hover:underline"
                         >
                           {s.name}
@@ -135,14 +135,14 @@ export default function TrackedPortalsPage() {
                       <td className="px-4 py-3">
                         <span
                           title={s.contentStateReason || ""}
-                          className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border capitalize ${
                             s.contentState === "active"
-                              ? "bg-emerald-100 text-emerald-800"
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                               : s.contentState === "quiet"
-                                ? "bg-sky-100 text-sky-800"
+                                ? "bg-sky-50 text-sky-700 border-sky-200"
                                 : s.contentState === "unreadable"
-                                  ? "bg-red-100 text-red-800"
-                                  : "bg-amber-100 text-amber-800"
+                                  ? "bg-red-50 text-red-700 border-red-200"
+                                  : "bg-amber-50 text-amber-800 border-amber-200"
                           }`}
                         >
                           {(s.contentState || "no_data").replace(/_/g, " ")}
@@ -185,7 +185,7 @@ export default function TrackedPortalsPage() {
             totalPages={totalPages}
             total={total}
             onPageChange={setPage}
-            itemLabel="portals"
+            itemLabel="schools"
           />
         </div>
       </div>

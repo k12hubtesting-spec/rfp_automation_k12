@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
 import {
@@ -10,10 +10,10 @@ import {
 import { isActionBlocked, stripBlockedFields } from "@/lib/accessPolicy";
 
 import { CHANGE_TYPES, DEFAULT_VISIBLE_CHANGE_TYPES } from "@/config/classifier";
-import { isDueDatePastIst } from "@/lib/dateUtils";
+import { getTodayIstDateString, isDueDatePastIst } from "@/lib/dateUtils";
 import { NormalizedDiff } from "@/lib/pagecrawl/types";
 import { trimRfpDetailsText, trimRawDiffContext } from "@/lib/pagecrawl/trimDiffContext";
-import { deriveFilterReason } from "@/lib/pipeline/filterReason";
+import { deriveFilterReason, describeMatchedChangeLocation } from "@/lib/pipeline/filterReason";
 import { lookupAssigneeNameForChange, lookupUserAssigneeName } from "@/lib/sheets/resolveAssignee";
 
 const patchSchema = z.object({
@@ -118,8 +118,89 @@ export async function GET(
     }
   }
 
+  let duplicateTags: string[] = [];
+  let duplicateFilterNote = "";
+  let duplicateMatch:
+    | {
+        matchedChangeId: number | null;
+        matchedTitle: string;
+        matchedNumber: string;
+        matchedLocation: string;
+        matchedDetectedAt: string;
+        similarity: number;
+      }
+    | undefined;
+  if (schema.possibleDuplicates && row.change.rfpRowId) {
+    try {
+      const [dupRow] = await db
+        .select()
+        .from(schema.possibleDuplicates)
+        .where(
+          and(
+            inArray(schema.possibleDuplicates.status, ["pending", "merged"]),
+            or(
+              eq(schema.possibleDuplicates.rfpIdB, row.change.rfpRowId),
+              eq(schema.possibleDuplicates.rfpIdA, row.change.rfpRowId)
+            )
+          )
+        )
+        .limit(1);
+      if (dupRow) {
+        duplicateTags = ["duplicate"];
+        const otherId =
+          dupRow.rfpIdB === row.change.rfpRowId ? dupRow.rfpIdA : dupRow.rfpIdB;
+        const [[otherRfp], [otherChange]] = await Promise.all([
+          db
+            .select({ title: schema.rfps.title, rfpNumber: schema.rfps.rfpNumber })
+            .from(schema.rfps)
+            .where(eq(schema.rfps.id, otherId))
+            .limit(1),
+          db
+            .select({
+              id: schema.rfpChanges.id,
+              changeType: schema.rfpChanges.changeType,
+              needsReview: schema.rfpChanges.needsReview,
+              dueDateParsed: schema.rfpChanges.dueDateParsed,
+              detectedAt: schema.rfpChanges.detectedAt,
+            })
+            .from(schema.rfpChanges)
+            .where(eq(schema.rfpChanges.rfpRowId, otherId))
+            .orderBy(desc(schema.rfpChanges.detectedAt), desc(schema.rfpChanges.id))
+            .limit(1),
+        ]);
+        const todayIst = getTodayIstDateString();
+        const loc = otherChange
+          ? describeMatchedChangeLocation(otherChange, todayIst, DEFAULT_VISIBLE_CHANGE_TYPES)
+          : "Tracked RFPs Archive";
+        if (otherRfp && dupRow.rfpIdB === row.change.rfpRowId) {
+          const pct = Math.round(dupRow.similarity * 100);
+          duplicateFilterNote = `Duplicate of "${otherRfp.title || otherRfp.rfpNumber || "Existing RFP"}"${otherRfp.rfpNumber ? ` (${otherRfp.rfpNumber})` : ""} — ${pct}% match (${dupRow.reason}) · currently in ${loc}`;
+        }
+        duplicateMatch = {
+          matchedChangeId: otherChange?.id ?? null,
+          matchedTitle: otherRfp?.title || otherRfp?.rfpNumber || "Existing RFP",
+          matchedNumber: otherRfp?.rfpNumber || "",
+          matchedLocation: loc,
+          matchedDetectedAt:
+            otherChange?.detectedAt instanceof Date
+              ? otherChange.detectedAt.toISOString()
+              : otherChange?.detectedAt
+                ? String(otherChange.detectedAt)
+                : "",
+          similarity: dupRow.similarity,
+        };
+      }
+    } catch {}
+  }
+
+  const mergedTags = Array.from(
+    new Set([...(Array.isArray(row.change.tags) ? row.change.tags : []), ...duplicateTags])
+  );
+
   const payload = stripBlockedFields({
     ...row.change,
+    tags: mergedTags,
+    ...(duplicateMatch ? { duplicateMatch } : {}),
     rfpDetails: trimRfpDetailsText(row.change.rfpDetails),
     rawDiff: trimRawDiffContext(row.change.rawDiff),
     schoolName: row.school?.name ?? row.change.agencyName ?? "Direct Source",
@@ -135,6 +216,7 @@ export async function GET(
     sourceNotice: row.change.sourceNotice || row.rfp?.sourceNotice || "",
     assigneeName,
     filterReason: deriveFilterReason({
+      explicitReason: duplicateFilterNote || undefined,
       changeType: row.change.changeType,
       userTrainedNotRelevant: row.change.adminCorrected && row.change.changeType === "not_relevant",
       dueDate: row.change.dueDate,
@@ -172,7 +254,17 @@ export async function PATCH(
   if (parsed.data.changeType && isActionBlocked("change_type", authCheck.policy, authCheck.effectiveRole)) {
     return NextResponse.json({ error: 'Action "change_type" is blocked by access policy' }, { status: 403 });
   }
-  if (parsed.data.needsReview === false && isActionBlocked("confirm", authCheck.policy, authCheck.effectiveRole)) {
+  if (
+    parsed.data.changeType === "not_relevant" &&
+    isActionBlocked("dismiss", authCheck.policy, authCheck.effectiveRole)
+  ) {
+    return NextResponse.json({ error: 'Action "dismiss" is blocked by access policy' }, { status: 403 });
+  }
+  if (
+    parsed.data.needsReview === false &&
+    parsed.data.changeType !== "not_relevant" &&
+    isActionBlocked("confirm", authCheck.policy, authCheck.effectiveRole)
+  ) {
     return NextResponse.json({ error: 'Action "confirm" is blocked by access policy' }, { status: 403 });
   }
 
@@ -218,6 +310,17 @@ export async function PATCH(
     updates.needsReview = false;
     if (parsed.data.changeType === "not_relevant") {
       updates.isImportant = false;
+      const baseRaw =
+        existing.rawDiff && typeof existing.rawDiff === "object"
+          ? { ...(existing.rawDiff as Record<string, unknown>) }
+          : {};
+      if (!baseRaw._undoSnapshot) {
+        baseRaw._undoSnapshot = {
+          changeType: existing.changeType,
+          needsReview: existing.needsReview,
+        };
+      }
+      updates.rawDiff = baseRaw;
     } else if (parsed.data.changeType === "new_rfp") {
       updates.isImportant = true;
     }

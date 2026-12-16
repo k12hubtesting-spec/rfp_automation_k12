@@ -116,7 +116,7 @@ export default function CrawlErrorsPage() {
           {error && <div className="p-4 text-sm text-red-700 bg-red-50">{error}</div>}
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-600">
+              <thead className="bg-slate-50/90 border-b border-slate-200/80 text-[11px] font-semibold tracking-wider uppercase text-slate-500">
                 <tr>
                   <th className="px-4 py-3">School / Agency Site</th>
                   <th className="px-4 py-3">Status</th>
@@ -150,7 +150,7 @@ export default function CrawlErrorsPage() {
                         )}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
-                        <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
+                        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-red-50 text-red-700 border border-red-200 capitalize">
                           {formatStatusLabel(row.status)}
                         </span>
                       </td>

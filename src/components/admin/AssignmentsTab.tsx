@@ -96,37 +96,37 @@ export function AssignmentsTab({
       )}
 
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-        <div className="bg-white border border-slate-200 rounded-lg p-3">
-          <div className="text-xs text-slate-500">Next in Rotation</div>
-          <div className="text-lg font-bold text-slate-900 capitalize">
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-3.5 shadow-xs">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Next in Rotation</div>
+          <div className="text-lg font-bold text-slate-900 capitalize mt-1">
             {assignmentsData.settings.nextAssigneeName ?? "None active"}
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-lg p-3">
-          <div className="text-xs text-slate-500">Pending Write</div>
-          <div className="text-lg font-bold text-amber-700">
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-3.5 shadow-xs">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Pending Write</div>
+          <div className="text-lg font-bold text-amber-700 mt-1">
             {assignmentsData.counts.pendingWrite}
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-lg p-3">
-          <div className="text-xs text-slate-500">Written</div>
-          <div className="text-lg font-bold text-emerald-700">
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-3.5 shadow-xs">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Written</div>
+          <div className="text-lg font-bold text-emerald-700 mt-1">
             {assignmentsData.counts.written}
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-lg p-3">
-          <div className="text-xs text-slate-500">Failed</div>
-          <div className="text-lg font-bold text-red-700">{assignmentsData.counts.failed}</div>
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-3.5 shadow-xs">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Failed</div>
+          <div className="text-lg font-bold text-red-700 mt-1">{assignmentsData.counts.failed}</div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-lg p-3">
-          <div className="text-xs text-slate-500">Reassigned</div>
-          <div className="text-lg font-bold text-slate-600">
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-3.5 shadow-xs">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Reassigned</div>
+          <div className="text-lg font-bold text-slate-600 mt-1">
             {assignmentsData.counts.reassigned}
           </div>
         </div>
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white border border-slate-200/90 rounded-2xl shadow-xs p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-4">
           <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800">
             <input
@@ -327,12 +327,12 @@ export function AssignmentsTab({
         </div>
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-700 uppercase">
+      <div className="bg-white border border-slate-200/90 rounded-2xl shadow-xs overflow-hidden">
+        <div className="px-4 py-3 bg-slate-50/90 border-b border-slate-200/80 text-[11px] font-semibold tracking-wider text-slate-600 uppercase">
           People &amp; Rotation Order
         </div>
         <table className="w-full text-sm text-left">
-          <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-600">
+          <thead className="bg-slate-50/90 border-b border-slate-200/80 text-[11px] font-semibold tracking-wider uppercase text-slate-500">
             <tr>
               <th className="px-4 py-2">Order</th>
               <th className="px-4 py-2">Name</th>
@@ -416,13 +416,13 @@ export function AssignmentsTab({
         </table>
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-700 uppercase">
+      <div className="bg-white border border-slate-200/90 rounded-2xl shadow-xs overflow-hidden">
+        <div className="px-4 py-3 bg-slate-50/90 border-b border-slate-200/80 text-[11px] font-semibold tracking-wider text-slate-600 uppercase">
           Assignments ({assignmentsData.pagination?.total ?? assignmentsData.assignments.length})
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
-            <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-600">
+            <thead className="bg-slate-50/90 border-b border-slate-200/80 text-[11px] font-semibold tracking-wider uppercase text-slate-500">
               <tr>
                 <th className="px-3 py-2">Date (IST)</th>
                 <th className="px-3 py-2">Assignee</th>

@@ -156,7 +156,7 @@ export default async function RfpDetailPage({
     <AppShell>
       <div className="max-w-5xl mx-auto space-y-4 pb-12">
         <Link href="/" className="inline-flex items-center gap-1.5 text-sm font-medium text-sky-600 hover:underline">
-          <ArrowLeft className="w-4 h-4" /> Back to Live RFPs
+          <ArrowLeft className="w-4 h-4" /> Back to New RFPs
         </Link>
 
         <div className="bg-white border border-slate-200/90 rounded-2xl shadow-xs overflow-hidden flex flex-col">

@@ -105,7 +105,7 @@ const BADGE_COLORS: Record<string, string> = {
 
 export function ChangesDashboard({
   defaultNeedsReview = false,
-  title = "Live RFPs",
+  title = "New RFPs",
 }: {
   defaultNeedsReview?: boolean;
   title?: string;
@@ -374,9 +374,9 @@ export function ChangesDashboard({
           <StatCard label="New RFPs Today" value={stats.changesToday} accent="emerald" />
           <StatCard label="Updated RFPs Today" value={stats.updatedToday ?? 0} accent="sky" />
           <StatCard label="New RFPs This Week" value={stats.newRfpsThisWeek} />
-            <Link href="/review-queue" className="block">
+            <Link href="/manual-review" className="block">
               <StatCard
-                label="Needing Review Today"
+                label="Manual Review Today"
                 value={stats.needsReviewCount}
                 highlight={stats.needsReviewCount > 0}
                 interactive
@@ -593,7 +593,7 @@ export function ChangesDashboard({
       )}
 
       {/* Table */}
-      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
         {(selectedChangeIds.length > 0 || lastDismissedIds.length > 0) && (
           <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-sm">
             {selectedChangeIds.length > 0 ? (
@@ -643,7 +643,7 @@ export function ChangesDashboard({
 
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
-            <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-600">
+            <thead className="bg-slate-50/90 border-b border-slate-200/80 text-[11px] font-semibold tracking-wider uppercase text-slate-500">
               <tr>
                 <th className="px-3 py-3 w-8">
                   <input
@@ -1090,7 +1090,7 @@ function StatCard({
   interactive?: boolean;
 }) {
   const cardCls = highlight
-    ? "bg-amber-50/90 border-amber-200"
+    ? "bg-gradient-to-br from-amber-50 to-orange-50/60 border-amber-200/90"
     : accent === "emerald"
       ? "bg-white border-slate-200/90 border-l-4 border-l-emerald-500"
       : accent === "sky"
@@ -1099,11 +1099,11 @@ function StatCard({
 
   return (
     <div
-      className={`p-3.5 rounded-2xl border shadow-xs transition-all ${cardCls} ${interactive ? "hover:border-amber-300 hover:shadow-sm cursor-pointer" : ""
+      className={`p-4 rounded-2xl border shadow-xs transition-all ${cardCls} ${interactive ? "hover:border-amber-300 hover:shadow-md hover:-translate-y-0.5 cursor-pointer" : ""
         }`}
     >
-      <div className="text-xs font-medium text-slate-500">{label}</div>
-      <div className="text-2xl font-bold tracking-tight text-slate-900 mt-1">{value}</div>
+      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">{label}</div>
+      <div className="text-2xl font-bold tracking-tight text-slate-900 mt-1.5">{value}</div>
     </div>
   );
 }

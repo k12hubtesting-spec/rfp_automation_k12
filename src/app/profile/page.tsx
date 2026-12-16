@@ -114,7 +114,7 @@ export default function ProfilePage() {
   return (
     <AppShell>
       <div className="max-w-2xl space-y-6">
-        <h1 className="text-2xl font-bold text-slate-900">Profile</h1>
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900">Profile</h1>
 
         {loading ? (
           <LoadingSpinner fullScreen label="Loading profile..." />
@@ -122,7 +122,7 @@ export default function ProfilePage() {
           <>
             <form
               onSubmit={handleSaveProfile}
-              className="bg-white p-5 rounded-xl border border-slate-200 space-y-4"
+              className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-xs space-y-4"
             >
               <h2 className="font-semibold text-slate-900">Personal Information</h2>
               {profileErr && (
@@ -146,7 +146,7 @@ export default function ProfilePage() {
                     value={email}
                     disabled
                     readOnly
-                    className="w-full px-3 py-2 border border-slate-200 bg-slate-100 text-slate-600 rounded-md cursor-not-allowed"
+                    className="w-full px-3 py-2 border border-slate-200 bg-slate-100 text-slate-600 rounded-lg cursor-not-allowed"
                   />
                 </div>
                 <div>
@@ -158,7 +158,7 @@ export default function ProfilePage() {
                     value={firstName}
                     onChange={(e) => setFirstName(e.target.value)}
                     placeholder="First name"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-md"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500"
                   />
                 </div>
                 <div>
@@ -170,7 +170,7 @@ export default function ProfilePage() {
                     value={middleName}
                     onChange={(e) => setMiddleName(e.target.value)}
                     placeholder="Middle name (optional)"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-md"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500"
                   />
                 </div>
                 <div>
@@ -182,7 +182,7 @@ export default function ProfilePage() {
                     value={lastName}
                     onChange={(e) => setLastName(e.target.value)}
                     placeholder="Last name"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-md"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500"
                   />
                 </div>
                 <div>
@@ -194,7 +194,7 @@ export default function ProfilePage() {
                     value={role}
                     disabled
                     readOnly
-                    className="w-full px-3 py-2 border border-slate-200 bg-slate-100 text-slate-600 rounded-md capitalize cursor-not-allowed"
+                    className="w-full px-3 py-2 border border-slate-200 bg-slate-100 text-slate-600 rounded-lg capitalize cursor-not-allowed"
                   />
                 </div>
               </div>
@@ -202,7 +202,7 @@ export default function ProfilePage() {
               <button
                 type="submit"
                 disabled={savingProfile}
-                className="px-4 py-2 bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-sm font-medium rounded-md cursor-pointer"
+                className="px-4 py-2 bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-sm font-medium rounded-lg shadow-xs cursor-pointer"
               >
                 {savingProfile ? "Saving..." : "Save Profile"}
               </button>
@@ -210,7 +210,7 @@ export default function ProfilePage() {
 
             <form
               onSubmit={handleResetPassword}
-              className="bg-white p-5 rounded-xl border border-slate-200 space-y-4"
+              className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-xs space-y-4"
             >
               <h2 className="font-semibold text-slate-900">Reset Password</h2>
               {pwErr && (
@@ -268,7 +268,7 @@ export default function ProfilePage() {
               <button
                 type="submit"
                 disabled={savingPw}
-                className="px-4 py-2 bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white text-sm font-medium rounded-md cursor-pointer"
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white text-sm font-medium rounded-lg shadow-xs cursor-pointer"
               >
                 {savingPw ? "Updating..." : "Update Password"}
               </button>
