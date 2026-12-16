@@ -7,6 +7,7 @@ const mockState = vi.hoisted(() => ({
   pendingRows: [{ id: 42 }] as Array<{ id: number }>,
   updatedValues: [] as Array<Record<string, unknown>>,
   processShouldThrow: null as Error | null,
+  sourcesRows: [{ key: "nc_evp", type: "open_json", lastRunAt: null as Date | null }],
 }));
 
 const mockProcessWebhookEvent = vi.hoisted(() =>
@@ -39,8 +40,11 @@ vi.mock("@/lib/sheets/sync", () => ({
   runSheetSync: vi.fn(async () => ({})),
 }));
 
+const mockRunSourceSync = vi.hoisted(() =>
+  vi.fn(async () => ({ itemsFound: 5, newCount: 2, updatedCount: 0, skippedCount: 3, educationCount: 2 }))
+);
 vi.mock("@/lib/sources/ingest", () => ({
-  runSourceSync: vi.fn(async () => ({})),
+  runSourceSync: mockRunSourceSync,
 }));
 
 vi.mock("@/lib/queue/recovery", () => ({
@@ -66,6 +70,8 @@ vi.mock("@/db", async () => {
         if (table === schema.webhookEvents) return mockState.pendingRows;
         return [];
       },
+      then: (res: (v: unknown) => void) =>
+        res(table === schema.sources ? mockState.sourcesRows : []),
       catch: async () => [],
     };
     return chain;
@@ -92,6 +98,7 @@ vi.mock("@/db", async () => {
 import {
   processPendingWebhookSafe,
   shouldProcessWebhookInline,
+  syncStaleActiveSourcesIfDue,
 } from "@/lib/queue/serverlessWorker";
 import { ClassifierRateLimitError } from "@/lib/pipeline/classifier";
 import { GET as getCronWorker } from "@/app/api/cron/worker/route";
@@ -110,8 +117,10 @@ describe("Serverless Worker & Inline Webhook Processing", () => {
     mockState.pendingRows = [{ id: 42 }];
     mockState.updatedValues = [];
     mockState.processShouldThrow = null;
+    mockState.sourcesRows = [{ key: "nc_evp", type: "open_json", lastRunAt: null }];
     mockProcessWebhookEvent.mockClear();
     mockFlushAssignments.mockClear();
+    mockRunSourceSync.mockClear();
   });
 
   afterEach(() => {
@@ -170,5 +179,35 @@ describe("Serverless Worker & Inline Webhook Processing", () => {
     const data = await auth.json();
     expect(data.ok).toBe(true);
     expect(data.result.drain.processed).toBe(1);
+
+    const sourcesRes = await getCronWorker(
+      new NextRequest("https://rfpautomationk12.vercel.app/api/cron/worker?task=sources", {
+        headers: { authorization: "Bearer cron_test_secret" },
+      })
+    );
+    expect(sourcesRes.status).toBe(200);
+    expect(mockRunSourceSync).toHaveBeenCalledWith("nc_evp", { maxRequests: 15 });
+    expect(mockFlushAssignments).toHaveBeenCalled();
+  });
+
+  it("syncs stale sources via syncStaleActiveSourcesIfDue and skips fresh ones", async () => {
+    const staleRes = await syncStaleActiveSourcesIfDue({
+      staleAfterMinutes: 10,
+      ignoreMemoryCooldown: true,
+    });
+    expect(staleRes.skipped).toBe(false);
+    expect(staleRes.syncedKeys).toEqual(["nc_evp"]);
+    expect(staleRes.newTotal).toBe(2);
+    expect(mockFlushAssignments).toHaveBeenCalled();
+
+    mockRunSourceSync.mockClear();
+    mockState.sourcesRows = [{ key: "nc_evp", type: "open_json", lastRunAt: new Date() }];
+    const freshRes = await syncStaleActiveSourcesIfDue({
+      staleAfterMinutes: 10,
+      ignoreMemoryCooldown: true,
+    });
+    expect(freshRes.skipped).toBe(true);
+    expect(freshRes.reason).toBe("fresh");
+    expect(mockRunSourceSync).not.toHaveBeenCalled();
   });
 });

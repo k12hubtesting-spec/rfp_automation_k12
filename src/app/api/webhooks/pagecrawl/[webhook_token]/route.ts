@@ -11,6 +11,7 @@ import {
   drainPendingWebhooks,
   processPendingWebhookSafe,
   shouldProcessWebhookInline,
+  syncStaleActiveSourcesIfDue,
 } from "@/lib/queue/serverlessWorker";
 
 export const runtime = "nodejs";
@@ -147,6 +148,7 @@ export async function POST(
         try {
           await processPendingWebhookSafe(webhookEventId);
           await drainPendingWebhooks(5);
+          await syncStaleActiveSourcesIfDue({ staleAfterMinutes: 10, maxRequests: 12 });
         } catch (err) {
           console.error(`[webhook:${conn.id}] Inline after() failed for event #${webhookEventId}:`, err);
         }

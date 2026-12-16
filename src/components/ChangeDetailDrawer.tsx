@@ -444,40 +444,30 @@ export function ChangeDetailView({
                 )}
               </div>
               <h3 className="text-lg font-bold text-slate-900 mt-1">{detail.schoolName}</h3>
-              {(detail.schoolUrl || detail.detailUrl || detail.pagecrawlLink) && (
-                <div className="flex flex-wrap gap-3 mt-1.5 text-xs">
-                  {detail.schoolUrl && (
-                    <a
-                      href={detail.schoolUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-sky-600 hover:underline font-medium"
-                    >
-                      Open Solicitation Page <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  )}
-                  {detail.detailUrl && detail.detailUrl !== detail.schoolUrl && (
-                    <a
-                      href={detail.detailUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-sky-600 hover:underline font-medium"
-                    >
-                      Solicitation Page <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  )}
-                  {detail.pagecrawlLink && (
-                    <a
-                      href={detail.pagecrawlLink}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-sky-600 hover:underline font-medium"
-                    >
-                      PageCrawl <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  )}
-                </div>
-              )}
+                {(detail.detailUrl || detail.schoolUrl || detail.pagecrawlLink) && (
+                  <div className="flex flex-wrap gap-3 mt-1.5 text-xs">
+                    {(detail.detailUrl || detail.schoolUrl) && (
+                      <a
+                        href={detail.detailUrl || detail.schoolUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-sky-600 hover:underline font-medium"
+                      >
+                        Open Solicitation Page <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                    {detail.pagecrawlLink && (
+                      <a
+                        href={detail.pagecrawlLink}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-sky-600 hover:underline font-medium"
+                      >
+                        PageCrawl <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                  </div>
+                )}
             </div>
 
             {!hideStatusTabs && (
@@ -512,15 +502,15 @@ export function ChangeDetailView({
             )}
           </div>
 
-            {(filterReason || detail.filterReason) && (
-              <div className="p-3.5 rounded-xl bg-slate-100/90 border border-slate-300/80 flex items-start gap-2.5">
-                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <div className="text-xs">
-                  <div className="font-semibold text-slate-900">Filter / Hidden Reason</div>
-                  <div className="text-slate-700 mt-0.5 leading-relaxed">{filterReason || detail.filterReason}</div>
-                </div>
+          {(filterReason || detail.filterReason) && (
+            <div className="p-3.5 rounded-xl bg-slate-100/90 border border-slate-300/80 flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="text-xs">
+                <div className="font-semibold text-slate-900">Filter / Hidden Reason</div>
+                <div className="text-slate-700 mt-0.5 leading-relaxed">{filterReason || detail.filterReason}</div>
               </div>
-            )}
+            </div>
+          )}
 
           {(detail.needsReview || Boolean(onDecisionOverride)) && (
             <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3">
@@ -655,26 +645,16 @@ export function ChangeDetailView({
               )}
               {(detail.detailUrl || detail.schoolUrl || detail.pagecrawlLink) && (
                 <div className="flex flex-wrap items-center gap-4 pt-1">
-                  {detail.detailUrl && (
-                    <a
-                      href={detail.detailUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 text-sky-600 hover:underline font-medium"
-                    >
-                      Open Solicitation Page <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  )}
-                  {detail.schoolUrl && detail.schoolUrl !== detail.detailUrl && (
-                    <a
-                      href={detail.schoolUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 text-sky-600 hover:underline font-medium"
-                    >
-                      Open Solicitation Page <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  )}
+                    {(detail.detailUrl || detail.schoolUrl) && (
+                      <a
+                        href={detail.detailUrl || detail.schoolUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 text-sky-600 hover:underline font-medium"
+                      >
+                        Open Solicitation Page <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
                   {detail.pagecrawlLink && (
                     <a
                       href={detail.pagecrawlLink}

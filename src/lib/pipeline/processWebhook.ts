@@ -27,6 +27,7 @@ import {
   classifyDiff,
   ClassifierDailyQuotaError,
   ClassifierRateLimitError,
+  coalesceClassifiedItems,
   deriveReviewDisplayTitle,
   determineStructuralChangeType,
   enrichStatusOnlyItemFromContext,
@@ -565,8 +566,9 @@ export async function processWebhookEvent(
     let anyNeedsReview = false;
     let replacedTargetUsed = false;
 
-    for (let idx = 0; idx < classified.items.length; idx++) {
-      let item = classified.items[idx];
+    const itemsToProcess = coalesceClassifiedItems(classified.items);
+    for (let idx = 0; idx < itemsToProcess.length; idx++) {
+      let item = itemsToProcess[idx];
       if (!item.is_rfp_change || item.change_type === "not_relevant") {
         continue;
       }

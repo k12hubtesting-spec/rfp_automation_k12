@@ -5,6 +5,7 @@ import {
   ClassifierClient,
   ClassifierRateLimitError,
   clearClassifierCache,
+  coalesceClassifiedItems,
   enrichStatusOnlyItemFromContext,
   expandMultiListingBlocks,
   GEMINI_CIRCUIT_BREAKER,
@@ -987,5 +988,94 @@ describe("LLM Classifier (Gemini default + Anthropic optional)", () => {
     const res = await classifyDiff(fgDiff, fgDiff.added_lines, undefined, { deterministicOnly: true, isProcurementPage: true });
     expect(res.items[0].change_type).toBe("new_rfp");
     expect(res.items[0].due_date).toBe("12-9-2026");
+  });
+
+  it("collapses multi-paragraph narrative bid instructions into ONE solicitation instead of 3 duplicate RFPs (Tuscaloosa)", async () => {
+    const tuscaloosaLines = [
+      "Specification Sheet #2027-2: competitive bids for (3) stadium LED display systems at Paul W. Bryant High School, Central High School, and Northridge High School football stadiums.",
+      "Bid No. 2027-2",
+      "Bid packets may be obtained from the Tuscaloosa City Schools Board of Education Central Office by contacting Maurice Heard, District Athletic Director, at 205-759-3724 or via email",
+      "Sealed bids may be submitted by U.S. mail, certified mail or hand-delivered by other couriers to the address below. All bids must be received no later than Wednesday, January 6, 2027, noon.",
+      "Bids will be opened on January 6, 2027, at 2:00 pm at the Tuscaloosa City Board of Education, 1210 Almon Avenue, Tuscaloosa, AL 35401.",
+    ];
+
+    const grouped = groupDiffLinesIntoBlocks(tuscaloosaLines);
+    expect(grouped.length).toBeLessThanOrEqual(2);
+
+    const tuscaloosaDiff: NormalizedDiff = {
+      ...sampleDiff,
+      school_name: "Tuscaloosa City School District",
+      page_url: "https://www.tuscaloosacityschools.com/departments/finance/bids",
+      added_lines: tuscaloosaLines,
+      removed_lines: [],
+      edited_lines: [],
+    };
+
+    const mockClient: ClassifierClient = {
+      createMessage: vi.fn().mockResolvedValue(
+        JSON.stringify([
+          {
+            is_rfp_change: true,
+            change_type: "new_rfp",
+            rfp_title: "Stadium LED display systems (Specification Sheet #2027-2)",
+            rfp_id: "2027-2",
+            due_date: "January 6, 2027",
+            old_value: "",
+            new_value: tuscaloosaLines[0],
+            summary: "Tuscaloosa City School District posted Bid No. 2027-2 for stadium LED display systems.",
+            confidence: 0.95,
+          },
+        ])
+      ),
+    };
+
+    const classified = await classifyDiff(tuscaloosaDiff, tuscaloosaLines, mockClient, {
+      isProcurementPage: true,
+    });
+    expect(classified.items).toHaveLength(1);
+    expect(classified.items[0].change_type).toBe("new_rfp");
+    expect(classified.items[0].rfp_id).toBe("2027-2");
+
+    // Also verify coalesceClassifiedItems collapses when only the 3 narrative paragraphs are returned
+    const collapsed = coalesceClassifiedItems([
+      {
+        is_rfp_change: true,
+        change_type: "new_rfp",
+        rfp_title: "Bids will be opened on , at the Tuscaloosa City Board of Education, 1210 Almon Avenue, Tuscaloosa, AL 35401.",
+        rfp_id: "",
+        due_date: "January 6, 2027",
+        old_value: "",
+        new_value: tuscaloosaLines[4],
+        summary: "Bids will be opened.",
+        confidence: 0.9,
+        rfp_details: { scope: "", agency: "", contact: "", submission_method: "", estimated_value: "", documents: [] },
+      },
+      {
+        is_rfp_change: true,
+        change_type: "new_rfp",
+        rfp_title: "Sealed bids may be submitted by U.S. mail, certified mail or hand-delivered by other couriers to the address below. All bids must be received no later than Wednesday, , noon.",
+        rfp_id: "",
+        due_date: "January 6, 2027",
+        old_value: "",
+        new_value: tuscaloosaLines[3],
+        summary: "Sealed bids may be submitted.",
+        confidence: 0.9,
+        rfp_details: { scope: "", agency: "", contact: "", submission_method: "", estimated_value: "", documents: [] },
+      },
+      {
+        is_rfp_change: true,
+        change_type: "new_rfp",
+        rfp_title: "Bid packets may be obtained from the Tuscaloosa City Schools Board of Education Central Office by contacting Maurice Heard, District Athletic Director, at 205-759-3724 or via email",
+        rfp_id: "",
+        due_date: "",
+        old_value: "",
+        new_value: tuscaloosaLines[2],
+        summary: "Bid packets.",
+        confidence: 0.85,
+        rfp_details: { scope: "", agency: "", contact: "", submission_method: "", estimated_value: "", documents: [] },
+      },
+    ]);
+    expect(collapsed).toHaveLength(1);
+    expect(collapsed[0].due_date).toBe("January 6, 2027");
   });
 });

@@ -7,7 +7,10 @@ import { CHANGE_TYPES, ChangeType, CLASSIFIER_CONFIG } from "@/config/classifier
 import { getDb, schema } from "@/db";
 import { eq } from "drizzle-orm";
 import { warnOnce } from "@/lib/env";
-import { groupDiffLinesIntoBlocks } from "@/lib/pagecrawl/parsePayload";
+import {
+  groupDiffLinesIntoBlocks,
+  isBidInstructionOrDetailParagraph,
+} from "@/lib/pagecrawl/parsePayload";
 import { NormalizedDiff } from "@/lib/pagecrawl/types";
 import { normalizeRfpNumber, normalizeTitle } from "@/lib/dedupe/normalize";
 import { getTodayIstDateString, parseDueDateToIso } from "@/lib/dateUtils";
@@ -134,7 +137,7 @@ export function extractStructuredListingIfCertain(
     const dateMatch = block.match(DATE_SIGNAL_REGEX);
     const solMatch = block.match(SOLICITATION_TITLE_RE);
     if (!dateMatch || (!numMatch && !solMatch)) continue;
-    if (NON_RFP_CONTENT_RE.test(block)) continue;
+    if (NON_RFP_CONTENT_RE.test(block) || isBidInstructionOrDetailParagraph(block)) continue;
 
     // Do not promote to new_rfp if the same listing (by ID or title) also appears in removed_lines
     const blockNormId = normalizeRfpNumber(numMatch ? numMatch[0] : "");
@@ -356,6 +359,7 @@ function isGroundedInText(needle: string, haystack: string): boolean {
 }
 
 function extractTitleFromDiffBlock(block: string, rfpId: string): string {
+  if (isBidInstructionOrDetailParagraph(block)) return "";
   let text = block
     .replace(/\t+/g, " ")
     .replace(DATE_SIGNAL_REGEX, " ")
@@ -518,12 +522,14 @@ export function validateNewRfpQuality(
 
   if (item.change_type === "new_rfp") {
     const hasDiffLines = allChangedText.trim().length > 0;
+    const isInstructionProse = isBidInstructionOrDetailParagraph(item.rfp_title);
     const hasDescriptiveTitle =
       !isJunkTitle(item.rfp_title) &&
+      !isInstructionProse &&
       (!hasDiffLines || isGroundedInText(item.rfp_title, allChangedText));
     const hasIdAndDate = hasRealId && Boolean(item.due_date.trim());
 
-    if (!hasDescriptiveTitle && !hasIdAndDate) {
+    if ((!hasDescriptiveTitle && !hasIdAndDate) || (isInstructionProse && !hasRealId)) {
       return {
         item: {
           ...item,
@@ -855,7 +861,7 @@ export function expandMultiListingBlocks(
       if (!hasRfpSignals(blk) || isNonRfpOnlyText(blk)) continue;
       if (isCovered(blk)) continue;
       const head = blk.split("|")[0]?.replace(/\s+/g, " ").trim() ?? "";
-      if (!head || isJunkTitle(head)) continue;
+      if (!head || isJunkTitle(head) || isBidInstructionOrDetailParagraph(head) || isBidInstructionOrDetailParagraph(blk)) continue;
       if (
         /^(?:Site\s+Visit\s+Attendance|Pre-Bid\s+RFI|Bid\s+Tabulation|Notice\s+to\s+Bidders|Project\s+Manual|Plans\s+and\s+[Dd]rawings|Bond\s*&\s*Construction\s+Office)/i.test(
           head
@@ -868,6 +874,18 @@ export function expandMultiListingBlocks(
       const rfpId = idMatch ? idMatch[0].trim() : "";
       const dueMatch = blk.match(DATE_SIGNAL_REGEX);
       const dueDate = dueMatch ? dueMatch[0].trim() : "";
+      const dueIso = parseDueDateToIso(dueDate) ?? "";
+      if (!rfpId && dueIso) {
+        const sameDueExists = result.some(
+          (it) =>
+            it.is_rfp_change &&
+            ((side === "removed" && it.change_type === "removed") ||
+              (side === "added" && it.change_type !== "removed" && it.change_type !== "not_relevant")) &&
+            !it.rfp_id.trim() &&
+            (parseDueDateToIso(it.due_date) ?? "") === dueIso
+        );
+        if (sameDueExists && head.split(/\s+/).length > 14) continue;
+      }
       const title = extractTitleFromDiffBlock(head, rfpId) || head.slice(0, 180);
       if (!title || isJunkTitle(title)) continue;
       const changeType: ChangeType =
@@ -902,7 +920,93 @@ export function expandMultiListingBlocks(
 
   addUncovered(addedBlocks, "added");
   addUncovered(removedBlocks, "removed");
-  return result;
+  return coalesceClassifiedItems(result);
+}
+
+function mergeClassifiedPair(primary: ClassifiedItem, secondary: ClassifiedItem): ClassifiedItem {
+  const docs = Array.from(
+    new Set([...(primary.rfp_details?.documents ?? []), ...(secondary.rfp_details?.documents ?? [])])
+  );
+  return {
+    ...primary,
+    rfp_title: primary.rfp_title.trim() || secondary.rfp_title.trim(),
+    rfp_id: primary.rfp_id.trim() || secondary.rfp_id.trim(),
+    due_date: primary.due_date.trim() || secondary.due_date.trim(),
+    old_value: primary.old_value || secondary.old_value,
+    new_value: primary.new_value || secondary.new_value,
+    summary: primary.summary || secondary.summary,
+    confidence: Math.max(primary.confidence, secondary.confidence),
+    rfp_details: {
+      scope: primary.rfp_details?.scope || secondary.rfp_details?.scope || "",
+      agency: primary.rfp_details?.agency || secondary.rfp_details?.agency || "",
+      contact: primary.rfp_details?.contact || secondary.rfp_details?.contact || "",
+      submission_method:
+        primary.rfp_details?.submission_method || secondary.rfp_details?.submission_method || "",
+      estimated_value:
+        primary.rfp_details?.estimated_value || secondary.rfp_details?.estimated_value || "",
+      documents: docs,
+    },
+  };
+}
+
+/**
+ * Coalesces duplicate / narrative-split RFP items emitted for the same diff
+ * (e.g. separate "Bids will be opened...", "Sealed bids may be submitted...", and "Bid packets..." paragraphs).
+ */
+export function coalesceClassifiedItems(items: ClassifiedItem[]): ClassifiedItem[] {
+  if (items.length <= 1) return items;
+
+  const active = items.filter((it) => it.is_rfp_change && it.change_type !== "not_relevant");
+  if (active.length <= 1) return items;
+
+  const inactive = items.filter((it) => !it.is_rfp_change || it.change_type === "not_relevant");
+  const realTitles = active.filter((it) => !isBidInstructionOrDetailParagraph(it.rfp_title));
+  const instructionItems = active.filter((it) => isBidInstructionOrDetailParagraph(it.rfp_title));
+
+  // If every active item came from narrative instruction paragraphs of a single bid, collapse to 1 item.
+  if (realTitles.length === 0) {
+    let collapsed = active[0]!;
+    for (let i = 1; i < active.length; i++) {
+      collapsed = mergeClassifiedPair(collapsed, active[i]!);
+    }
+    return [collapsed, ...inactive];
+  }
+
+  const deduped: ClassifiedItem[] = [];
+  for (const item of realTitles) {
+    const normId = normalizeRfpNumber(item.rfp_id);
+    const normTitle = normalizeTitle(item.rfp_title);
+    const dupIdx = deduped.findIndex((d) => {
+      if (d.change_type !== item.change_type) return false;
+      const dId = normalizeRfpNumber(d.rfp_id);
+      if (normId.length >= 3 && dId.length >= 3) {
+        return normId === dId || normId.includes(dId) || dId.includes(normId);
+      }
+      if (!normId && !dId && normTitle.length >= 12) {
+        const dTitle = normalizeTitle(d.rfp_title);
+        if (
+          dTitle === normTitle ||
+          dTitle.includes(normTitle.slice(0, 24)) ||
+          normTitle.includes(dTitle.slice(0, 24))
+        ) {
+          return true;
+        }
+      }
+      return false;
+    });
+
+    if (dupIdx >= 0) {
+      deduped[dupIdx] = mergeClassifiedPair(deduped[dupIdx]!, item);
+    } else {
+      deduped.push(item);
+    }
+  }
+
+  for (const instr of instructionItems) {
+    deduped[0] = mergeClassifiedPair(deduped[0]!, instr);
+  }
+
+  return [...deduped, ...inactive];
 }
 
 const BOILERPLATE_LINE_PATTERNS: RegExp[] = [
@@ -1656,15 +1760,17 @@ export async function classifyDiff(
   const cacheKey = computeDiffCacheKey(diff, survivingLines, model);
   const normalizeCachedItems = (rawItems: ClassifiedItem[]): ClassifiedItem[] => {
     const cleanedDiff = stripUnchangedReorderedBlocks(diff);
-    return rawItems.map((item) => {
-      const grounded = groundClassifierItem(item, cleanedDiff);
-      const structuralType = determineStructuralChangeType(cleanedDiff, grounded);
-      return {
-        ...grounded,
-        is_rfp_change: structuralType !== "not_relevant",
-        change_type: structuralType,
-      };
-    });
+    return coalesceClassifiedItems(
+      rawItems.map((item) => {
+        const grounded = groundClassifierItem(item, cleanedDiff);
+        const structuralType = determineStructuralChangeType(cleanedDiff, grounded);
+        return {
+          ...grounded,
+          is_rfp_change: structuralType !== "not_relevant",
+          change_type: structuralType,
+        };
+      })
+    );
   };
   const cacheAllNotRelevant = (items: ClassifiedItem[]) =>
     items.length === 0 || items.every((i) => !i.is_rfp_change || i.change_type === "not_relevant");

@@ -28,13 +28,20 @@ async function handleCron(req: NextRequest) {
   if (!auth.ok) return auth.response;
 
   const includeSync = req.nextUrl.searchParams.get("sync") !== "false";
+  const taskParam = req.nextUrl.searchParams.get("task");
+  const task =
+    taskParam === "sources" || taskParam === "webhooks" || taskParam === "all"
+      ? taskParam
+      : includeSync
+        ? "all"
+        : "webhooks";
   const maxEventsParam = Number(req.nextUrl.searchParams.get("maxEvents") || "10");
   const maxEvents = Number.isInteger(maxEventsParam) && maxEventsParam > 0
     ? Math.min(50, maxEventsParam)
     : 10;
 
   try {
-    const result = await runServerlessWorkerSweep({ maxEvents, includeSync });
+    const result = await runServerlessWorkerSweep({ maxEvents, includeSync, task });
     return NextResponse.json({ ok: true, result });
   } catch (err) {
     return NextResponse.json(

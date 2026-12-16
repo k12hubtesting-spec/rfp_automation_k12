@@ -39,6 +39,21 @@ export function looksLikeErrorOrEmptyPage(contents: unknown): {
   return { isBaseline: false };
 }
 
+const BID_INSTRUCTION_PARAGRAPH_PATTERNS: RegExp[] = [
+  /^\s*(?:sealed\s+bids?|bids?|proposals?)\s+(?:will\s+be\s+opened|must\s+be\s+received|may\s+be\s+(?:submitted|obtained|delivered|hand-?delivered)|received\s+after|shall\s+be)\b/i,
+  /^\s*(?:bid|proposal|rfp|rfq)\s+(?:packets?|documents?|forms?|packages?)\s+(?:may|can|will|are\s+also)\b/i,
+  /^\s*(?:submit\s+all\s+bids|a\s+cashier'?s\s+check|performance\s+and\s+payment\s+bonds|questions\s+regarding\s+(?:this\s+)?(?:bid|bids|rfp)|to\s+ensure\s+fairness\s+to\s+all\s+bidders|you\s+are\s+invited\s+to\s+view\b|all\s+bids?\s+must\s+be\s+received)\b/i,
+  /^\s*(?:no\s+(?:faxed|emailed|late|telephone)\s+(?:bids|proposals)|the\s+(?:board|district|school\s+district)\s+reserves\s+the\s+right\s+to\s+reject)\b/i,
+  /\b(?:will\s+be\s+opened\s+on|received\s+no\s+later\s+than)\s*(?:[a-z]+day,)?\s*,/i,
+];
+
+/** Returns true for submission/opening/bond/packet narrative sentences that belong to a parent bid rather than a separate RFP title. */
+export function isBidInstructionOrDetailParagraph(text: string): boolean {
+  const t = text.replace(/\s+/g, " ").trim();
+  if (!t) return false;
+  return BID_INSTRUCTION_PARAGRAPH_PATTERNS.some((p) => p.test(t));
+}
+
 const CONTINUATION_LINE_PATTERNS: RegExp[] = [
   /^\(opens in new window\)$/i,
   /^(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2},?\s+\d{4}/i,
@@ -64,7 +79,9 @@ export function groupDiffLinesIntoBlocks(lines: string[]): string[] {
   for (const raw of lines) {
     const line = raw.replace(/\s+/g, " ").trim();
     if (!line) continue;
-    const isContinuation = CONTINUATION_LINE_PATTERNS.some((p) => p.test(line));
+    const isContinuation =
+      CONTINUATION_LINE_PATTERNS.some((p) => p.test(line)) ||
+      isBidInstructionOrDetailParagraph(line);
     if (isContinuation && blocks.length > 0) {
       if (!/^\(opens in new window\)$/i.test(line)) {
         blocks[blocks.length - 1] = `${blocks[blocks.length - 1]} | ${line}`;
