@@ -12,6 +12,7 @@ import {
 } from "@/lib/api-auth";
 import { stripBlockedFields } from "@/lib/accessPolicy";
 import { parseMarkdownDiffLines, parsePageCrawlWebhookPayload } from "@/lib/pagecrawl/parsePayload";
+import { deriveFilterReason } from "@/lib/pipeline/filterReason";
 import { NormalizedDiff } from "@/lib/pagecrawl/types";
 
 const QUICK_SIGNAL_RE =
@@ -66,6 +67,7 @@ export interface FilteredReportItem {
   hasProcurementSignal: boolean;
   canRestore: boolean;
   userTrainedNotRelevant?: boolean;
+  reviewStatus?: "new" | "reviewed" | "flagged";
 }
 
 function getWindowStart(windowKey: string): Date | null {
@@ -290,6 +292,32 @@ export async function GET(req: NextRequest) {
         ? extractLinksFromHtml(bodyObj.html_difference, schoolUrl)
         : { documents: [], detailUrl: "" };
 
+    let ledgerStatus: "new" | "reviewed" | "flagged" = "new";
+    if (schema.hiddenSampleReviews) {
+      try {
+        const [stRow] = await db
+          .select({ verdict: schema.hiddenSampleReviews.verdict })
+          .from(schema.hiddenSampleReviews)
+          .where(
+            and(
+              eq(schema.hiddenSampleReviews.refKind, "check_ledger_status"),
+              eq(schema.hiddenSampleReviews.refId, detailId)
+            )
+          )
+          .limit(1);
+        if (stRow?.verdict === "reviewed" || stRow?.verdict === "flagged" || stRow?.verdict === "new") {
+          ledgerStatus = stRow.verdict;
+        }
+      } catch {}
+    }
+
+    const changeTypeGuess = ledgerRow.cl.outcomeDetail.includes("not_relevant")
+      ? "not_relevant"
+      : ledgerRow.cl.outcomeDetail.includes("noise") || ledgerRow.cl.outcome === "filtered_noise"
+        ? "filtered_noise"
+        : "other";
+    const explicitReason = logDetail || ledgerRow.cl.outcomeDetail || ledgerRow.cl.outcome;
+
     const detail = {
       id: ledgerRow.cl.id,
       schoolName,
@@ -302,13 +330,13 @@ export async function GET(req: NextRequest) {
       sourceNotice: formatCaptureLabel(ledgerRow.cl.sourcePath),
       assigneeName: "",
       detectedAt: diff.detected_at,
-      changeType: ledgerRow.cl.outcomeDetail.includes("not_relevant") ? "not_relevant" : "other",
+      changeType: changeTypeGuess,
       rfpTitle,
       rfpId,
       dueDate,
       oldValue: diff.removed_lines.join(" | ").slice(0, 400),
       newValue: [...diff.added_lines, ...diff.edited_lines.map((e) => `${e.old} -> ${e.new}`)].join(" | ").slice(0, 400),
-      summary: logDetail || ledgerRow.cl.outcomeDetail || ledgerRow.cl.outcome,
+      summary: explicitReason,
       confidence: 0,
       needsReview: true,
       isImportant: false,
@@ -320,7 +348,7 @@ export async function GET(req: NextRequest) {
         agency: schoolName,
         full_text: diff.full_contents || diff.context || "",
       },
-      reviewStatus: "new" as const,
+      reviewStatus: ledgerStatus,
       adminCorrected: ledgerRow.cl.adminPreserved,
       notes: "",
       rawDiff: {
@@ -329,6 +357,13 @@ export async function GET(req: NextRequest) {
       },
       aiSummary: parsedWebhook?.aiSummary ?? "",
       aiPriorityScore: parsedWebhook?.aiPriorityScore ?? null,
+      filterReason: deriveFilterReason({
+        explicitReason,
+        changeType: changeTypeGuess,
+        userTrainedNotRelevant: ledgerRow.cl.outcomeDetail === "user_marked_not_relevant",
+        dueDate,
+        needsReview: true,
+      }),
       updateHistory: [],
     };
 
@@ -430,6 +465,7 @@ export async function GET(req: NextRequest) {
         oldValue: schema.rfpChanges.oldValue,
         newValue: schema.rfpChanges.newValue,
         summary: schema.rfpChanges.summary,
+        reviewStatus: schema.rfpChanges.reviewStatus,
         adminCorrected: schema.rfpChanges.adminCorrected,
         rawAdded: sql<unknown>`${schema.rfpChanges.rawDiff}->'added_lines'`,
         rawEdited: sql<unknown>`${schema.rfpChanges.rawDiff}->'edited_lines'`,
@@ -456,6 +492,30 @@ export async function GET(req: NextRequest) {
       .orderBy(desc(schema.webhookAttempts.attemptedAt))
       .limit(Math.min(300, rowCap)),
   ]);
+
+  const ledgerStatusMap = new Map<number, "new" | "reviewed" | "flagged">();
+  const ledgerIdsForStatus = ledgerRows.map((r) => r.id);
+  if (schema.hiddenSampleReviews && ledgerIdsForStatus.length > 0) {
+    try {
+      const stRows = await db
+        .select({
+          refId: schema.hiddenSampleReviews.refId,
+          verdict: schema.hiddenSampleReviews.verdict,
+        })
+        .from(schema.hiddenSampleReviews)
+        .where(
+          and(
+            eq(schema.hiddenSampleReviews.refKind, "check_ledger_status"),
+            inArray(schema.hiddenSampleReviews.refId, ledgerIdsForStatus)
+          )
+        );
+      for (const s of stRows) {
+        if (s.verdict === "new" || s.verdict === "reviewed" || s.verdict === "flagged") {
+          ledgerStatusMap.set(s.refId, s.verdict);
+        }
+      }
+    } catch {}
+  }
 
   const eventIds = ledgerRows.map((r) => r.webhookEventId).filter((id): id is number => id != null);
   const logDetailsByEventId = new Map<number, string>();
@@ -530,6 +590,7 @@ export async function GET(req: NextRequest) {
       hasProcurementSignal: QUICK_SIGNAL_RE.test(diffLines),
       canRestore: Boolean(lr.webhookEventId && category !== "no_content_change"),
       userTrainedNotRelevant: isUserTrainedNotRel,
+      reviewStatus: ledgerStatusMap.get(lr.id) ?? "new",
     });
   }
 
@@ -587,6 +648,11 @@ export async function GET(req: NextRequest) {
       hasProcurementSignal: QUICK_SIGNAL_RE.test(`${r.rfpTitle} ${r.rfpId} ${diffLines}`),
       canRestore: true,
       userTrainedNotRelevant: Boolean(r.adminCorrected && r.changeType === "not_relevant"),
+      reviewStatus:
+        (r as { reviewStatus?: string }).reviewStatus === "reviewed" ||
+        (r as { reviewStatus?: string }).reviewStatus === "flagged"
+          ? ((r as { reviewStatus?: string }).reviewStatus as "reviewed" | "flagged")
+          : "new",
     });
   }
 
@@ -668,9 +734,10 @@ export async function GET(req: NextRequest) {
 }
 
 const postSchema = z.object({
-  action: z.enum(["mark_new_rfp", "mark_not_new_rfp", "restore"]),
+  action: z.enum(["mark_new_rfp", "mark_not_new_rfp", "restore", "set_status"]),
   refKind: z.enum(["rfp_change", "check_ledger"]),
   id: z.number().int().positive(),
+  reviewStatus: z.enum(["new", "reviewed", "flagged"]).optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -685,12 +752,70 @@ export async function POST(req: NextRequest) {
       ? "restore"
       : parsed.data.action === "mark_new_rfp"
         ? "confirm"
-        : "dismiss";
-  const authCheck = await requireMemberOrAdminApi(req, { action: requiredAction });
+        : parsed.data.action === "mark_not_new_rfp"
+          ? "dismiss"
+          : undefined;
+  const authCheck = await requireMemberOrAdminApi(
+    req,
+    requiredAction ? { action: requiredAction } : undefined
+  );
   if (!authCheck.ok) return authCheck.response;
 
   const db = getDb();
   const { action, refKind, id } = parsed.data;
+  if (action === "set_status") {
+    const nextStatus = parsed.data.reviewStatus;
+    if (!nextStatus) {
+      return NextResponse.json({ error: "reviewStatus is required" }, { status: 400 });
+    }
+    if (refKind === "rfp_change") {
+      const [updated] = await db
+        .update(schema.rfpChanges)
+        .set({ reviewStatus: nextStatus, updatedAt: new Date() })
+        .where(eq(schema.rfpChanges.id, id))
+        .returning({ id: schema.rfpChanges.id });
+      if (!updated) return NextResponse.json({ error: "Not found" }, { status: 404 });
+      return NextResponse.json({ ok: true, action, changeId: id, reviewStatus: nextStatus });
+    }
+
+    const [ledgerRow] = await db
+      .select({
+        cl: schema.checkLedger,
+        schoolName: schema.schools.name,
+      })
+      .from(schema.checkLedger)
+      .leftJoin(schema.schools, eq(schema.checkLedger.schoolId, schema.schools.id))
+      .where(eq(schema.checkLedger.id, id))
+      .limit(1);
+    if (!ledgerRow) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+    if (schema.hiddenSampleReviews) {
+      await db
+        .insert(schema.hiddenSampleReviews)
+        .values({
+          refKind: "check_ledger_status",
+          refId: id,
+          schoolName: ledgerRow.schoolName ?? "",
+          reason: ledgerRow.cl.outcomeDetail || ledgerRow.cl.outcome,
+          changedLines: "",
+          verdict: nextStatus,
+          reviewedBy: authCheck.user.userId,
+        })
+        .onConflictDoUpdate({
+          target: [schema.hiddenSampleReviews.refKind, schema.hiddenSampleReviews.refId],
+          set: { verdict: nextStatus, reviewedBy: authCheck.user.userId, reviewedAt: new Date() },
+        });
+    }
+    const linkedIds = Array.isArray(ledgerRow.cl.linkedChangeIds) ? ledgerRow.cl.linkedChangeIds : [];
+    if (linkedIds.length > 0) {
+      await db
+        .update(schema.rfpChanges)
+        .set({ reviewStatus: nextStatus, updatedAt: new Date() })
+        .where(inArray(schema.rfpChanges.id, linkedIds));
+    }
+    return NextResponse.json({ ok: true, action, ledgerId: id, reviewStatus: nextStatus });
+  }
+
   const { recordLabelledExample } = await import("@/lib/dataset/labelledDataset");
 
   if (refKind === "rfp_change") {

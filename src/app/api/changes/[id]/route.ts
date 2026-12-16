@@ -13,6 +13,7 @@ import { CHANGE_TYPES, DEFAULT_VISIBLE_CHANGE_TYPES } from "@/config/classifier"
 import { isDueDatePastIst } from "@/lib/dateUtils";
 import { NormalizedDiff } from "@/lib/pagecrawl/types";
 import { trimRfpDetailsText, trimRawDiffContext } from "@/lib/pagecrawl/trimDiffContext";
+import { deriveFilterReason } from "@/lib/pipeline/filterReason";
 import { lookupAssigneeNameForChange, lookupUserAssigneeName } from "@/lib/sheets/resolveAssignee";
 
 const patchSchema = z.object({
@@ -133,6 +134,12 @@ export async function GET(
     postedDate: row.change.postedDate || row.rfp?.postedDate || "",
     sourceNotice: row.change.sourceNotice || row.rfp?.sourceNotice || "",
     assigneeName,
+    filterReason: deriveFilterReason({
+      changeType: row.change.changeType,
+      userTrainedNotRelevant: row.change.adminCorrected && row.change.changeType === "not_relevant",
+      dueDate: row.change.dueDate,
+      needsReview: row.change.needsReview,
+    }),
     updateHistory,
   }, authCheck.policy, authCheck.effectiveRole);
 
@@ -267,10 +274,11 @@ export async function PATCH(
   try {
     if ((DEFAULT_VISIBLE_CHANGE_TYPES as readonly string[]).includes(updated.changeType) && !updated.needsReview) {
       const { triggerAssignmentForChangesDetailed } = await import("@/lib/sheets/assignTrigger");
+      const promotedToVisible = existing.needsReview || existing.changeType !== updated.changeType;
       assignmentInfo = await triggerAssignmentForChangesDetailed([updated.id], {
         respectStartFrom: false,
-        preferredUserId: existing.needsReview ? authCheck.user.userId : undefined,
-        flushNow: Boolean(existing.needsReview),
+        preferredUserId: promotedToVisible ? authCheck.user.userId : undefined,
+        flushNow: promotedToVisible,
       });
     } else if (
       parsed.data.changeType !== undefined &&

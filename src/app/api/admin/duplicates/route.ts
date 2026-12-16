@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
-import { requireMemberOrAdminApi } from "@/lib/api-auth";
+import { getAllowedConnectionIds, requireMemberOrAdminApi } from "@/lib/api-auth";
 import { mergeMissingRfpFields } from "@/lib/dedupe/service";
 
 const actionSchema = z.object({
@@ -27,35 +27,104 @@ export async function GET(req: NextRequest) {
     new Set(pairs.map((p) => p.agencyId).filter((id): id is number => id != null))
   );
 
-  const [rfpRows, agencyRows] = await Promise.all([
+  const [rfpRows, agencyRows, latestChanges, allowedIds] = await Promise.all([
     rfpIds.length > 0
       ? db.select().from(schema.rfps).where(inArray(schema.rfps.id, rfpIds))
       : Promise.resolve([]),
     agencyIds.length > 0
       ? db.select().from(schema.agencies).where(inArray(schema.agencies.id, agencyIds))
       : Promise.resolve([]),
+    rfpIds.length > 0
+      ? db
+          .select({
+            id: schema.rfpChanges.id,
+            rfpRowId: schema.rfpChanges.rfpRowId,
+            reviewStatus: schema.rfpChanges.reviewStatus,
+            detectedAt: schema.rfpChanges.detectedAt,
+          })
+          .from(schema.rfpChanges)
+          .where(inArray(schema.rfpChanges.rfpRowId, rfpIds))
+          .orderBy(desc(schema.rfpChanges.detectedAt), desc(schema.rfpChanges.id))
+      : Promise.resolve([]),
+    getAllowedConnectionIds(authCheck.user, null, authCheck.policy),
   ]);
+
+  const schoolIds = Array.from(
+    new Set(rfpRows.map((r) => r.schoolId).filter((id): id is number => id != null))
+  );
+  const schoolRows =
+    schoolIds.length > 0
+      ? await db
+          .select({
+            id: schema.schools.id,
+            name: schema.schools.name,
+            pageUrl: schema.schools.pageUrl,
+            pagecrawlLink: schema.schools.pagecrawlLink,
+          })
+          .from(schema.schools)
+          .where(inArray(schema.schools.id, schoolIds))
+      : [];
 
   const rfpMap = new Map(rfpRows.map((r) => [r.id, r]));
   const agencyMap = new Map(agencyRows.map((a) => [a.id, a]));
+  const schoolMap = new Map(schoolRows.map((s) => [s.id, s]));
+  const latestChangeByRfp = new Map<
+    number,
+    { id: number; reviewStatus: string; detectedAt: string | null }
+  >();
+  for (const ch of latestChanges) {
+    if (ch.rfpRowId && !latestChangeByRfp.has(ch.rfpRowId)) {
+      latestChangeByRfp.set(ch.rfpRowId, {
+        id: ch.id,
+        reviewStatus: ch.reviewStatus,
+        detectedAt: ch.detectedAt instanceof Date ? ch.detectedAt.toISOString() : String(ch.detectedAt),
+      });
+    }
+  }
 
+  const allowedSet = allowedIds ? new Set(allowedIds) : null;
   const items = [];
   for (const p of pairs) {
     const a = rfpMap.get(p.rfpIdA);
     const b = rfpMap.get(p.rfpIdB);
     const ag = p.agencyId ? agencyMap.get(p.agencyId) : undefined;
     if (a && b) {
+      if (
+        allowedSet &&
+        !(
+          (a.connectionId != null && allowedSet.has(a.connectionId)) ||
+          (b.connectionId != null && allowedSet.has(b.connectionId)) ||
+          (a.connectionId == null && b.connectionId == null)
+        )
+      ) {
+        continue;
+      }
+      const schoolA = a.schoolId ? schoolMap.get(a.schoolId) : undefined;
+      const schoolB = b.schoolId ? schoolMap.get(b.schoolId) : undefined;
+      const changeA = latestChangeByRfp.get(a.id);
+      const changeB = latestChangeByRfp.get(b.id);
       items.push({
         id: p.id,
         reason: p.reason,
         similarity: p.similarity,
         agencyName: ag?.canonicalName ?? a.agency ?? b.agency ?? "—",
+        createdAt: p.createdAt instanceof Date ? p.createdAt.toISOString() : String(p.createdAt),
         rfpA: {
           id: a.id,
           sourceKey: a.sourceKey,
           title: a.title,
           rfpNumber: a.rfpNumber,
           dueDate: a.dueDate,
+          schoolId: a.schoolId,
+          schoolName: schoolA?.name ?? a.agency ?? "",
+          pageUrl: schoolA?.pageUrl || a.sourcePageUrl || a.detailUrl || "",
+          pagecrawlLink: schoolA?.pagecrawlLink ?? "",
+          latestChangeId: changeA?.id ?? null,
+          reviewStatus:
+            changeA?.reviewStatus === "reviewed" || changeA?.reviewStatus === "flagged"
+              ? changeA.reviewStatus
+              : ("new" as const),
+          detectedAt: changeA?.detectedAt ?? (a.lastSeenAt instanceof Date ? a.lastSeenAt.toISOString() : null),
         },
         rfpB: {
           id: b.id,
@@ -63,6 +132,16 @@ export async function GET(req: NextRequest) {
           title: b.title,
           rfpNumber: b.rfpNumber,
           dueDate: b.dueDate,
+          schoolId: b.schoolId,
+          schoolName: schoolB?.name ?? b.agency ?? "",
+          pageUrl: schoolB?.pageUrl || b.sourcePageUrl || b.detailUrl || "",
+          pagecrawlLink: schoolB?.pagecrawlLink ?? "",
+          latestChangeId: changeB?.id ?? null,
+          reviewStatus:
+            changeB?.reviewStatus === "reviewed" || changeB?.reviewStatus === "flagged"
+              ? changeB.reviewStatus
+              : ("new" as const),
+          detectedAt: changeB?.detectedAt ?? (b.lastSeenAt instanceof Date ? b.lastSeenAt.toISOString() : null),
         },
       });
     }

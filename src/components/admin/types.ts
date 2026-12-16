@@ -177,27 +177,55 @@ export interface EmailSourceRow {
   lastError: string;
 }
 
+export interface DuplicatePairSide {
+  id: number;
+  sourceKey: string;
+  title: string;
+  rfpNumber: string;
+  dueDate: string;
+  schoolId?: number | null;
+  schoolName?: string;
+  pageUrl?: string;
+  pagecrawlLink?: string;
+  latestChangeId?: number | null;
+  reviewStatus?: "new" | "reviewed" | "flagged";
+  detectedAt?: string | null;
+}
+
 export interface DuplicatePairRow {
   id: number;
   reason: string;
   similarity: number;
   agencyName: string;
-  rfpA: { id: number; sourceKey: string; title: string; rfpNumber: string; dueDate: string };
-  rfpB: { id: number; sourceKey: string; title: string; rfpNumber: string; dueDate: string };
+  createdAt?: string;
+  rfpA: DuplicatePairSide;
+  rfpB: DuplicatePairSide;
 }
 
 export interface HiddenItemRow {
   refKind: "rfp_change" | "processing_log";
   id: number;
+  schoolId?: number | null;
+  schoolUrl?: string;
+  pagecrawlLink?: string;
+  sourceKey?: string;
   rfpId?: string;
   rfpTitle?: string;
+  dueDate?: string;
   school: string;
   time: string;
   reason: string;
   reasonCategory: string;
   changedLines: string;
+  diffSummary?: {
+    addedLines: string[];
+    editedLines: Array<{ old: string; new: string }>;
+    removedLines: string[];
+  };
   hasProcurementSignal: boolean;
   verdict: string | null;
+  reviewStatus?: "new" | "reviewed" | "flagged";
+  userTrainedNotRelevant?: boolean;
 }
 
 export interface QueueProgressData {

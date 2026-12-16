@@ -22,7 +22,12 @@ import { Pagination } from "./Pagination";
 import { useToast } from "./Toaster";
 import { DuplicatesTab } from "./admin/DuplicatesTab";
 import { HiddenTab } from "./admin/HiddenTab";
-import { type DuplicatePairRow, type HiddenItemRow, readApiJson } from "./admin/types";
+import {
+  type DuplicatePairRow,
+  type DuplicatePairSide,
+  type HiddenItemRow,
+  readApiJson,
+} from "./admin/types";
 
 interface FilteredReportItem {
   uid: string;
@@ -56,6 +61,7 @@ interface FilteredReportItem {
   hasProcurementSignal: boolean;
   canRestore: boolean;
   userTrainedNotRelevant?: boolean;
+  reviewStatus?: "new" | "reviewed" | "flagged";
 }
 
 interface ReportSummary {
@@ -106,6 +112,8 @@ export function FilteredReportsClient() {
   const [showRawIso, setShowRawIso] = useState(false);
 
   const [drawerItem, setDrawerItem] = useState<FilteredReportItem | null>(null);
+  const [drawerHiddenItem, setDrawerHiddenItem] = useState<HiddenItemRow | null>(null);
+  const [drawerDuplicateReason, setDrawerDuplicateReason] = useState("");
   const [drawerChangeId, setDrawerChangeId] = useState<number | null>(null);
   const [drawerInitialDetail, setDrawerInitialDetail] = useState<ChangeDetail | null>(null);
   const [drawerOpening, setDrawerOpening] = useState(false);
@@ -114,9 +122,12 @@ export function FilteredReportsClient() {
   const [duplicates, setDuplicates] = useState<DuplicatePairRow[]>([]);
   const [duplicatesLoaded, setDuplicatesLoaded] = useState(false);
   const [duplicatesLoading, setDuplicatesLoading] = useState(false);
+  const [duplicatesError, setDuplicatesError] = useState("");
   const [hiddenItems, setHiddenItems] = useState<HiddenItemRow[]>([]);
   const [hiddenLoaded, setHiddenLoaded] = useState(false);
   const [hiddenLoading, setHiddenLoading] = useState(false);
+  const [hiddenError, setHiddenError] = useState("");
+  const [hiddenBusyKey, setHiddenBusyKey] = useState<string | null>(null);
   const [busyActions, setBusyActions] = useState<Record<string, boolean>>({});
 
   const toast = useToast();
@@ -160,36 +171,46 @@ export function FilteredReportsClient() {
 
   const loadDuplicates = useCallback(async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) setDuplicatesLoading(true);
+    setDuplicatesError("");
     try {
       const res = await fetch("/api/admin/duplicates", { cache: "no-store" });
       const data = await readApiJson(res);
       if (!res.ok) {
-        toast.error(String(data.error ?? "Failed to load possible duplicates"));
+        const msg = String(data.error ?? `Failed to load possible duplicates (HTTP ${res.status})`);
+        setDuplicatesError(msg);
+        toast.error(msg);
         return;
       }
       setDuplicates((data.items as DuplicatePairRow[]) ?? []);
-      setDuplicatesLoaded(true);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to load possible duplicates");
+      const msg = err instanceof Error ? err.message : "Failed to load possible duplicates";
+      setDuplicatesError(msg);
+      toast.error(msg);
     } finally {
+      setDuplicatesLoaded(true);
       if (!opts?.silent) setDuplicatesLoading(false);
     }
   }, [toast]);
 
   const loadHiddenItems = useCallback(async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) setHiddenLoading(true);
+    setHiddenError("");
     try {
       const res = await fetch("/api/admin/hidden", { cache: "no-store" });
       const data = await readApiJson(res);
       if (!res.ok) {
-        toast.error(String(data.error ?? "Failed to load hidden items"));
+        const msg = String(data.error ?? `Failed to load hidden items (HTTP ${res.status})`);
+        setHiddenError(msg);
+        toast.error(msg);
         return;
       }
       setHiddenItems((data.items as HiddenItemRow[]) ?? []);
-      setHiddenLoaded(true);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to load hidden items");
+      const msg = err instanceof Error ? err.message : "Failed to load hidden items";
+      setHiddenError(msg);
+      toast.error(msg);
     } finally {
+      setHiddenLoaded(true);
       if (!opts?.silent) setHiddenLoading(false);
     }
   }, [toast]);
@@ -256,6 +277,8 @@ export function FilteredReportsClient() {
 
   async function handleOpenDrawer(item: FilteredReportItem) {
     if (item.refKind === "webhook_attempt") return;
+    setDrawerHiddenItem(null);
+    setDrawerDuplicateReason("");
     if (item.refKind === "rfp_change") {
       setDrawerItem(item);
       setDrawerInitialDetail(null);
@@ -279,6 +302,93 @@ export function FilteredReportsClient() {
       toast.error(err instanceof Error ? err.message : "Failed to load details");
     } finally {
       setDrawerOpening(false);
+    }
+  }
+
+  async function handleOpenHiddenDrawer(item: HiddenItemRow) {
+    setDrawerItem(null);
+    setDrawerDuplicateReason("");
+    setDrawerHiddenItem(item);
+    if (item.refKind === "rfp_change") {
+      setDrawerInitialDetail(null);
+      setDrawerChangeId(item.id);
+      return;
+    }
+
+    setDrawerOpening(true);
+    try {
+      const res = await fetch(
+        `/api/admin/hidden?refKind=processing_log&id=${item.id}`,
+        { cache: "no-store" }
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = (await res.json()) as { detail: ChangeDetail };
+      setDrawerInitialDetail(json.detail);
+      setDrawerChangeId(item.id);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to load hidden item details");
+    } finally {
+      setDrawerOpening(false);
+    }
+  }
+
+  function handleOpenDuplicateDrawer(side: DuplicatePairSide, filterReason: string) {
+    if (!side.latestChangeId) return;
+    setDrawerItem(null);
+    setDrawerHiddenItem(null);
+    setDrawerInitialDetail(null);
+    setDrawerDuplicateReason(filterReason);
+    setDrawerChangeId(side.latestChangeId);
+  }
+
+  async function handleHiddenDecision(
+    item: HiddenItemRow,
+    action: "mark_new_rfp" | "mark_not_new_rfp"
+  ) {
+    const key = `${item.refKind}:${item.id}`;
+    setHiddenBusyKey(key);
+    try {
+      const res = await fetch("/api/admin/hidden", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action,
+          refKind: item.refKind,
+          id: item.id,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const payload = (await res.json().catch(() => null)) as {
+        assignmentInfo?: {
+          assignments?: Array<{ assigneeName: string; tabName: string; status: string }>;
+          sheetWritten?: number;
+        };
+      } | null;
+
+      if (action === "mark_new_rfp") {
+        const assigned = payload?.assignmentInfo?.assignments?.[0];
+        if (assigned && (payload?.assignmentInfo?.sheetWritten ?? 0) > 0) {
+          toast.success(
+            `Moved to Changes as New RFP — assigned to ${assigned.assigneeName}, written to sheet, and AI trained.`
+          );
+        } else if (assigned) {
+          toast.success(
+            `Moved to Changes as New RFP — assigned to ${assigned.assigneeName} and AI trained.`
+          );
+        } else {
+          toast.success("Moved to Changes as New RFP and saved for AI learning.");
+        }
+      } else {
+        toast.info("Confirmed Not New RFP — AI updated to remember similar diffs.");
+      }
+
+      void loadHiddenItems({ silent: true });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to save decision";
+      toast.error(msg);
+      throw err;
+    } finally {
+      setHiddenBusyKey(null);
     }
   }
 
@@ -333,14 +443,22 @@ export function FilteredReportsClient() {
     }
   }
 
+  const isTabLoading =
+    (activeSection === "reports" && loading) ||
+    (activeSection === "duplicates" && duplicatesLoading) ||
+    (activeSection === "hidden" && hiddenLoading) ||
+    drawerOpening;
+  const loadingLabel = drawerOpening
+    ? "Loading RFP diff details..."
+    : activeSection === "duplicates"
+      ? "Loading possible duplicates..."
+      : activeSection === "hidden"
+        ? "Loading hidden items..."
+        : "Loading filtered reports...";
+
   return (
     <div className="space-y-5">
-      {((activeSection === "reports" && loading) || drawerOpening) && (
-        <LoadingSpinner
-          fullScreen
-          label={drawerOpening ? "Loading RFP diff details..." : "Loading filtered reports..."}
-        />
-      )}
+      {isTabLoading && <LoadingSpinner fullScreen label={loadingLabel} />}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -393,60 +511,81 @@ export function FilteredReportsClient() {
             <RefreshCw className="w-3.5 h-3.5" />
             Refresh
           </button>
-          {activeSection === "reports" && (
-            <button
-              type="button"
-              onClick={() => setShowRawIso((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg shadow-xs hover:bg-slate-50 text-slate-700 cursor-pointer"
-            >
-              <Clock className="w-3.5 h-3.5" />
-              {showRawIso ? "UTC (ISO)" : "IST"}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setShowRawIso((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg shadow-xs hover:bg-slate-50 text-slate-700 cursor-pointer"
+          >
+            <Clock className="w-3.5 h-3.5" />
+            {showRawIso ? "UTC (ISO)" : "IST"}
+          </button>
         </div>
       </div>
 
       {activeSection === "duplicates" && (
-        duplicatesLoading && !duplicatesLoaded ? (
-          <div className="p-8 rounded-2xl bg-white border border-slate-200/90 text-center text-sm text-slate-500">
-            Loading possible duplicate pairs...
+          <div className="space-y-3">
+            {duplicatesError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  {duplicatesError}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void loadDuplicates()}
+                  className="px-2.5 py-1 rounded bg-white border border-red-200 font-semibold hover:bg-red-100 cursor-pointer"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+            <DuplicatesTab
+              duplicates={duplicates}
+              showRawIso={showRawIso}
+              isActionBusy={isActionBusy}
+              runAction={runAction}
+              setMessage={setMessage}
+              onInspectDuplicate={handleOpenDuplicateDrawer}
+              reload={() => {
+                void loadDuplicates({ silent: true });
+              }}
+            />
           </div>
-        ) : (
-          <DuplicatesTab
-            duplicates={duplicates}
-            isActionBusy={isActionBusy}
-            runAction={runAction}
-            setMessage={setMessage}
-            reload={() => {
-              void loadDuplicates({ silent: true });
-            }}
-          />
-        )
-      )}
+        )}
 
       {activeSection === "hidden" && (
-        hiddenLoading && !hiddenLoaded ? (
-          <div className="p-8 rounded-2xl bg-white border border-slate-200/90 text-center text-sm text-slate-500">
-            Loading hidden items...
+          <div className="space-y-3">
+            {hiddenError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  {hiddenError}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void loadHiddenItems()}
+                  className="px-2.5 py-1 rounded bg-white border border-red-200 font-semibold hover:bg-red-100 cursor-pointer"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+            <HiddenTab
+              hiddenItems={hiddenItems}
+              setHiddenItems={setHiddenItems}
+              showRawIso={showRawIso}
+              isActionBusy={isActionBusy}
+              runAction={runAction}
+              setMessage={setMessage}
+              busyKey={hiddenBusyKey}
+              onInspectItem={(item) => void handleOpenHiddenDrawer(item)}
+              onDecision={handleHiddenDecision}
+              reload={() => {
+                void loadHiddenItems({ silent: true });
+              }}
+            />
           </div>
-        ) : (
-          <HiddenTab
-            hiddenItems={hiddenItems}
-            setHiddenItems={setHiddenItems}
-            isActionBusy={isActionBusy}
-            runAction={runAction}
-            setMessage={setMessage}
-            onInspectChange={(changeId) => {
-              setDrawerItem(null);
-              setDrawerInitialDetail(null);
-              setDrawerChangeId(changeId);
-            }}
-            reload={() => {
-              void loadHiddenItems({ silent: true });
-            }}
-          />
-        )
-      )}
+        )}
 
       {activeSection === "reports" && (
         <>
@@ -602,6 +741,22 @@ export function FilteredReportsClient() {
                                 {item.captureLabel}
                               </span>
                             )}
+                            {isInspectable && (
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${item.reviewStatus === "reviewed"
+                                    ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                    : item.reviewStatus === "flagged"
+                                      ? "bg-amber-50 text-amber-800 border-amber-200"
+                                      : "bg-sky-50 text-sky-800 border-sky-200"
+                                  }`}
+                              >
+                                {item.reviewStatus === "reviewed"
+                                  ? "✓ Reviewed"
+                                  : item.reviewStatus === "flagged"
+                                    ? "⚑ Flagged"
+                                    : "New"}
+                              </span>
+                            )}
                             {isActionable && !item.userTrainedNotRelevant && (
                               <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[11px] font-semibold">
                                 Needs Review
@@ -712,25 +867,91 @@ export function FilteredReportsClient() {
         initialDetail={drawerInitialDetail}
         showRawIso={showRawIso}
         showOtherChanges={true}
-        hideStatusTabs={drawerItem?.refKind === "check_ledger"}
+        filterReason={
+          drawerDuplicateReason || drawerItem?.reason || drawerHiddenItem?.reason
+        }
+        onStatusOverride={
+          drawerItem?.refKind === "check_ledger"
+            ? async (nextStatus) => {
+              const res = await fetch("/api/filtered-reports", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  action: "set_status",
+                  refKind: "check_ledger",
+                  id: drawerItem.refId,
+                  reviewStatus: nextStatus,
+                }),
+              });
+              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+              setItems((prev) =>
+                prev.map((x) =>
+                  x.uid === drawerItem.uid ? { ...x, reviewStatus: nextStatus } : x
+                )
+              );
+              setDrawerItem((prev) =>
+                prev ? { ...prev, reviewStatus: nextStatus } : prev
+              );
+            }
+            : drawerHiddenItem?.refKind === "processing_log"
+              ? async (nextStatus) => {
+                const res = await fetch("/api/admin/hidden", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    action: "set_status",
+                    refKind: "processing_log",
+                    id: drawerHiddenItem.id,
+                    reviewStatus: nextStatus,
+                  }),
+                });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                setHiddenItems((prev) =>
+                  prev.map((x) =>
+                    x.refKind === "processing_log" && x.id === drawerHiddenItem.id
+                      ? { ...x, reviewStatus: nextStatus }
+                      : x
+                  )
+                );
+                setDrawerHiddenItem((prev) =>
+                  prev ? { ...prev, reviewStatus: nextStatus } : prev
+                );
+              }
+              : undefined
+        }
         onDecisionOverride={
           drawerItem && drawerItem.refKind !== "webhook_attempt"
             ? async (nextType) => {
-              await handleDecision(
-                drawerItem,
-                nextType === "new_rfp" ? "mark_new_rfp" : "mark_not_new_rfp"
-              );
-            }
-            : undefined
+                await handleDecision(
+      drawerItem,
+      nextType === "new_rfp" ? "mark_new_rfp" : "mark_not_new_rfp"
+      );
+              }
+      : drawerHiddenItem
+              ? async (nextType) => {
+        await handleHiddenDecision(
+          drawerHiddenItem,
+          nextType === "new_rfp" ? "mark_new_rfp" : "mark_not_new_rfp"
+        );
+                }
+      : undefined
         }
-        onClose={() => {
-          setDrawerChangeId(null);
-          setDrawerInitialDetail(null);
-          setDrawerItem(null);
-        }}
-        onUpdated={() => {
-          loadReports();
-        }}
+      onClose={() => {
+        setDrawerChangeId(null);
+        setDrawerInitialDetail(null);
+        setDrawerItem(null);
+        setDrawerHiddenItem(null);
+        setDrawerDuplicateReason("");
+      }}
+      onUpdated={() => {
+        if (activeSection === "duplicates") {
+          void loadDuplicates({ silent: true });
+        } else if (activeSection === "hidden") {
+          void loadHiddenItems({ silent: true });
+        } else {
+          loadReports({ silent: true });
+        }
+      }}
       />
     </div>
   );

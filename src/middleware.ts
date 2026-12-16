@@ -31,8 +31,14 @@ export default auth((req) => {
     return NextResponse.redirect(loginUrl);
   }
 
-  // Admin-only routes
-  if (pathname.startsWith("/admin") || pathname.startsWith("/api/admin")) {
+  // Admin-only routes (duplicates & hidden APIs are shared with members via route-level requireMemberOrAdminApi)
+  const isSharedFilteredApi =
+    pathname === "/api/admin/hidden" ||
+    pathname.startsWith("/api/admin/hidden/") ||
+    pathname === "/api/admin/duplicates" ||
+    pathname.startsWith("/api/admin/duplicates/");
+
+  if ((pathname.startsWith("/admin") || pathname.startsWith("/api/admin")) && !isSharedFilteredApi) {
     if (role !== "admin") {
       if (pathname.startsWith("/api/")) {
         return NextResponse.json({ error: "Forbidden" }, { status: 403 });

@@ -230,6 +230,7 @@ import { GET as getChanges } from "@/app/api/changes/route";
 import { GET as getChangeDetail } from "@/app/api/changes/[id]/route";
 import { GET as getFilteredReports } from "@/app/api/filtered-reports/route";
 import { buildClassifierUserPrompt, selectDynamicFewShotExamples } from "@/lib/pipeline/classifier";
+import { deriveFilterReason } from "@/lib/pipeline/filterReason";
 
 describe("Member Assignee Isolation & Filtered Reports", () => {
   beforeEach(() => {
@@ -275,6 +276,8 @@ describe("Member Assignee Isolation & Filtered Reports", () => {
     const req3 = new NextRequest("http://localhost:3000/api/changes/500");
     const res3 = await getChangeDetail(req3, { params: Promise.resolve({ id: "500" }) });
     expect(res3.status).toBe(200);
+    const json3 = await res3.json();
+    expect(json3.filterReason).toContain("not relevant");
   });
 
   it("returns ChangeDetail payload with diff and unchanged page context for check_ledger items", async () => {
@@ -286,6 +289,17 @@ describe("Member Assignee Isolation & Filtered Reports", () => {
     expect(json.detail.schoolName).toBe("New Berlin School District");
     expect(json.detail.rfpDetails.full_text).toContain("About 1 results");
     expect(json.detail.rawDiff.edited_lines.length).toBeGreaterThan(0);
+    expect(json.detail.filterReason).toBeTruthy();
+  });
+
+  it("derives human-readable filter reasons across filtered/hidden categories", () => {
+    expect(deriveFilterReason({ explicitReason: "Hidden by Past Due filter" })).toBe(
+      "Hidden by Past Due filter"
+    );
+    expect(deriveFilterReason({ changeType: "filtered_noise" })).toContain("template noise");
+    expect(deriveFilterReason({ userTrainedNotRelevant: true, changeType: "not_relevant" })).toContain(
+      "reviewer training"
+    );
   });
 
   it("returns filtered checks, past-due hidden items, and rejected webhooks in /api/filtered-reports with PageCrawl sourceKey", async () => {

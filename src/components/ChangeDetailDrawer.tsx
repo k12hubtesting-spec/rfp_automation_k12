@@ -58,6 +58,7 @@ export interface ChangeDetail {
   rawDiff: Record<string, unknown>;
   aiSummary: string;
   aiPriorityScore: number | null;
+  filterReason?: string;
   updateHistory?: Array<{
     id: number;
     detectedAt: string;
@@ -79,6 +80,8 @@ export function ChangeDetailView({
   showOtherChanges = false,
   assigneeFilter = "",
   hideStatusTabs = false,
+  filterReason,
+  onStatusOverride,
   onDecisionOverride,
   onClose,
   onUpdated,
@@ -99,6 +102,8 @@ export function ChangeDetailView({
   showOtherChanges?: boolean;
   assigneeFilter?: string;
   hideStatusTabs?: boolean;
+  filterReason?: string;
+  onStatusOverride?: (nextStatus: "new" | "reviewed" | "flagged") => Promise<void>;
   onDecisionOverride?: (nextType: "new_rfp" | "not_relevant") => Promise<void>;
   onClose?: () => void;
   onUpdated?: () => void;
@@ -160,22 +165,27 @@ export function ChangeDetailView({
     setSaving(true);
     setError("");
     try {
-      const res = await fetch(`/api/changes/${detail.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          reviewStatus: nextStatus,
-        }),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const updated = (await res.json()) as Partial<ChangeDetail>;
+      let updated: Partial<ChangeDetail> | null = null;
+      if (onStatusOverride) {
+        await onStatusOverride(nextStatus);
+      } else {
+        const res = await fetch(`/api/changes/${detail.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            reviewStatus: nextStatus,
+          }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        updated = (await res.json()) as Partial<ChangeDetail>;
+      }
       setReviewStatus(nextStatus);
       setItemStatusOverrides((prev) => ({ ...prev, [detail.id]: nextStatus }));
       setDetail((prev) =>
         prev
           ? {
             ...prev,
-            ...updated,
+            ...(updated ?? {}),
             reviewStatus: nextStatus,
             needsReview: prev.needsReview,
           }
@@ -204,9 +214,23 @@ export function ChangeDetailView({
         body: JSON.stringify({ changeType: nextType }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const updated = (await res.json()) as Partial<ChangeDetail>;
+      const updated = (await res.json()) as Partial<ChangeDetail> & {
+        assignmentInfo?: {
+          assignments?: Array<{ assigneeName: string; tabName: string; status: string }>;
+          sheetWritten?: number;
+        };
+      };
       setDetail((prev) => (prev ? { ...prev, ...updated, changeType: nextType } : prev));
-      toast.success(`Change type updated to ${nextType}.`);
+      const assigned = updated.assignmentInfo?.assignments?.[0];
+      if (nextType === "new_rfp" && assigned) {
+        toast.success(
+          (updated.assignmentInfo?.sheetWritten ?? 0) > 0
+            ? `Updated to New RFP — assigned to ${assigned.assigneeName} and written to sheet.`
+            : `Updated to New RFP — assigned to ${assigned.assigneeName}.`
+        );
+      } else {
+        toast.success(`Change type updated to ${nextType}.`);
+      }
       onUpdated?.();
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to update change type";
@@ -488,11 +512,21 @@ export function ChangeDetailView({
             )}
           </div>
 
-          {detail.needsReview && (
+            {(filterReason || detail.filterReason) && (
+              <div className="p-3.5 rounded-xl bg-slate-100/90 border border-slate-300/80 flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div className="text-xs">
+                  <div className="font-semibold text-slate-900">Filter / Hidden Reason</div>
+                  <div className="text-slate-700 mt-0.5 leading-relaxed">{filterReason || detail.filterReason}</div>
+                </div>
+              </div>
+            )}
+
+          {(detail.needsReview || Boolean(onDecisionOverride)) && (
             <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="text-xs font-semibold text-amber-900">
-                  Needs Review Decision
+                  {detail.needsReview ? "Needs Review Decision" : "Classification Decision"}
                 </div>
                 <div className="text-[11px] text-amber-800/90">
                   Confirm whether this detection is a valid New RFP or discard it.
@@ -1002,6 +1036,8 @@ export function ChangeDetailDrawer({
   showOtherChanges = false,
   assigneeFilter = "",
   hideStatusTabs = false,
+  filterReason,
+  onStatusOverride,
   onDecisionOverride,
   onClose,
   onUpdated,
@@ -1022,6 +1058,8 @@ export function ChangeDetailDrawer({
   showOtherChanges?: boolean;
   assigneeFilter?: string;
   hideStatusTabs?: boolean;
+  filterReason?: string;
+  onStatusOverride?: (nextStatus: "new" | "reviewed" | "flagged") => Promise<void>;
   onDecisionOverride?: (nextType: "new_rfp" | "not_relevant") => Promise<void>;
   onClose: () => void;
   onUpdated: () => void;
@@ -1078,6 +1116,8 @@ export function ChangeDetailDrawer({
           showOtherChanges={showOtherChanges}
           assigneeFilter={assigneeFilter}
           hideStatusTabs={hideStatusTabs}
+          filterReason={filterReason}
+          onStatusOverride={onStatusOverride}
           onDecisionOverride={onDecisionOverride}
           onClose={onClose}
           onUpdated={onUpdated}
