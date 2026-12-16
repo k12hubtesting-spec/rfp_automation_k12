@@ -14,7 +14,10 @@ export default auth((req) => {
     pathname.startsWith("/api/webhooks/pagecrawl/") ||
     pathname.startsWith("/api/cron/") ||
     pathname.startsWith("/_next") ||
-    pathname === "/favicon.ico"
+    pathname === "/favicon.ico" ||
+    pathname === "/icon.png" ||
+    pathname === "/apple-icon.png" ||
+    pathname === "/brand-icon.png"
   ) {
     return NextResponse.next();
   }
@@ -56,5 +59,5 @@ export default auth((req) => {
 });
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.png|apple-icon.png|brand-icon.png).*)"],
 };

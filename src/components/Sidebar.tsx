@@ -2,10 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
-import { useAppDispatch } from "@/store/hooks";
-import { clearUser } from "@/store/slices/userSlice";
+import { useToast } from "./Toaster";
+import brandIcon from "@/assets/brand-icon.png";
 import {
   Radio,
   ClipboardCheck,
@@ -14,6 +14,7 @@ import {
   FileWarning,
   Settings,
   LogOut,
+  Loader2,
   User,
   ChevronUp,
   PanelLeftClose,
@@ -75,7 +76,7 @@ function BrandEmblem() {
   return (
     <div className="relative w-9 h-9 rounded-xl shrink-0">
       <img
-        src="/brand-icon.png?v=2"
+        src={brandIcon.src}
         alt="RFP Central logo"
         className="w-9 h-9 rounded-xl object-cover border border-sky-400/25 shadow-md shadow-sky-500/20"
       />
@@ -99,10 +100,12 @@ export function Sidebar({
   initials,
 }: SidebarProps) {
   const pathname = usePathname();
-  const dispatch = useAppDispatch();
+  const router = useRouter();
+  const toast = useToast();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -129,6 +132,21 @@ export function Sidebar({
       }
       return next;
     });
+  }
+
+  async function handleLogout() {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    setMenuOpen(false);
+    setMobileOpen(false);
+    try {
+      await signOut({ redirect: false, redirectTo: "/login" });
+      toast.info("Signed out.");
+      router.replace("/login");
+    } catch {
+      setLoggingOut(false);
+      toast.error("Failed to sign out. Please try again.");
+    }
   }
 
   useEffect(() => {
@@ -302,14 +320,16 @@ export function Sidebar({
               </Link>
               <button
                 type="button"
-                onClick={() => {
-                  dispatch(clearUser());
-                  void signOut({ callbackUrl: "/login" });
-                }}
-                className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm text-red-300 hover:bg-red-500/10 transition-colors cursor-pointer border-t border-slate-800"
+                disabled={loggingOut}
+                onClick={handleLogout}
+                className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm text-red-300 hover:bg-red-500/10 disabled:opacity-60 transition-colors cursor-pointer border-t border-slate-800"
               >
-                <LogOut className="w-4 h-4" />
-                Logout
+                {loggingOut ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <LogOut className="w-4 h-4" />
+                )}
+                {loggingOut ? "Logging out..." : "Logout"}
               </button>
             </div>
           )}

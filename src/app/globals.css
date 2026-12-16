@@ -84,3 +84,317 @@
   color: #64748b;
   background-color: #f8fafc;
 }
+
+/* Login background atmospheric animations */
+@keyframes login-aurora-drift-a {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  33% {
+    transform: translate3d(5%, -4%, 0) scale(1.08);
+  }
+  66% {
+    transform: translate3d(-4%, 5%, 0) scale(0.95);
+  }
+}
+
+@keyframes login-aurora-drift-b {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  40% {
+    transform: translate3d(-6%, 4%, 0) scale(1.1);
+  }
+  75% {
+    transform: translate3d(4%, -5%, 0) scale(0.96);
+  }
+}
+
+@keyframes login-aurora-drift-c {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+  50% {
+    transform: translate3d(3%, 4%, 0) rotate(12deg) scale(1.06);
+  }
+}
+
+@keyframes login-float-y {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -12px, 0);
+  }
+}
+
+@keyframes login-float-y-reverse {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, 12px, 0);
+  }
+}
+
+@keyframes login-beam-x {
+  0% {
+    transform: translate3d(-35%, 0, 0);
+    opacity: 0;
+  }
+  15%,
+  85% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(135%, 0, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes login-beam-y {
+  0% {
+    transform: translate3d(0, -35%, 0);
+    opacity: 0;
+  }
+  15%,
+  85% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translate3d(0, 135%, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes login-radar-ring {
+  0% {
+    transform: scale(0.86);
+    opacity: 0.45;
+  }
+  70% {
+    opacity: 0.14;
+  }
+  100% {
+    transform: scale(1.26);
+    opacity: 0;
+  }
+}
+
+@keyframes login-spin-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.login-aurora-a {
+  animation: login-aurora-drift-a 18s ease-in-out infinite;
+}
+
+.login-aurora-b {
+  animation: login-aurora-drift-b 22s ease-in-out infinite;
+}
+
+.login-aurora-c {
+  animation: login-aurora-drift-c 26s ease-in-out infinite;
+}
+
+.login-float-1 {
+  animation: login-float-y 7s ease-in-out infinite;
+}
+
+.login-float-2 {
+  animation: login-float-y-reverse 8.5s ease-in-out infinite;
+}
+
+.login-float-3 {
+  animation: login-float-y 9.5s ease-in-out 1.2s infinite;
+}
+
+.login-float-4 {
+  animation: login-float-y-reverse 7.5s ease-in-out 0.8s infinite;
+}
+
+.login-beam-x-1 {
+  animation: login-beam-x 9s linear infinite;
+}
+
+.login-beam-x-2 {
+  animation: login-beam-x 12s linear 4s infinite;
+}
+
+.login-beam-y-1 {
+  animation: login-beam-y 11s linear 1.5s infinite;
+}
+
+.login-beam-y-2 {
+  animation: login-beam-y 14s linear 6s infinite;
+}
+
+.login-radar-ring-1 {
+  animation: login-radar-ring 7s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.login-radar-ring-2 {
+  animation: login-radar-ring 7s cubic-bezier(0.22, 1, 0.36, 1) 3.5s infinite;
+}
+
+.login-orbit-spin {
+  animation: login-spin-slow 48s linear infinite;
+}
+
+@keyframes login-dash-flow {
+  to {
+    stroke-dashoffset: -120;
+  }
+}
+
+.login-dash-flow {
+  animation: login-dash-flow 4.5s linear infinite;
+}
+
+.login-dash-flow-reverse {
+  animation: login-dash-flow 5.5s linear reverse infinite;
+}
+
+.login-radar-sweep {
+  animation: login-spin-slow 16s linear infinite;
+}
+
+@keyframes login-card-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.login-card-enter {
+  animation: login-card-enter 450ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.login-dark-input:-webkit-autofill,
+.login-dark-input:-webkit-autofill:hover,
+.login-dark-input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #ffffff;
+  -webkit-box-shadow: 0 0 0 1000px #070d1c inset;
+  caret-color: #ffffff;
+  transition: background-color 9999s ease-in-out 0s;
+}
+
+@keyframes login-shimmer-slide {
+  0% {
+    transform: translate3d(-120%, 0, 0);
+  }
+  100% {
+    transform: translate3d(220%, 0, 0);
+  }
+}
+
+@keyframes login-stagger-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes login-eq-bar {
+  0%,
+  100% {
+    transform: scaleY(0.45);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.login-top-shimmer {
+  animation: login-shimmer-slide 5.5s ease-in-out infinite;
+}
+
+.login-btn-sheen {
+  animation: login-shimmer-slide 4.2s ease-in-out infinite;
+}
+
+.login-stagger-1 {
+  animation: login-stagger-up 420ms cubic-bezier(0.16, 1, 0.3, 1) 60ms both;
+}
+
+.login-stagger-2 {
+  animation: login-stagger-up 420ms cubic-bezier(0.16, 1, 0.3, 1) 120ms both;
+}
+
+.login-stagger-3 {
+  animation: login-stagger-up 420ms cubic-bezier(0.16, 1, 0.3, 1) 180ms both;
+}
+
+.login-stagger-4 {
+  animation: login-stagger-up 420ms cubic-bezier(0.16, 1, 0.3, 1) 240ms both;
+}
+
+.login-eq-1 {
+  transform-origin: bottom;
+  animation: login-eq-bar 1.1s ease-in-out infinite;
+}
+
+.login-eq-2 {
+  transform-origin: bottom;
+  animation: login-eq-bar 1.1s ease-in-out 0.25s infinite;
+}
+
+.login-eq-3 {
+  transform-origin: bottom;
+  animation: login-eq-bar 1.1s ease-in-out 0.5s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-top-shimmer,
+  .login-btn-sheen,
+  .login-stagger-1,
+  .login-stagger-2,
+  .login-stagger-3,
+  .login-stagger-4,
+  .login-eq-1,
+  .login-eq-2,
+  .login-eq-3 {
+    animation: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-aurora-a,
+  .login-aurora-b,
+  .login-aurora-c,
+  .login-float-1,
+  .login-float-2,
+  .login-float-3,
+  .login-float-4,
+  .login-beam-x-1,
+  .login-beam-x-2,
+  .login-beam-y-1,
+  .login-beam-y-2,
+  .login-radar-ring-1,
+  .login-radar-ring-2,
+  .login-orbit-spin,
+  .login-dash-flow,
+  .login-dash-flow-reverse,
+  .login-radar-sweep,
+  .login-card-enter {
+    animation: none !important;
+  }
+}
