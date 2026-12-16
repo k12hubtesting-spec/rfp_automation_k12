@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, Settings as SettingsIcon } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { LoadingSpinner } from "@/components/LoadingSpinner";
+import { PageHeader } from "@/components/PageHeader";
+import { SettingsContentSkeleton } from "@/components/Skeletons";
 import { useToast } from "@/components/Toaster";
 import { AccessTab } from "@/components/admin/AccessTab";
 import { AssignmentsTab } from "@/components/admin/AssignmentsTab";
@@ -253,92 +254,113 @@ export default function SettingsAndJobsPage() {
     reload,
   };
 
-  const tabs: readonly AdminTab[] = isAdmin
-    ? ["connections", "sources", "mailboxes", "assignments", "users", "access", "jobs"]
-    : ["sources", "assignments", "jobs"];
+  const tabs: Array<{ id: AdminTab; label: string }> = isAdmin
+    ? [
+        { id: "connections", label: "Connections" },
+        { id: "sources", label: "Sources" },
+        { id: "mailboxes", label: "Mailboxes" },
+        { id: "assignments", label: "Assignments" },
+        { id: "users", label: "Users" },
+        { id: "access", label: "Access Control" },
+        { id: "jobs", label: "Jobs & Sync" },
+      ]
+    : [
+        { id: "sources", label: "Sources" },
+        { id: "assignments", label: "Assignments" },
+        { id: "jobs", label: "Jobs & Sync" },
+      ];
+
+  const isLoadingView = !user.loaded || tabLoading;
 
   return (
     <AppShell>
       <div className="space-y-5">
-        {(!user.loaded || tabLoading) && (
-          <LoadingSpinner fullScreen label="Loading settings..." />
-        )}
+        <PageHeader
+          icon={SettingsIcon}
+          title="Settings"
+          badge={isAdmin ? "Admin Console" : "Workspace"}
+          subtitle="Manage PageCrawl connections, integrated sources, sync jobs, assignments, and access control."
+          actions={
+            <>
+              <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-slate-100/90 p-1 gap-0.5">
+                {tabs.map((t) => {
+                  const isActive = tab === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setTab(t.id)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-lg cursor-pointer transition-all ${
+                        isActive
+                          ? "bg-white text-slate-900 shadow-xs font-semibold"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                onClick={() => void reload()}
+                disabled={refreshingTab || isLoadingView}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-xl shadow-2xs hover:bg-slate-50 text-slate-700 cursor-pointer transition-colors disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshingTab || isLoadingView ? "animate-spin text-sky-600" : ""}`} />
+                {refreshingTab ? "Refreshing..." : "Refresh"}
+              </button>
+            </>
+          }
+        />
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">Settings</h1>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Manage PageCrawl connections, integrated sources, sync jobs, assignments, and access control.
-            </p>
+        {isLoadingView ? (
+          <SettingsContentSkeleton tab={tab} />
+        ) : (
+          <div className="settings-modern space-y-5">
+            {tab === "connections" && isAdmin && (
+              <ConnectionsTab connections={connections} users={users} {...actionHelpers} />
+            )}
+
+            {tab === "sources" && <SourcesTab sources={sources} {...actionHelpers} />}
+
+            {tab === "mailboxes" && isAdmin && (
+              <MailboxesTab
+                emailSources={emailSources}
+                connections={connections}
+                {...actionHelpers}
+              />
+            )}
+
+            {tab === "assignments" && assignmentsData && (
+              <AssignmentsTab
+                assignmentsData={assignmentsData}
+                setAssignmentsData={setAssignmentsData}
+                startFromDraft={startFromDraft}
+                setStartFromDraft={setStartFromDraft}
+                onPageChange={setAssignmentsPage}
+                {...actionHelpers}
+              />
+            )}
+
+            {tab === "users" && isAdmin && <UsersTab users={users} {...actionHelpers} />}
+
+            {tab === "access" && isAdmin && (
+              <AccessTab
+                accessPolicy={accessPolicy}
+                setAccessPolicy={setAccessPolicy}
+                accessHistory={accessHistory}
+                setAccessHistory={setAccessHistory}
+                previewAsMember={previewAsMember}
+                setPreviewAsMember={setPreviewAsMember}
+                {...actionHelpers}
+              />
+            )}
+
+            {tab === "jobs" && jobs && (
+              <JobsTab jobs={jobs} queueStatus={queueStatus} {...actionHelpers} />
+            )}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex flex-wrap rounded-xl border border-slate-200/90 bg-slate-100/90 p-1 gap-0.5">
-              {tabs.map((t) => (
-                <button
-                  key={t}
-                  onClick={() => setTab(t)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-lg capitalize cursor-pointer transition-all ${
-                    tab === t
-                      ? "bg-white text-slate-900 shadow-xs font-semibold"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
-            <button
-              onClick={() => void reload()}
-              disabled={refreshingTab}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-xl shadow-xs hover:bg-slate-50 text-slate-700 cursor-pointer transition-colors disabled:opacity-60"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${refreshingTab ? "animate-spin" : ""}`} />{" "}
-              {refreshingTab ? "Refreshing..." : "Refresh"}
-            </button>
-          </div>
-        </div>
-
-        {tab === "connections" && isAdmin && (
-          <ConnectionsTab connections={connections} users={users} {...actionHelpers} />
-        )}
-
-        {tab === "sources" && <SourcesTab sources={sources} {...actionHelpers} />}
-
-        {tab === "mailboxes" && isAdmin && (
-          <MailboxesTab
-            emailSources={emailSources}
-            connections={connections}
-            {...actionHelpers}
-          />
-        )}
-
-        {tab === "assignments" && assignmentsData && (
-          <AssignmentsTab
-            assignmentsData={assignmentsData}
-            setAssignmentsData={setAssignmentsData}
-            startFromDraft={startFromDraft}
-            setStartFromDraft={setStartFromDraft}
-            onPageChange={setAssignmentsPage}
-            {...actionHelpers}
-          />
-        )}
-
-        {tab === "users" && isAdmin && <UsersTab users={users} {...actionHelpers} />}
-
-        {tab === "access" && isAdmin && (
-          <AccessTab
-            accessPolicy={accessPolicy}
-            setAccessPolicy={setAccessPolicy}
-            accessHistory={accessHistory}
-            setAccessHistory={setAccessHistory}
-            previewAsMember={previewAsMember}
-            setPreviewAsMember={setPreviewAsMember}
-            {...actionHelpers}
-          />
-        )}
-
-        {tab === "jobs" && jobs && (
-          <JobsTab jobs={jobs} queueStatus={queueStatus} {...actionHelpers} />
         )}
       </div>
     </AppShell>

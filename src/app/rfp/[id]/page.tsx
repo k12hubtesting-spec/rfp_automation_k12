@@ -154,25 +154,33 @@ export default async function RfpDetailPage({
 
   return (
     <AppShell>
-      <div className="max-w-5xl mx-auto space-y-4 pb-12">
-        <Link href="/" className="inline-flex items-center gap-1.5 text-sm font-medium text-sky-600 hover:underline">
-          <ArrowLeft className="w-4 h-4" /> Back to New RFPs
-        </Link>
-
-        <div className="bg-white border border-slate-200/90 rounded-2xl shadow-xs overflow-hidden flex flex-col">
-          <div className="px-6 py-4 border-b border-slate-200 bg-white">
-            <h1 className="text-lg font-semibold text-slate-900">RFP Change Details</h1>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Full solicitation links, documents, history, and quick status controls.
-            </p>
+        <div className="max-w-5xl mx-auto space-y-5 pb-12">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-2xs"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Back to New RFPs
+            </Link>
+            <span className="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-mono font-medium text-slate-600">
+              Record #{change.id}
+            </span>
           </div>
-          <ChangeDetailView
-            changeId={change.id}
-            initialDetail={initialDetail}
-            showRawIso={false}
-          />
-        </div>
-      </div>
-    </AppShell>
-  );
+
+              <div className="bg-white border border-slate-200/90 rounded-2xl shadow-sm overflow-hidden flex flex-col">
+                <div className="px-6 py-4 border-b border-slate-200/80 bg-gradient-to-r from-slate-50/90 via-white to-sky-50/40">
+                  <h1 className="text-lg font-bold tracking-tight text-slate-900">RFP Change Details</h1>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Full solicitation links, documents, history, and quick status controls.
+                  </p>
+                </div>
+                <ChangeDetailView
+                  changeId={change.id}
+                  initialDetail={initialDetail}
+                  showRawIso={false}
+                />
+              </div>
+            </div>
+          </AppShell>
+          );
 }

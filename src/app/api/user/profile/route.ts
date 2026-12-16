@@ -5,9 +5,9 @@ import { getDb, schema } from "@/db";
 import { requireSessionApi } from "@/lib/api-auth";
 
 const updateProfileSchema = z.object({
-  firstName: z.string().trim().max(80),
-  middleName: z.string().trim().max(80).optional().default(""),
-  lastName: z.string().trim().max(80),
+  firstName: z.string().trim().min(1, "First name is required.").max(80, "First name must be 80 characters or fewer."),
+  middleName: z.string().trim().max(80, "Middle name must be 80 characters or fewer.").optional().default(""),
+  lastName: z.string().trim().min(1, "Last name is required.").max(80, "Last name must be 80 characters or fewer."),
 });
 
 export async function GET() {
@@ -41,7 +41,11 @@ export async function PATCH(req: NextRequest) {
   const body = await req.json().catch(() => null);
   const parsed = updateProfileSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
+    const firstIssue = parsed.error.issues[0]?.message;
+    return NextResponse.json(
+      { error: firstIssue || "First name and last name are required.", details: parsed.error.flatten() },
+      { status: 400 }
+    );
   }
 
   const db = getDb();

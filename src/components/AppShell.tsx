@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { Sidebar } from "./Sidebar";
 import { MainContent } from "./MainContent";
 import { PasswordInput } from "./PasswordInput";
+import { PASSWORD_POLICY_MESSAGE, validatePasswordComplexity } from "@/lib/validation/account";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { matchesBlockedPagePattern } from "@/lib/routeAliases";
 import {
@@ -18,6 +19,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const dispatch = useAppDispatch();
   const user = useAppSelector((s) => s.user);
   const [curPw, setCurPw] = useState("");
+  const [curPwUnlocked, setCurPwUnlocked] = useState(false);
   const [newPw, setNewPw] = useState("");
   const [pwErr, setPwErr] = useState("");
   const [pwBusy, setPwBusy] = useState(false);
@@ -54,9 +56,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {user.mustChangePassword && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
           <form
+            noValidate
+            autoComplete="off"
             onSubmit={async (e) => {
               e.preventDefault();
               setPwErr("");
+              if (!curPw) {
+                setPwErr("Temporary / current password is required.");
+                return;
+              }
+              const pwCheck = validatePasswordComplexity(newPw);
+              if (!pwCheck.valid) {
+                setPwErr(pwCheck.error ?? PASSWORD_POLICY_MESSAGE);
+                return;
+              }
               setPwBusy(true);
               try {
                 const res = await fetch("/api/user/password", {
@@ -66,21 +79,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 });
                 const d = await res.json();
                 if (!res.ok) {
-                  setPwErr(d.error || "Failed to update password");
+                  setPwErr(
+                    typeof d.error === "string" ? d.error : "Failed to update password"
+                  );
                 } else {
                   dispatch(setMustChangePasswordAction(false));
                   setCurPw("");
+                  setCurPwUnlocked(false);
                   setNewPw("");
                 }
               } finally {
                 setPwBusy(false);
               }
             }}
-            className="bg-white rounded-xl border border-slate-200 max-w-md w-full p-6 space-y-4 shadow-xl"
+            className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 space-y-4 shadow-xl"
           >
             <h2 className="text-lg font-semibold text-slate-900">Change temporary password</h2>
             <p className="text-xs text-slate-600">
-              You must set a new password (at least 8 characters) before continuing.
+              {PASSWORD_POLICY_MESSAGE}
             </p>
             {pwErr && <div className="p-2 text-xs bg-red-50 text-red-700 rounded">{pwErr}</div>}
             <div className="space-y-1">
@@ -89,7 +105,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </label>
               <PasswordInput
                 required
-                autoComplete="current-password"
+                name="manual_temp_password"
+                autoComplete="one-time-code"
+                readOnly={!curPwUnlocked}
+                onFocus={() => setCurPwUnlocked(true)}
+                onPointerDown={() => setCurPwUnlocked(true)}
+                data-lpignore="true"
+                data-1p-ignore="true"
                 value={curPw}
                 onChange={(e) => setCurPw(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"

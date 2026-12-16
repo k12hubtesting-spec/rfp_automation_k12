@@ -35,7 +35,7 @@ export function AccessTab({
 
   return (
     <div className="space-y-4">
-      <div className="bg-white p-5 rounded-xl border border-slate-200 space-y-4">
+      <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-semibold text-slate-900">Access Policy (Block List)</h2>
@@ -190,7 +190,7 @@ export function AccessTab({
         </button>
       </div>
 
-      <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-2">
+      <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs space-y-2">
         <div className="font-semibold text-sm text-slate-900">Access Policy Change History</div>
         {accessHistory.length === 0 ? (
           <div className="text-xs text-slate-500">No changes recorded yet.</div>

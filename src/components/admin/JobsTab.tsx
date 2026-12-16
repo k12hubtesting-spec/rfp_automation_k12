@@ -47,7 +47,7 @@ export function JobsTab({
   return (
     <div className="space-y-4">
       {jobs.syncStatus && (
-        <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 space-y-3">
           {jobs.syncStatus.lagAlert && (
             <div className="p-3 rounded-md bg-red-50 border border-red-300 text-xs text-red-900 font-medium">
               Sync lag alert: PageCrawl has checks {jobs.syncStatus.lagMinutes} minutes newer than our latest data (&gt; 30 min). Click &ldquo;Sync now&rdquo; or check the worker.
@@ -153,7 +153,7 @@ export function JobsTab({
       )}
 
       {jobs.watchdog && (
-        <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="font-semibold text-slate-900">PageCrawl Webhook Watchdog</div>
             <button
@@ -370,7 +370,7 @@ export function JobsTab({
       )}
 
       {jobs.unreadableSchools && jobs.unreadableSchools.length > 0 && (
-        <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 space-y-2">
           <div className="font-semibold text-slate-900 text-sm">
             Schools With Zero / Unreadable Baseline Listings ({jobs.unreadableSchools.length} shown)
           </div>
@@ -393,7 +393,7 @@ export function JobsTab({
       )}
 
       {queueStatus && (
-        <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="font-semibold text-slate-900">Classification Queue Progress</div>
@@ -546,7 +546,7 @@ export function JobsTab({
         </button>
       </div>
 
-      <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2 text-xs">
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 space-y-2 text-xs">
         {jobs.coverageAlert && (
           <div className="px-3 py-2 rounded bg-red-50 border border-red-300 text-red-900 font-semibold space-y-1">
             <div>
@@ -598,7 +598,7 @@ export function JobsTab({
         )}
       </div>
 
-      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-200 font-semibold text-sm">
           Recent Webhook Events
         </div>
@@ -643,7 +643,7 @@ export function JobsTab({
         </div>
       </div>
 
-      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <span className="font-semibold text-sm">
             Webhook Attempts (Last 50, 30-day retention)

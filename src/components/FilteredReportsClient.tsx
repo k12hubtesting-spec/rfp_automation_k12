@@ -19,6 +19,8 @@ import { formatIstDate } from "@/lib/formatDate";
 import { SOURCE_DISPLAY_BADGES } from "@/lib/pipeline/updateLabels";
 import { ChangeDetail, ChangeDetailDrawer } from "./ChangeDetailDrawer";
 import { DiffPreviewBox, type DiffPreviewSummary } from "./DiffPreviewBox";
+import { PageHeader } from "./PageHeader";
+import { FilterBarSkeleton, FilteredCardsSkeleton, StatsRowSkeleton } from "./Skeletons";
 import { LoadingSpinner } from "./LoadingSpinner";
 import { Pagination } from "./Pagination";
 import { useToast } from "./Toaster";
@@ -119,6 +121,7 @@ export function FilteredReportsClient() {
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [busyUid, setBusyUid] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [showRawIso, setShowRawIso] = useState(false);
@@ -175,7 +178,10 @@ export function FilteredReportsClient() {
           setError(err instanceof Error ? err.message : "Failed to load filtered records");
         })
         .finally(() => {
-          if (!controller.signal.aborted && !opts?.silent) setLoading(false);
+          if (!controller.signal.aborted) {
+            setHasLoaded(true);
+            if (!opts?.silent) setLoading(false);
+          }
         });
     },
     [windowKey, category, debouncedQ, page]
@@ -344,47 +350,39 @@ export function FilteredReportsClient() {
     }
   }
 
-  const isBusyLoading = loading || drawerOpening;
-  const loadingLabel = drawerOpening
-    ? "Loading RFP diff details..."
-    : "Loading filtered records...";
-
   return (
     <div className="space-y-5">
-      {isBusyLoading && <LoadingSpinner fullScreen label={loadingLabel} />}
+      {drawerOpening && <LoadingSpinner fullScreen label="Loading RFP diff details..." />}
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
-            <FilterX className="w-6 h-6 text-slate-600" />
-            Filtered-Out Records
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Inspect all filtered checks, hidden items, past-due RFPs, and duplicates in one unified list.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              loadReports();
-              toast.info("Refreshing filtered records...");
-            }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg shadow-xs hover:bg-slate-50 text-slate-700 cursor-pointer"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            Refresh
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowRawIso((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg shadow-xs hover:bg-slate-50 text-slate-700 cursor-pointer"
-          >
-            <Clock className="w-3.5 h-3.5" />
-            {showRawIso ? "UTC (ISO)" : "IST"}
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        icon={FilterX}
+        title="Filtered-Out Records"
+        badge={total}
+        subtitle="Inspect all filtered checks, hidden items, past-due RFPs, and duplicates in one unified list."
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                loadReports();
+                toast.info("Refreshing filtered records...");
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-xl shadow-2xs hover:bg-slate-50 text-slate-700 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin text-sky-600" : ""}`} />
+              Refresh
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowRawIso((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-xl shadow-2xs hover:bg-slate-50 text-slate-700 cursor-pointer"
+            >
+              <Clock className="w-3.5 h-3.5" />
+              {showRawIso ? "UTC (ISO)" : "IST"}
+            </button>
+          </>
+        }
+      />
 
       {undoableDismissCount > 0 && (
         <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-950 flex flex-wrap items-center justify-between gap-3">
@@ -409,341 +407,360 @@ export function FilteredReportsClient() {
         </div>
       )}
 
-      {summary && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-          <StatBox label="Accepted Webhooks" value={summary.acceptedWebhooks} tone="emerald" />
-          <StatBox
-            label="Rejected Webhooks"
-            value={summary.rejectedWebhooks}
-            tone={summary.rejectedWebhooks > 0 ? "red" : "default"}
-          />
-          <StatBox label="Filtered Out (Noise/NR)" value={summary.filteredOutCount} />
-          <StatBox label="Duplicates" value={summary.duplicateCount} tone="orange" />
-          <StatBox label="Past Due Hidden" value={summary.pastDueHiddenCount} tone="amber" />
-          <StatBox label="Other Changes Hidden" value={summary.nonNewRfpCount} />
-        </div>
-      )}
-
-      {summary && summary.rejectedWebhooks > 0 && (
-        <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2.5">
-          <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-          <div>
-            <strong>
-              {summary.rejectedWebhooks} webhook request{summary.rejectedWebhooks === 1 ? "" : "s"} rejected
-            </strong>{" "}
-            in this time window (e.g. signature mismatch / HTTP 401). Filter by &quot;Webhook Rejected&quot; below to inspect timestamps and rejection reasons.
+      {
+        summary ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3" >
+            <StatBox label="Accepted Webhooks" value={summary.acceptedWebhooks} tone="emerald" />
+            <StatBox
+              label="Rejected Webhooks"
+              value={summary.rejectedWebhooks}
+              tone={summary.rejectedWebhooks > 0 ? "red" : "default"}
+            />
+            <StatBox label="Filtered Out (Noise/NR)" value={summary.filteredOutCount} />
+            <StatBox label="Duplicates" value={summary.duplicateCount} tone="orange" />
+            <StatBox label="Past Due Hidden" value={summary.pastDueHiddenCount} tone="amber" />
+            <StatBox label="Other Changes Hidden" value={summary.nonNewRfpCount} />
           </div>
-        </div>
-      )}
+        ) : loading ? (
+          <StatsRowSkeleton count={6} />
+        ) : null}
+
+      {
+        summary && summary.rejectedWebhooks > 0 && (
+          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <div>
+              <strong>
+                {summary.rejectedWebhooks} webhook request{summary.rejectedWebhooks === 1 ? "" : "s"} rejected
+              </strong>{" "}
+              in this time window (e.g. signature mismatch / HTTP 401). Filter by &quot;Webhook Rejected&quot; below to inspect timestamps and rejection reasons.
+            </div>
+          </div>
+        )
+      }
 
       {/* Filter bar */}
-      <div className="bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-xs space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-slate-100 p-1">
-            {WINDOW_OPTIONS.map((opt) => (
-              <button
-                key={opt.key}
-                type="button"
-                onClick={() => {
-                  setPage(1);
-                  setWindowKey(opt.key);
-                }}
-                className={`px-3 py-1 rounded-lg text-xs font-medium cursor-pointer transition-all ${windowKey === opt.key
-                  ? "bg-white text-slate-900 shadow-xs font-semibold"
-                  : "text-slate-600 hover:text-slate-900"
-                  }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 flex-1 sm:flex-initial">
-            <div className="relative flex-1 min-w-[210px]">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-              <input
-                type="text"
-                value={q}
-                onChange={(e) => {
-                  setPage(1);
-                  setQ(e.target.value);
-                }}
-                placeholder="Search school, URL, reason, or diff..."
-                className="w-full h-9 pl-9 pr-3 border border-slate-200 rounded-lg text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500"
-              />
+      {!hasLoaded && loading ? (
+        <FilterBarSkeleton pillTabs />
+      ) : (
+        <div className="bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-slate-100 p-1">
+              {WINDOW_OPTIONS.map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => {
+                    setPage(1);
+                    setWindowKey(opt.key);
+                  }}
+                  className={`px-3 py-1 rounded-lg text-xs font-medium cursor-pointer transition-all ${windowKey === opt.key
+                    ? "bg-white text-slate-900 shadow-xs font-semibold"
+                    : "text-slate-600 hover:text-slate-900"
+                    }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
 
-            <select
-              value={category}
-              onChange={(e) => {
-                setPage(1);
-                setCategory(e.target.value);
-              }}
-              aria-label="Filter by category"
-              className="h-9 px-2.5 border border-slate-200 rounded-lg text-xs text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-sky-500/30"
-            >
-              <option value="all">All</option>
-              <option value="duplicate">Duplicates</option>
-              <option value="not_relevant">Not Relevant</option>
-              <option value="filtered_noise">Filtered Noise</option>
-              <option value="past_due">Past Due (Hidden)</option>
-              <option value="non_new_rfp">Other Changes (Hidden)</option>
-              <option value="no_content_change">No Content Change</option>
-              <option value="unreadable_content">Unreadable Content</option>
-              <option value="rejected_webhook">Webhook Rejected</option>
-              <option value="baseline">Baseline</option>
-            </select>
-          </div>
-        </div>
-      </div>
+            <div className="flex flex-wrap items-center gap-2 flex-1 sm:flex-initial">
+              <div className="relative flex-1 min-w-[210px]">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={q}
+                  onChange={(e) => {
+                    setPage(1);
+                    setQ(e.target.value);
+                  }}
+                  placeholder="Search school, URL, reason, or diff..."
+                  className="w-full h-9 pl-9 pr-3 border border-slate-200 rounded-lg text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500"
+                />
+              </div>
 
-      {error && (
-        <div className="p-3 bg-red-50 text-red-700 border border-red-200 rounded-xl text-xs">
-          {error}
+              <select
+                value={category}
+                onChange={(e) => {
+                  setPage(1);
+                  setCategory(e.target.value);
+                }}
+                aria-label="Filter by category"
+                className="h-9 px-2.5 border border-slate-200 rounded-lg text-xs text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-sky-500/30"
+              >
+                <option value="all">All</option>
+                <option value="duplicate">Duplicates</option>
+                <option value="not_relevant">Not Relevant</option>
+                <option value="filtered_noise">Filtered Noise</option>
+                <option value="past_due">Past Due (Hidden)</option>
+                <option value="non_new_rfp">Other Changes (Hidden)</option>
+                <option value="no_content_change">No Content Change</option>
+                <option value="unreadable_content">Unreadable Content</option>
+                <option value="rejected_webhook">Webhook Rejected</option>
+                <option value="baseline">Baseline</option>
+              </select>
+            </div>
+          </div>
         </div>
       )}
 
+      {
+        error && (
+          <div className="p-3 bg-red-50 text-red-700 border border-red-200 rounded-xl text-xs">
+            {error}
+          </div>
+        )
+      }
+
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
-        <div className="divide-y divide-slate-200">
-          {items.length === 0 ? (
-            <div className="p-10 text-center text-sm text-slate-500">
-              {loading
-                ? "Loading filtered records..."
-                : "No filtered checks, hidden items, or duplicates found."}
-            </div>
-          ) : (
-            items.map((item) => {
-              const badge = CATEGORY_BADGES[item.category];
-              const sourceBadge = SOURCE_DISPLAY_BADGES[item.sourceKey] ?? {
-                label: "PageCrawl",
-                cls: "bg-slate-100 text-slate-700",
-              };
-              const isActionableDecision =
-                item.refKind !== "webhook_attempt" &&
-                item.refKind !== "possible_duplicate" &&
-                item.canRestore;
-              const isDuplicateRow = item.refKind === "possible_duplicate";
-              const isInspectable =
-                item.refKind !== "webhook_attempt" &&
-                (item.refKind !== "possible_duplicate" || Boolean(item.inspectChangeId));
+        {loading ? (
+          <FilteredCardsSkeleton rows={6} />
+        ) : (
+          <div className="divide-y divide-slate-200">
+            {items.length === 0 ? (
+              <div className="p-10 text-center text-sm text-slate-500">
+                No filtered checks, hidden items, or duplicates found.
+              </div>
+            ) : (
+              items.map((item) => {
+                const badge = CATEGORY_BADGES[item.category];
+                const sourceBadge = SOURCE_DISPLAY_BADGES[item.sourceKey] ?? {
+                  label: "PageCrawl",
+                  cls: "bg-slate-100 text-slate-700",
+                };
+                const isActionableDecision =
+                  item.refKind !== "webhook_attempt" &&
+                  item.refKind !== "possible_duplicate" &&
+                  item.canRestore;
+                const isDuplicateRow = item.refKind === "possible_duplicate";
+                const isInspectable =
+                  item.refKind !== "webhook_attempt" &&
+                  (item.refKind !== "possible_duplicate" || Boolean(item.inspectChangeId));
 
-              return (
-                <div
-                  key={item.uid}
-                  onClick={() => isInspectable && void handleOpenDrawer(item)}
-                  className={`p-4 transition-colors space-y-2.5 ${isInspectable
-                    ? "hover:bg-sky-50/40 cursor-pointer border-l-4 border-l-transparent hover:border-l-sky-500"
-                    : "hover:bg-slate-50/70"
-                    }`}
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1.5 min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        {item.schoolId ? (
-                          <Link
-                            href={`/schools/${item.schoolId}`}
-                            onClick={(e) => e.stopPropagation()}
-                            className="text-sm font-medium text-slate-900 hover:text-sky-700 hover:underline"
-                          >
-                            {item.schoolName}
-                          </Link>
-                        ) : (
-                          <span className="text-sm font-medium text-slate-900">
-                            {item.schoolName}
-                          </span>
-                        )}
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${sourceBadge.cls}`}
-                        >
-                          {sourceBadge.label}
-                        </span>
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${badge.cls}`}
-                        >
-                          {badge.label}
-                        </span>
-                        {item.captureLabel && item.captureLabel !== sourceBadge.label && (
-                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px]">
-                            {item.captureLabel}
-                          </span>
-                        )}
-                        {isInspectable && (
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${item.reviewStatus === "reviewed"
-                              ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                              : item.reviewStatus === "flagged"
-                                ? "bg-amber-50 text-amber-800 border-amber-200"
-                                : "bg-sky-50 text-sky-800 border-sky-200"
-                              }`}
-                          >
-                            {item.reviewStatus === "reviewed"
-                              ? "✓ Reviewed"
-                              : item.reviewStatus === "flagged"
-                                ? "⚑ Flagged"
-                                : "New"}
-                          </span>
-                        )}
-                        {isActionableDecision && !item.userTrainedNotRelevant && (
-                          <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[11px] font-semibold">
-                            Needs Review
-                          </span>
-                        )}
-                        {item.userTrainedNotRelevant && (
-                          <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-semibold">
-                            ✓ AI Trained: Not New RFP
-                          </span>
-                        )}
-                        {item.hasProcurementSignal && (
-                          <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-800 text-[11px] font-semibold">
-                            Procurement Signal
-                          </span>
-                        )}
-                      </div>
-
-                      {(item.rfpId || item.rfpTitle) && (
-                        <div className="text-xs font-medium text-slate-800">
-                          {item.rfpId ? `${item.rfpId}: ` : ""}
-                          {item.rfpTitle || "—"}
-                          {item.dueDate ? ` (Due: ${item.dueDate})` : ""}
-                        </div>
-                      )}
-
-                      {item.duplicateOf && (
-                        <div className="text-xs px-2.5 py-1.5 rounded-lg bg-orange-50/80 border border-orange-200/80 text-orange-950 flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                            <GitMerge className="w-3.5 h-3.5 text-orange-700 shrink-0" />
-                            <span className="font-semibold">Duplicates with:</span>
-                            <span className="font-medium">
-                              {item.duplicateOf.rfpTitle || item.duplicateOf.rfpNumber || "Existing RFP"}
-                            </span>
-                            {item.duplicateOf.rfpNumber && (
-                              <span className="text-orange-800">({item.duplicateOf.rfpNumber})</span>
-                            )}
-                            <span className="text-orange-700">
-                              · {Math.round(item.duplicateOf.similarity * 100)}% match
-                              {item.duplicateOf.schoolName ? ` · ${item.duplicateOf.schoolName}` : ""}
-                            </span>
-                            {item.duplicateOf.matchedLocation && (
-                              <span className="px-2 py-0.5 rounded-full bg-white/90 border border-orange-200 text-[11px] font-medium text-orange-900">
-                                In: {item.duplicateOf.matchedLocation}
-                              </span>
-                            )}
-                          </div>
-                          {item.duplicateOf.matchedChangeId && (
+                return (
+                  <div
+                    key={item.uid}
+                    onClick={() => isInspectable && void handleOpenDrawer(item)}
+                    className={`p-4 transition-colors space-y-2.5 ${isInspectable
+                      ? "hover:bg-sky-50/40 cursor-pointer border-l-4 border-l-transparent hover:border-l-sky-500"
+                      : "hover:bg-slate-50/70"
+                      }`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1.5 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {item.schoolId ? (
                             <Link
-                              href={`/rfp/${item.duplicateOf.matchedChangeId}`}
-                              target="_blank"
+                              href={`/schools/${item.schoolId}`}
                               onClick={(e) => e.stopPropagation()}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-orange-300 text-[11px] font-semibold text-orange-900 hover:bg-orange-100 shrink-0"
+                              className="text-sm font-medium text-slate-900 hover:text-sky-700 hover:underline"
                             >
-                              Inspect Original Entry
-                              <ExternalLink className="w-3 h-3" />
+                              {item.schoolName}
                             </Link>
+                          ) : (
+                            <span className="text-sm font-medium text-slate-900">
+                              {item.schoolName}
+                            </span>
+                          )}
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${sourceBadge.cls}`}
+                          >
+                            {sourceBadge.label}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${badge.cls}`}
+                          >
+                            {badge.label}
+                          </span>
+                          {item.captureLabel && item.captureLabel !== sourceBadge.label && (
+                            <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px]">
+                              {item.captureLabel}
+                            </span>
+                          )}
+                          {isInspectable && (
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${item.reviewStatus === "reviewed"
+                                ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                : item.reviewStatus === "flagged"
+                                  ? "bg-amber-50 text-amber-800 border-amber-200"
+                                  : "bg-sky-50 text-sky-800 border-sky-200"
+                                }`}
+                            >
+                              {item.reviewStatus === "reviewed"
+                                ? "✓ Reviewed"
+                                : item.reviewStatus === "flagged"
+                                  ? "⚑ Flagged"
+                                  : "New"}
+                            </span>
+                          )}
+                          {isActionableDecision && !item.userTrainedNotRelevant && (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[11px] font-semibold">
+                              Needs Review
+                            </span>
+                          )}
+                          {item.userTrainedNotRelevant && (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-semibold">
+                              ✓ AI Trained: Not New RFP
+                            </span>
+                          )}
+                          {item.hasProcurementSignal && (
+                            <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-800 text-[11px] font-semibold">
+                              Procurement Signal
+                            </span>
                           )}
                         </div>
+
+                        {(item.rfpId || item.rfpTitle) && (
+                          <div className="text-xs font-medium text-slate-800">
+                            {item.rfpId ? `${item.rfpId}: ` : ""}
+                            {item.rfpTitle || "—"}
+                            {item.dueDate ? ` (Due: ${item.dueDate})` : ""}
+                          </div>
+                        )}
+
+                        {item.duplicateOf && (
+                          <div className="text-xs px-2.5 py-1.5 rounded-lg bg-orange-50/80 border border-orange-200/80 text-orange-950 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                              <GitMerge className="w-3.5 h-3.5 text-orange-700 shrink-0" />
+                              <span className="font-semibold">Duplicates with:</span>
+                              <span className="font-medium">
+                                {item.duplicateOf.rfpTitle || item.duplicateOf.rfpNumber || "Existing RFP"}
+                              </span>
+                              {item.duplicateOf.rfpNumber && (
+                                <span className="text-orange-800">({item.duplicateOf.rfpNumber})</span>
+                              )}
+                              <span className="text-orange-700">
+                                · {Math.round(item.duplicateOf.similarity * 100)}% match
+                                {item.duplicateOf.schoolName ? ` · ${item.duplicateOf.schoolName}` : ""}
+                              </span>
+                              {item.duplicateOf.matchedLocation && (
+                                <span className="px-2 py-0.5 rounded-full bg-white/90 border border-orange-200 text-[11px] font-medium text-orange-900">
+                                  In: {item.duplicateOf.matchedLocation}
+                                </span>
+                              )}
+                            </div>
+                            {item.duplicateOf.matchedChangeId && (
+                              <Link
+                                href={`/rfp/${item.duplicateOf.matchedChangeId}`}
+                                target="_blank"
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-orange-300 text-[11px] font-semibold text-orange-900 hover:bg-orange-100 shrink-0"
+                              >
+                                Inspect Original Entry
+                                <ExternalLink className="w-3 h-3" />
+                              </Link>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
+                          <span>{formatIstDate(item.timestamp, showRawIso)}</span>
+                          {item.schoolUrl && (
+                            <a
+                              href={item.schoolUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-1 text-sky-600 hover:underline max-w-md truncate"
+                            >
+                              School Page <ExternalLink className="w-3 h-3 shrink-0" />
+                            </a>
+                          )}
+                          {item.pagecrawlLink && (
+                            <a
+                              href={item.pagecrawlLink}
+                              target="_blank"
+                              rel="noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-1 text-sky-600 hover:underline"
+                            >
+                              PageCrawl <ExternalLink className="w-3 h-3 shrink-0" />
+                            </a>
+                          )}
+                          {isInspectable && (
+                            <span className="inline-flex items-center gap-1 text-sky-700 font-medium">
+                              <PanelRightOpen className="w-3.5 h-3.5" />
+                              Click to inspect diff &amp; page context
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {isActionableDecision && (
+                        <div
+                          className="flex flex-wrap items-center gap-2 shrink-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            disabled={busyUid === item.uid}
+                            onClick={() => handleDecision(item, "mark_new_rfp")}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer shadow-xs"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            New RFP
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyUid === item.uid}
+                            onClick={() => handleDecision(item, "mark_not_new_rfp")}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer shadow-xs"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            Not New RFP
+                          </button>
+                        </div>
                       )}
 
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
-                        <span>{formatIstDate(item.timestamp, showRawIso)}</span>
-                        {item.schoolUrl && (
-                          <a
-                            href={item.schoolUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            onClick={(e) => e.stopPropagation()}
-                            className="inline-flex items-center gap-1 text-sky-600 hover:underline max-w-md truncate"
+                      {isDuplicateRow && (
+                        <div
+                          className="flex flex-wrap items-center gap-2 shrink-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            disabled={busyUid === item.uid}
+                            onClick={() => handleDuplicateAction(item, "merge")}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer shadow-xs"
                           >
-                            School Page <ExternalLink className="w-3 h-3 shrink-0" />
-                          </a>
-                        )}
-                        {item.pagecrawlLink && (
-                          <a
-                            href={item.pagecrawlLink}
-                            target="_blank"
-                            rel="noreferrer"
-                            onClick={(e) => e.stopPropagation()}
-                            className="inline-flex items-center gap-1 text-sky-600 hover:underline"
+                            <GitMerge className="w-3.5 h-3.5" />
+                            Confirm &amp; Merge Duplicate
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyUid === item.uid}
+                            onClick={() => handleDuplicateAction(item, "dismiss")}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold cursor-pointer shadow-xs"
                           >
-                            PageCrawl <ExternalLink className="w-3 h-3 shrink-0" />
-                          </a>
-                        )}
-                        {isInspectable && (
-                          <span className="inline-flex items-center gap-1 text-sky-700 font-medium">
-                            <PanelRightOpen className="w-3.5 h-3.5" />
-                            Click to inspect diff &amp; page context
-                          </span>
-                        )}
-                      </div>
+                            Not a Duplicate
+                          </button>
+                        </div>
+                      )}
                     </div>
 
-                    {isActionableDecision && (
-                      <div
-                        className="flex flex-wrap items-center gap-2 shrink-0"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <button
-                          type="button"
-                          disabled={busyUid === item.uid}
-                          onClick={() => handleDecision(item, "mark_new_rfp")}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer shadow-xs"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          New RFP
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyUid === item.uid}
-                          onClick={() => handleDecision(item, "mark_not_new_rfp")}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer shadow-xs"
-                        >
-                          <XCircle className="w-3.5 h-3.5" />
-                          Not New RFP
-                        </button>
-                      </div>
-                    )}
+                    <div className="text-xs text-slate-700">
+                      <span className="font-semibold text-slate-900">Filter Reason: </span>
+                      {item.reason}
+                    </div>
 
-                    {isDuplicateRow && (
-                      <div
-                        className="flex flex-wrap items-center gap-2 shrink-0"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <button
-                          type="button"
-                          disabled={busyUid === item.uid}
-                          onClick={() => handleDuplicateAction(item, "merge")}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer shadow-xs"
-                        >
-                          <GitMerge className="w-3.5 h-3.5" />
-                          Confirm &amp; Merge Duplicate
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyUid === item.uid}
-                          onClick={() => handleDuplicateAction(item, "dismiss")}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold cursor-pointer shadow-xs"
-                        >
-                          Not a Duplicate
-                        </button>
-                      </div>
-                    )}
+                    <DiffPreviewBox
+                      summary={item.diffSummary}
+                      fallbackText={item.diffLines}
+                    />
                   </div>
+                );
+              })
+            )}
+          </div>
+        )}
 
-                  <div className="text-xs text-slate-700">
-                    <span className="font-semibold text-slate-900">Filter Reason: </span>
-                    {item.reason}
-                  </div>
-
-                  <DiffPreviewBox
-                    summary={item.diffSummary}
-                    fallbackText={item.diffLines}
-                  />
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        <Pagination page={page} totalPages={totalPages} total={total} onPageChange={setPage} />
+        <Pagination
+          page={page}
+          totalPages={totalPages}
+          total={total}
+          loading={loading}
+          onPageChange={setPage}
+        />
       </div>
 
       <ChangeDetailDrawer
@@ -818,7 +835,7 @@ export function FilteredReportsClient() {
         }}
         onUpdated={() => loadReports({ silent: true })}
       />
-    </div>
+    </div >
   );
 }
 

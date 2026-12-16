@@ -16,8 +16,8 @@ export function SourcesTab({
   reload,
 }: SourcesTabProps) {
   return (
-    <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-      <div className="px-4 py-3 border-b border-slate-200 font-semibold text-slate-900">
+    <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+      <div className="px-5 py-3.5 border-b border-slate-200/80 bg-slate-50/70 font-semibold text-sm text-slate-900">
         Direct RFP Sources
       </div>
       <div className="divide-y divide-slate-200">

@@ -15,6 +15,7 @@ import {
 } from "@/lib/pipeline/updateLabels";
 import { useAppSelector } from "@/store/hooks";
 import { LoadingSpinner } from "./LoadingSpinner";
+import { ChangeDetailSkeleton } from "./Skeletons";
 import { useToast } from "./Toaster";
 
 export interface ChangeDetail {
@@ -325,57 +326,7 @@ export function ChangeDetailView({
   return (
     <div className="relative p-6 pb-12 space-y-5 flex-1 min-h-[360px]">
       {loading && detail && <LoadingSpinner overlay label="Loading RFP details..." />}
-      {loading && !detail && (
-        <div role="status" aria-live="polite" className="space-y-5 animate-pulse">
-          <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-200/80">
-            <div className="space-y-2 flex-1">
-              <div className="flex items-center gap-2">
-                <div className="h-3.5 w-14 rounded bg-slate-200" />
-                <div className="h-5 w-20 rounded-full bg-emerald-100/80" />
-                <div className="h-5 w-24 rounded-full bg-indigo-100/80" />
-              </div>
-              <div className="h-6 w-2/3 rounded-lg bg-slate-200" />
-              <div className="h-3.5 w-40 rounded bg-slate-200/80" />
-            </div>
-            <div className="h-9 w-48 rounded-xl bg-slate-100 border border-slate-200/70 shrink-0" />
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200/80 flex items-center justify-between gap-3">
-            <div className="space-y-1.5 flex-1">
-              <div className="h-3.5 w-32 rounded bg-amber-200/70" />
-              <div className="h-3 w-72 max-w-full rounded bg-amber-200/50" />
-            </div>
-            <div className="h-8 w-24 rounded-lg bg-slate-200/80 shrink-0" />
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-slate-50/80 p-4 rounded-2xl border border-slate-200/90">
-            {Array.from({ length: 6 }).map((_, idx) => (
-              <div key={idx} className="space-y-1.5">
-                <div className="h-3 w-16 rounded bg-slate-200" />
-                <div className="h-4 w-28 rounded bg-slate-200/90" />
-              </div>
-            ))}
-          </div>
-
-          <div className="p-4 rounded-2xl border border-slate-200/90 bg-white space-y-2.5">
-            <div className="h-3 w-20 rounded bg-slate-200" />
-            <div className="h-5 w-3/4 rounded bg-slate-200" />
-            <div className="pt-2 space-y-2">
-              <div className="h-3 w-16 rounded bg-slate-200" />
-              <div className="h-3.5 w-full rounded bg-slate-100" />
-              <div className="h-3.5 w-11/12 rounded bg-slate-100" />
-              <div className="h-3.5 w-2/3 rounded bg-slate-100" />
-            </div>
-          </div>
-
-          <div className="flex items-center justify-center pt-1">
-            <div className="inline-flex items-center gap-2.5 px-4 py-2 rounded-full bg-slate-100 border border-slate-200/80 text-xs font-medium text-slate-600">
-              <span className="w-3.5 h-3.5 rounded-full border-2 border-sky-600 border-t-transparent animate-spin" />
-              Loading RFP details...
-            </div>
-          </div>
-        </div>
-      )}
+      {loading && !detail && <ChangeDetailSkeleton />}
       {visibleEntryItems && visibleEntryItems.length > 1 && (
         <div className="rounded-2xl border border-slate-200/90 bg-slate-50/70 overflow-hidden shadow-2xs">
           <div className="px-4 py-2.5 border-b border-slate-200/80 flex items-center justify-between gap-2 bg-white/80">
@@ -487,17 +438,17 @@ export function ChangeDetailView({
                   });
                   const extraTags = Array.isArray(detail.tags)
                     ? Array.from(
-                        new Set(
-                          detail.tags
-                            .map((t) => String(t ?? "").trim())
-                            .filter(
-                              (t) =>
-                                t.length > 0 &&
-                                t.toLowerCase() !== primaryBadge.label.toLowerCase() &&
-                                t.toLowerCase() !== detail.changeType.toLowerCase()
-                            )
-                        )
+                      new Set(
+                        detail.tags
+                          .map((t) => String(t ?? "").trim())
+                          .filter(
+                            (t) =>
+                              t.length > 0 &&
+                              t.toLowerCase() !== primaryBadge.label.toLowerCase() &&
+                              t.toLowerCase() !== detail.changeType.toLowerCase()
+                          )
                       )
+                    )
                     : [];
                   return (
                     <>
@@ -509,11 +460,10 @@ export function ChangeDetailView({
                         return (
                           <span
                             key={tag}
-                            className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
-                              isDupTag
+                            className={`px-2 py-0.5 rounded-full text-xs font-semibold ${isDupTag
                                 ? "bg-orange-100 text-orange-800 border border-orange-200"
                                 : "bg-slate-100 text-slate-700 border border-slate-200"
-                            }`}
+                              }`}
                           >
                             {isDupTag ? "Duplicate" : tag}
                           </span>

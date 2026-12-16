@@ -1,6 +1,7 @@
 "use client";
 
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { PaginationSkeleton } from "./Skeletons";
 
 export function getPaginationPages(currentPage: number, totalPages: number): Array<number | "..."> {
   if (totalPages <= 1) return [1];
@@ -28,13 +29,18 @@ export function Pagination({
   total,
   onPageChange,
   itemLabel = "total",
+  loading = false,
 }: {
   page: number;
   totalPages: number;
   total?: number;
   onPageChange: (nextPage: number) => void;
   itemLabel?: string;
+  loading?: boolean;
 }) {
+  if (loading) {
+    return <PaginationSkeleton />;
+  }
   const safeTotalPages = Math.max(1, totalPages);
   const safePage = Math.min(Math.max(1, page), safeTotalPages);
   const items = getPaginationPages(safePage, safeTotalPages);

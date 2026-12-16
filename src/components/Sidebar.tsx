@@ -73,36 +73,12 @@ const NAV_ITEMS: readonly NavItem[] = [
 
 function BrandEmblem() {
   return (
-    <div className="relative w-9 h-9 rounded-xl bg-gradient-to-br from-sky-400 via-blue-500 to-indigo-600 p-[1px] shadow-md shadow-sky-500/20 shrink-0">
-      <div className="w-full h-full rounded-[11px] bg-slate-950/20 backdrop-blur-xs flex items-center justify-center">
-        <svg
-          viewBox="0 0 24 24"
-          className="w-5 h-5 text-white drop-shadow-xs"
-          fill="none"
-          aria-hidden="true"
-        >
-          <path
-            d="M6.5 3.75h7.25L18.25 8.25V18.5a1.75 1.75 0 0 1-1.75 1.75h-10A1.75 1.75 0 0 1 4.75 18.5v-13A1.75 1.75 0 0 1 6.5 3.75Z"
-            stroke="currentColor"
-            strokeWidth="1.75"
-            strokeLinejoin="round"
-          />
-          <path
-            d="M13.5 3.75v4.5h4.5"
-            stroke="currentColor"
-            strokeWidth="1.75"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <path
-            d="M8.5 13.75l2.1 2.1 4.9-4.9"
-            stroke="#bae6fd"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </div>
+    <div className="relative w-9 h-9 rounded-xl shrink-0">
+      <img
+        src="/brand-icon.png?v=2"
+        alt="RFP Central logo"
+        className="w-9 h-9 rounded-xl object-cover border border-sky-400/25 shadow-md shadow-sky-500/20"
+      />
       <span
         className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-slate-950"
         title="Monitoring Active"
@@ -243,14 +219,14 @@ export function Sidebar({
         >
           <Link
             href="/"
-            title="New RFPs"
+            title="RFP Central"
             className={`flex items-center gap-3 min-w-0 ${isDesktopRail ? "md:justify-center" : ""}`}
           >
             <BrandEmblem />
             {!isDesktopRail && (
               <div className="min-w-0">
                 <div className="font-semibold text-sm tracking-tight text-white truncate flex items-center gap-1.5">
-                  RFP Monitor
+                  RFP Central
                 </div>
                 <div className="text-[11px] text-slate-400 capitalize truncate">
                   {role} workspace

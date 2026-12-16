@@ -84,7 +84,7 @@ export function MailboxesTab({
             reload();
           });
         }}
-        className="bg-white rounded-xl border border-slate-200 p-4 space-y-3"
+        className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 space-y-3"
       >
         <div className="font-semibold text-slate-900">Add IMAP Alert Mailbox (Read-Only)</div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
@@ -169,7 +169,7 @@ export function MailboxesTab({
         </button>
       </form>
 
-      <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-200">
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden divide-y divide-slate-200/80">
         {emailSources.length === 0 ? (
           <div className="p-6 text-sm text-slate-500 text-center">
             No IMAP alert mailboxes configured yet.

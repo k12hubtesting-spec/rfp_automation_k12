@@ -216,7 +216,7 @@ export function ConnectionsTab({
     <div className="space-y-5">
       <form
         onSubmit={createConnection}
-        className="bg-white p-4 rounded-xl border border-slate-200 space-y-3"
+        className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs space-y-3"
       >
         <div className="font-semibold text-sm text-slate-900">Add PageCrawl Connection</div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -299,7 +299,7 @@ export function ConnectionsTab({
         )}
       </form>
 
-      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <span className="font-semibold text-sm">
             Configured Connections ({connections.length})

@@ -6,10 +6,16 @@ import { getDb, schema } from "@/db";
 import { requireSessionApi } from "@/lib/api-auth";
 import { getAccessPolicy, PREVIEW_MEMBER_COOKIE } from "@/lib/accessPolicy";
 import { loadActiveAssigneesCached, resolveAssigneeNameForUser } from "@/lib/sheets/resolveAssignee";
+import { PASSWORD_POLICY_MESSAGE, validatePasswordComplexity } from "@/lib/validation/account";
 
 const changePasswordSchema = z.object({
-  currentPassword: z.string().min(1),
-  newPassword: z.string().min(8),
+  currentPassword: z.string().min(1, "Current password is required."),
+  newPassword: z
+    .string()
+    .min(8, PASSWORD_POLICY_MESSAGE)
+    .refine((val) => validatePasswordComplexity(val).valid, {
+      message: PASSWORD_POLICY_MESSAGE,
+    }),
 });
 
 export async function GET(req: NextRequest) {
@@ -69,7 +75,11 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null);
   const parsed = changePasswordSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
+    const firstIssue = parsed.error.issues[0]?.message;
+    return NextResponse.json(
+      { error: firstIssue || PASSWORD_POLICY_MESSAGE, details: parsed.error.flatten() },
+      { status: 400 }
+    );
   }
 
   const db = getDb();
@@ -85,7 +95,13 @@ export async function POST(req: NextRequest) {
 
   const ok = await bcrypt.compare(parsed.data.currentPassword, user.passwordHash);
   if (!ok) {
-    return NextResponse.json({ error: "Current password is incorrect" }, { status: 400 });
+    return NextResponse.json(
+      {
+        error: "Current password does not match your actual password.",
+        field: "currentPassword",
+      },
+      { status: 400 }
+    );
   }
 
   const nextHash = await bcrypt.hash(parsed.data.newPassword, 12);
