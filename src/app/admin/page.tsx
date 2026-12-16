@@ -36,7 +36,6 @@ export default function AdminStatusPage() {
   const [tabLoading, setTabLoading] = useState(false);
   const [refreshingTab, setRefreshingTab] = useState(false);
   const [busyActions, setBusyActions] = useState<Record<string, boolean>>({});
-  const [message, setMessageState] = useState("");
 
   const [accessPolicy, setAccessPolicy] = useState<AccessPolicyConfig>({
     teamWideAccess: true,
@@ -62,7 +61,6 @@ export default function AdminStatusPage() {
 
   const setMessage = useCallback(
     (msg: string, forceError?: boolean) => {
-      setMessageState(msg);
       if (!msg) return;
       const preview = msg.length > 140 ? `${msg.slice(0, 140)}...` : msg;
       const sanitizedForCheck = msg.replace(
@@ -235,9 +233,7 @@ export default function AdminStatusPage() {
     [user.loaded, isAdmin, setMessage]
   );
 
-  const reload = useCallback(() => {
-    void loadTab(tab, true, true);
-  }, [loadTab, tab]);
+  const reload = useCallback(() => loadTab(tab, true, true), [loadTab, tab]);
 
   useEffect(() => {
     if (!user.loaded) return;
@@ -252,7 +248,7 @@ export default function AdminStatusPage() {
   };
 
   const tabs: readonly AdminTab[] = isAdmin
-    ?["connections", "sources", "mailboxes", "assignments", "users", "access", "jobs"]
+    ? ["connections", "sources", "mailboxes", "assignments", "users", "access", "jobs"]
     : ["sources", "assignments", "jobs"];
 
   return (
@@ -283,7 +279,7 @@ export default function AdminStatusPage() {
               </button>
             ))}
             <button
-              onClick={reload}
+              onClick={() => void reload()}
               disabled={refreshingTab}
               className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg hover:bg-slate-50 text-slate-700 cursor-pointer transition-colors disabled:opacity-60"
             >
@@ -292,12 +288,6 @@ export default function AdminStatusPage() {
             </button>
           </div>
         </div>
-
-        {message && (
-          <div className="p-3 bg-slate-900 text-slate-100 rounded-md text-xs font-mono overflow-x-auto">
-            {message}
-          </div>
-        )}
 
         {tab === "connections" && isAdmin && (
           <ConnectionsTab connections={connections} users={users} {...actionHelpers} />
@@ -316,6 +306,7 @@ export default function AdminStatusPage() {
         {tab === "assignments" && assignmentsData && (
           <AssignmentsTab
             assignmentsData={assignmentsData}
+            setAssignmentsData={setAssignmentsData}
             startFromDraft={startFromDraft}
             setStartFromDraft={setStartFromDraft}
             {...actionHelpers}

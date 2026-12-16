@@ -321,7 +321,7 @@ export interface AdminTabActionHelpers {
   isActionBusy: (key: string) => boolean;
   runAction: (key: string, fn: () => Promise<void>) => Promise<void>;
   setMessage: (msg: string, forceError?: boolean) => void;
-  reload: () => void;
+  reload: () => Promise<void> | void;
 }
 
 /**

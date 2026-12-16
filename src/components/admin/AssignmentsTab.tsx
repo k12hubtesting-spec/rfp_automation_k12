@@ -7,12 +7,14 @@ import { type AdminTabActionHelpers, type AssignmentsAdminData, readApiJson } fr
 
 interface AssignmentsTabProps extends AdminTabActionHelpers {
   assignmentsData: AssignmentsAdminData;
+  setAssignmentsData: React.Dispatch<React.SetStateAction<AssignmentsAdminData | null>>;
   startFromDraft: string;
   setStartFromDraft: (v: string) => void;
 }
 
 export function AssignmentsTab({
   assignmentsData,
+  setAssignmentsData,
   startFromDraft,
   setStartFromDraft,
   isActionBusy,
@@ -21,6 +23,55 @@ export function AssignmentsTab({
   reload,
 }: AssignmentsTabProps) {
   const [reassignDrafts, setReassignDrafts] = useState<Record<number, string>>({});
+
+  function applyFlushResultToState(d: Record<string, unknown>) {
+    const positions = Array.isArray(d.positions)
+      ? (d.positions as Array<{ id: number; rowNumber: number; index: number; dateHeader: string }>)
+      : [];
+    const errorsArr = Array.isArray(d.errors)
+      ? (d.errors as Array<{ error?: string }>)
+      : [];
+    const failedCount = Number(d.failed ?? 0);
+    const writtenMap = new Map(positions.map((p) => [p.id, p]));
+
+    setAssignmentsData((prev) => {
+      if (!prev) return prev;
+      let deltaWrittenFromPending = 0;
+      let deltaWrittenFromFailed = 0;
+      const nowIso = new Date().toISOString();
+
+      const nextAssignments = prev.assignments.map((row) => {
+        const pos = writtenMap.get(row.id);
+        if (!pos) return row;
+        if (row.status === "pending_write") deltaWrittenFromPending++;
+        else if (row.status === "failed") deltaWrittenFromFailed++;
+        return {
+          ...row,
+          status: "written",
+          sheetRowNumber: pos.rowNumber,
+          sheetIndex: pos.index,
+          dateHeader: pos.dateHeader,
+          lastError: "",
+          writtenAt: nowIso,
+        };
+      });
+
+      return {
+        ...prev,
+        settings: {
+          ...prev.settings,
+          lastError: failedCount === 0 ? "" : String(errorsArr[0]?.error || prev.settings.lastError),
+        },
+        counts: {
+          ...prev.counts,
+          pendingWrite: Math.max(0, prev.counts.pendingWrite - deltaWrittenFromPending),
+          failed: Math.max(0, prev.counts.failed - deltaWrittenFromFailed),
+          written: prev.counts.written + positions.length,
+        },
+        assignments: nextAssignments,
+      };
+    });
+  }
 
   return (
     <div className="space-y-4">
@@ -100,7 +151,7 @@ export function AssignmentsTab({
                       String(j.error || `Failed to update setting (HTTP ${res.status})`)
                     );
                   }
-                  reload();
+                  await reload();
                 });
               }}
             />
@@ -136,7 +187,7 @@ export function AssignmentsTab({
                     );
                   }
                   setMessage("Updated start-assigning-from timestamp.");
-                  reload();
+                  await reload();
                 })
               }
               className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-800 text-white rounded text-xs disabled:opacity-50 cursor-pointer"
@@ -165,7 +216,7 @@ export function AssignmentsTab({
                   );
                 }
                 setMessage("Rotation order reset to start from first active person.");
-                reload();
+                await reload();
               })
             }
             className="inline-flex items-center gap-1 px-3 py-1.5 text-xs border border-slate-300 rounded bg-white hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
@@ -195,6 +246,7 @@ export function AssignmentsTab({
                 const firstErr = errorsArr[0]?.error;
                 const writtenCount = Number(d.written ?? 0);
                 const failedCount = Number(d.failed ?? 0);
+                applyFlushResultToState(d);
                 setMessage(
                   failedCount > 0
                     ? `Flush pending: written=${writtenCount}, failed=${failedCount}${
@@ -205,7 +257,7 @@ export function AssignmentsTab({
                       : `Flush pending: written=${writtenCount}, failed=0`,
                   failedCount > 0
                 );
-                reload();
+                await reload();
               })
             }
             className="inline-flex items-center gap-1 px-3 py-1.5 text-xs bg-sky-600 text-white rounded hover:bg-sky-700 disabled:opacity-50 cursor-pointer"
@@ -233,13 +285,14 @@ export function AssignmentsTab({
                 const firstErr = errorsArr[0]?.error;
                 const writtenCount = Number(d.written ?? 0);
                 const failedCount = Number(d.failed ?? 0);
+                applyFlushResultToState(d);
                 setMessage(
                   `Retry complete: written=${writtenCount}, failed=${failedCount}${
                     d.reason ? ` (${String(d.reason)})` : firstErr ? ` (${firstErr})` : ""
                   }`,
                   failedCount > 0
                 );
-                reload();
+                await reload();
               })
             }
             className="inline-flex items-center gap-1 px-3 py-1.5 text-xs bg-amber-600 text-white rounded hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
@@ -290,7 +343,7 @@ export function AssignmentsTab({
                             String(j.error || `Failed to link user (HTTP ${res.status})`)
                           );
                         }
-                        reload();
+                        await reload();
                       });
                     }}
                     className="border border-slate-300 rounded px-2 py-1 text-xs disabled:opacity-50"
@@ -328,7 +381,7 @@ export function AssignmentsTab({
                             String(j.error || `Failed to update active flag (HTTP ${res.status})`)
                           );
                         }
-                        reload();
+                        await reload();
                       });
                     }}
                   />
@@ -480,7 +533,7 @@ export function AssignmentsTab({
                                     `Reassigned RFP to ${targetName} (written=${flush?.written ?? 0}).`
                                   );
                                 }
-                                reload();
+                                await reload();
                               });
                             }}
                             className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-800 text-white rounded text-[11px] disabled:opacity-50 cursor-pointer"
