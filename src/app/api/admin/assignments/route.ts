@@ -7,10 +7,12 @@ import { invalidateAssigneesCache } from "@/lib/sheets/resolveAssignee";
 import {
   ensureAssignmentDefaults,
   flushPendingAssignmentsToSheet,
+  getPublicBaseUrl,
   getTodayIstIso,
   isLocalhostBaseUrl,
   isSheetAssignWriteEnabled,
   reassignRfpAssignment,
+  rewriteWrittenAssignmentLinksInSheet,
   sanitizeSheetError,
 } from "@/lib/sheets/assign";
 
@@ -144,7 +146,7 @@ export async function GET(req: NextRequest) {
       nextAssigneeName,
       lastError: settings?.lastError ?? "",
       lastErrorAt: settings?.lastErrorAt?.toISOString() ?? null,
-      publicBaseUrlIsLocalhost: isLocalhostBaseUrl(),
+      publicBaseUrlIsLocalhost: isLocalhostBaseUrl(getPublicBaseUrl(req.nextUrl.origin)),
     },
     assignees: assignees.map((a) => ({
       ...a,
@@ -277,6 +279,7 @@ export async function PATCH(req: NextRequest) {
 const postSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("retry_failed") }),
   z.object({ action: z.literal("flush_pending") }),
+  z.object({ action: z.literal("rewrite_links"), onlyStale: z.boolean().optional() }),
   z.object({
     action: z.literal("reassign"),
     assignmentId: z.number().int().positive(),
@@ -309,6 +312,20 @@ export async function POST(req: NextRequest) {
   if (data.action === "flush_pending") {
     try {
       const res = await flushPendingAssignmentsToSheet({ includeFailed: false });
+      return NextResponse.json(res);
+    } catch (err) {
+      return NextResponse.json(
+        { error: sanitizeSheetError(err) },
+        { status: 500 }
+      );
+    }
+  }
+  if (data.action === "rewrite_links") {
+    try {
+      const res = await rewriteWrittenAssignmentLinksInSheet({
+        baseUrl: req.nextUrl.origin,
+        onlyStale: data.onlyStale ?? false,
+      });
       return NextResponse.json(res);
     } catch (err) {
       return NextResponse.json(

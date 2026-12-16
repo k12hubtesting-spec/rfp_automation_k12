@@ -22,7 +22,7 @@
 
 .app-sidebar-inner {
   width: 100%;
-  background-color: #0f172a;
+  background: linear-gradient(180deg, #090e1a 0%, #0f172a 55%, #090e1a 100%);
   color: #f1f5f9;
   display: flex;
   flex-direction: column;
@@ -40,17 +40,27 @@
   }
 
   .app-sidebar {
-    width: 16rem;
+    width: 16.25rem;
     flex-shrink: 0;
+    transition: width 200ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .app-sidebar[data-collapsed="true"] {
+    width: 4.75rem;
   }
 
   .app-sidebar-inner {
     position: fixed;
     top: 0;
     left: 0;
-    width: 16rem;
+    width: 16.25rem;
     height: 100vh;
     max-height: 100vh;
     z-index: 30;
+    transition: width 200ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .app-sidebar[data-collapsed="true"] .app-sidebar-inner {
+    width: 4.75rem;
   }
 }

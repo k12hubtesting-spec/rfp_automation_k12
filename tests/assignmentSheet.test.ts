@@ -9,6 +9,7 @@ import {
   SheetLayoutError,
   assignRfpChangeIfEligible,
   flushPendingAssignmentsToSheet,
+  rewriteWrittenAssignmentLinksInSheet,
 } from "@/lib/sheets/assign";
 import { AssignSheetAdapter } from "@/lib/sheets/assignAdapter";
 
@@ -290,7 +291,13 @@ vi.mock("@/db", () => {
               const school = found.schoolId ? mem.schools.get(found.schoolId) ?? null : null;
               return [{ change: found, school, rfp: null }];
             }
+            if (table.__name === "assignmentAssignees") {
+              return mem.assignees;
+            }
             if (table.__name === "rfpAssignments") {
+              if (params.includes("written")) {
+                return mem.assignments.filter((a) => !a.isTest && a.status === "written");
+              }
               const includeFailed = params.includes("failed");
               return mem.assignments
                 .filter((a) => !a.isTest && (a.status === "pending_write" || (includeFailed && a.status === "failed")))
@@ -406,6 +413,16 @@ function createMockSheetAdapter(initialTabs: Record<string, string[][]> = {}): {
             while (tabs[tab].length <= rowIdx0) tabs[tab].push([]);
             tabs[tab][rowIdx0] = item.values[i]!.map((c) => String(c));
           }
+          continue;
+        }
+        const mCell = a1.match(/^([A-F])(\d+)$/);
+        if (mCell) {
+          const colIdx0 = mCell[1]!.charCodeAt(0) - "A".charCodeAt(0);
+          const rowIdx0 = Number(mCell[2]) - 1;
+          if (!tabs[tab]) tabs[tab] = [];
+          while (tabs[tab].length <= rowIdx0) tabs[tab].push([]);
+          while (tabs[tab][rowIdx0]!.length <= colIdx0) tabs[tab][rowIdx0]!.push("");
+          tabs[tab][rowIdx0]![colIdx0] = String(item.values[0]?.[0] ?? "");
           continue;
         }
         const mF = a1.match(/^A(\d+):F(\d+)$/);
@@ -1256,5 +1273,118 @@ describe("Assignment Sheet Engine & Rules", () => {
     const flushOk = await flushPendingAssignmentsToSheet({ adapter: mockOk.adapter });
     expect(flushOk.written).toBe(1);
     expect(mem.settings.lastAssignedAssigneeId).toBe(2);
+  });
+
+  it("rewrites existing Sheet Column D links even when rows shifted under a header row", async () => {
+    mem.assignments.push({
+      id: 77,
+      canonicalIdentity: "sc:test:77",
+      rfpChangeId: 505,
+      rfpRowId: null,
+      schoolId: 10,
+      connectionId: 1,
+      assigneeId: 1,
+      assigneeName: "daksh",
+      tabName: "daksh",
+      assignedDateIst: "2026-12-16",
+      dateHeader: "Wednesday 12/16/2026",
+      schoolName: "Oakridge SD",
+      rfpNumber: "RFP-505",
+      rfpTitle: "Roofing Bid",
+      portalUrl: "http://localhost:3000/rfp/505",
+      assignmentKind: "initial",
+      sheetStatusText: "New",
+      status: "written",
+      sheetRowNumber: 2, // shifted on sheet down to row 4
+      sheetIndex: 1,
+      writeAttempts: 1,
+      lastError: "",
+      assignedAt: new Date(),
+      writtenAt: new Date(),
+      reassignedFromId: null,
+      isTest: false,
+    });
+
+    const mock = createMockSheetAdapter({
+      daksh: [
+        ["SR. NO.", "SCHOOL NAME", "RFP ID", "RFP MONITOR LINK", "RFP TITLE", "RFP STATUS"],
+        ["Wednesday 12/16/2026", "", "", "", "", ""],
+        ["1", "Legacy Row", "R-1", "https://adriel-variative-compositely.ngrok-free.dev/rfp/99", "Old Title", "New"],
+        ["2", "Oakridge SD", "RFP-505", "http://localhost:3000/rfp/505", "Roofing Bid", "New"],
+      ],
+      vansh: [],
+      priyansh: [],
+    });
+
+    const res = await rewriteWrittenAssignmentLinksInSheet({
+      baseUrl: "https://rfpautomationk12.vercel.app",
+      onlyStale: true,
+      adapter: mock.adapter,
+    });
+
+    expect(res.rewritten).toBe(2);
+    expect(mock.tabs.daksh[2]?.[3]).toBe("https://rfpautomationk12.vercel.app/rfp/99");
+    expect(mock.tabs.daksh[3]?.[3]).toBe("https://rfpautomationk12.vercel.app/rfp/505");
+    expect(mem.assignments[0]?.portalUrl).toBe("https://rfpautomationk12.vercel.app/rfp/505");
+    expect(mem.assignments[0]?.sheetRowNumber).toBe(4);
+  });
+
+  it("auto-fills new live APP_URL for newly written rows and auto-heals stale rows on flush", async () => {
+    const prevAppUrl = process.env.APP_URL;
+    const prevPublicUrl = process.env.PUBLIC_BASE_URL;
+    process.env.PUBLIC_BASE_URL = "http://localhost:3000";
+    process.env.APP_URL = "https://rfpautomationk12.vercel.app";
+
+    try {
+      mem.assignments.push({
+        id: 88,
+        canonicalIdentity: "sc:test:88",
+        rfpChangeId: 601,
+        rfpRowId: null,
+        schoolId: 10,
+        connectionId: 1,
+        assigneeId: 1,
+        assigneeName: "daksh",
+        tabName: "daksh",
+        assignedDateIst: "2026-12-16",
+        dateHeader: "Wednesday 12/16/2026",
+        schoolName: "New Live District",
+        rfpNumber: "RFP-601",
+        rfpTitle: "Live Solar Project",
+        portalUrl: "https://old-ngrok.ngrok-free.dev/rfp/601",
+        assignmentKind: "initial",
+        sheetStatusText: "New",
+        status: "pending_write",
+        sheetRowNumber: null,
+        sheetIndex: null,
+        writeAttempts: 0,
+        lastError: "",
+        assignedAt: new Date(),
+        writtenAt: null,
+        reassignedFromId: null,
+        isTest: false,
+      });
+
+      const mock = createMockSheetAdapter({
+        daksh: [
+          ["SR. NO.", "SCHOOL NAME", "RFP ID", "RFP MONITOR LINK", "RFP TITLE", "RFP STATUS"],
+          ["Wednesday 12/16/2026", "", "", "", "", ""],
+          ["1", "Prior District", "R-1", "http://localhost:3000/rfp/111", "Prior Bid", "New"],
+        ],
+        vansh: [],
+        priyansh: [],
+      });
+
+      const flushRes = await flushPendingAssignmentsToSheet({ adapter: mock.adapter });
+      expect(flushRes.written).toBe(1);
+      expect(mock.tabs.daksh[2]?.[3]).toBe("https://rfpautomationk12.vercel.app/rfp/111");
+      expect(mock.tabs.daksh[3]?.[3]).toBe("https://rfpautomationk12.vercel.app/rfp/601");
+      expect(mem.assignments[0]?.portalUrl).toBe("https://rfpautomationk12.vercel.app/rfp/601");
+    } finally {
+      if (prevAppUrl === undefined) delete process.env.APP_URL;
+      else process.env.APP_URL = prevAppUrl;
+      if (prevPublicUrl === undefined) delete process.env.PUBLIC_BASE_URL;
+      else process.env.PUBLIC_BASE_URL = prevPublicUrl;
+    }
   });
 });

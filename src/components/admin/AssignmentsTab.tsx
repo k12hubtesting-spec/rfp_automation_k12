@@ -80,8 +80,7 @@ export function AssignmentsTab({
     <div className="space-y-4">
       {assignmentsData.settings.publicBaseUrlIsLocalhost && (
         <div className="p-3 bg-amber-50 border border-amber-300 rounded-md text-xs text-amber-900">
-          <strong>Warning:</strong> PUBLIC_BASE_URL is currently localhost. Sheet links in column D will not open for teammates outside this machine. Set PUBLIC_BASE_URL and run{" "}
-          <code className="font-mono">npm run sheets:rewrite-links</code>.
+          <strong>Warning:</strong> PUBLIC_BASE_URL is currently localhost. Sheet links in column D will not open for teammates outside this machine. Set PUBLIC_BASE_URL or click <strong>Update Sheet Links</strong> from your live production URL.
         </div>
       )}
 
@@ -220,6 +219,34 @@ export function AssignmentsTab({
           >
             {isActionBusy("assign_reset_order") && <Loader2 className="w-3 h-3 animate-spin" />}
             {isActionBusy("assign_reset_order") ? "Resetting..." : "Reset Order"}
+          </button>
+          <button
+            type="button"
+            disabled={isActionBusy("assign_rewrite_links")}
+            onClick={() =>
+              void runAction("assign_rewrite_links", async () => {
+                const res = await fetch("/api/admin/assignments", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ action: "rewrite_links", onlyStale: false }),
+                });
+                const d = await readApiJson(res);
+                if (!res.ok) {
+                  throw new Error(
+                    String(d.error || `Update sheet links failed (HTTP ${res.status})`)
+                  );
+                }
+                const rewritten = Number(d.rewritten ?? 0);
+                setMessage(
+                  `Updated ${rewritten} Sheet Column D link(s) to ${String(d.baseUrl || "current app URL")}.`
+                );
+                await reload();
+              })
+            }
+            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs border border-slate-300 rounded bg-white hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+          >
+            {isActionBusy("assign_rewrite_links") && <Loader2 className="w-3 h-3 animate-spin" />}
+            {isActionBusy("assign_rewrite_links") ? "Updating Links..." : "Update Sheet Links"}
           </button>
           <button
             type="button"

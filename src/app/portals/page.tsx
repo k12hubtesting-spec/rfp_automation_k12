@@ -20,7 +20,7 @@ interface SchoolRow {
   latestChangeAt: string | null;
 }
 
-export default function SchoolsPage() {
+export default function TrackedPortalsPage() {
   const [items, setItems] = useState<SchoolRow[]>([]);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
@@ -59,10 +59,10 @@ export default function SchoolsPage() {
   return (
     <AppShell>
       <div className="space-y-4">
-        {loading && <LoadingSpinner fullScreen label="Loading schools..." />}
+        {loading && <LoadingSpinner fullScreen label="Loading tracked portals..." />}
 
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Tracked Schools</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Tracked Portals</h1>
           <p className="text-xs text-slate-500 mt-0.5">
             Monitor procurement portal status, content state, and detected solicitations per school.
           </p>
@@ -105,7 +105,7 @@ export default function SchoolsPage() {
             <table className="w-full text-sm text-left">
               <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-600">
                 <tr>
-                  <th className="px-4 py-3">School</th>
+                  <th className="px-4 py-3">Portal / School</th>
                   <th className="px-4 py-3">Content State</th>
                   <th className="px-4 py-3">Changes</th>
                   <th className="px-4 py-3">RFPs</th>
@@ -117,7 +117,7 @@ export default function SchoolsPage() {
                 {items.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="px-4 py-10 text-center text-slate-500">
-                      {loading ? "Loading schools..." : "No schools found."}
+                      {loading ? "Loading portals..." : "No tracked portals found."}
                     </td>
                   </tr>
                 ) : (
@@ -125,7 +125,7 @@ export default function SchoolsPage() {
                     <tr key={s.id} className="hover:bg-slate-50">
                       <td className="px-4 py-3">
                         <Link
-                          href={`/schools/${s.id}`}
+                          href={`/portals/${s.id}`}
                           className="font-medium text-sky-700 hover:underline"
                         >
                           {s.name}
@@ -185,7 +185,7 @@ export default function SchoolsPage() {
             totalPages={totalPages}
             total={total}
             onPageChange={setPage}
-            itemLabel="schools"
+            itemLabel="portals"
           />
         </div>
       </div>

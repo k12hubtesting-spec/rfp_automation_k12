@@ -27,7 +27,7 @@ import {
 } from "@/components/admin/types";
 import { useAppSelector } from "@/store/hooks";
 
-export default function AdminStatusPage() {
+export default function SettingsAndJobsPage() {
   const toast = useToast();
   const user = useAppSelector((s) => s.user);
   const isAdmin = user.role === "admin";
@@ -68,15 +68,15 @@ export default function AdminStatusPage() {
         /(?:\b(?:failed|errors?)\s*[:=]\s*0\b|\b0\s+(?:errors?|failed)\b)/gi,
         ""
       );
-      const isError =
+      const hasFailureText =
         forceError === true
           ? true
           : forceError === false
             ? false
             : /fail|error|unauthorized|invalid|blocked|missing|unreadable|denied|permission/i.test(
-              sanitizedForCheck
-            );
-      if (isError) {
+                sanitizedForCheck
+              );
+      if (hasFailureText) {
         toast.error(preview);
       } else {
         toast.success(preview);
@@ -222,7 +222,7 @@ export default function AdminStatusPage() {
           }
         }
       } catch (err) {
-        setMessage(err instanceof Error ? err.message : "Failed to load workspace tab", true);
+        setMessage(err instanceof Error ? err.message : "Failed to load settings tab", true);
       } finally {
         if (silent) {
           setRefreshingTab(false);
@@ -261,12 +261,12 @@ export default function AdminStatusPage() {
     <AppShell>
       <div className="space-y-5">
         {(!user.loaded || tabLoading) && (
-          <LoadingSpinner fullScreen label="Loading workspace..." />
+          <LoadingSpinner fullScreen label="Loading settings & jobs..." />
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">Admin Console</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">Settings &amp; Jobs</h1>
             <p className="text-xs text-slate-500 mt-0.5">
               Manage PageCrawl connections, integrated sources, sync jobs, assignments, and access control.
             </p>
@@ -276,10 +276,11 @@ export default function AdminStatusPage() {
               <button
                 key={t}
                 onClick={() => setTab(t)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-lg capitalize cursor-pointer transition-colors ${tab === t
-                  ? "bg-sky-600 text-white shadow-xs"
-                  : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
-                  }`}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg capitalize cursor-pointer transition-colors ${
+                  tab === t
+                    ? "bg-sky-600 text-white shadow-xs"
+                    : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
+                }`}
               >
                 {t}
               </button>
@@ -336,9 +337,8 @@ export default function AdminStatusPage() {
 
         {tab === "jobs" && jobs && (
           <JobsTab jobs={jobs} queueStatus={queueStatus} {...actionHelpers} />
-        )
-        }
-      </div >
-    </AppShell >
+        )}
+      </div>
+    </AppShell>
   );
 }

@@ -192,7 +192,7 @@ export function DuplicatesTab({
                     <div className="flex flex-wrap items-center gap-2">
                       {schoolLinkId ? (
                         <Link
-                          href={`/schools/${schoolLinkId}`}
+                          href={`/portals/${schoolLinkId}`}
                           onClick={(e) => e.stopPropagation()}
                           className="text-sm font-medium text-slate-900 hover:text-sky-700 hover:underline"
                         >

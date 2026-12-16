@@ -1,10 +1,10 @@
 import { AppShell } from "@/components/AppShell";
 import { ChangesDashboard } from "@/components/ChangesDashboard";
 
-export default function NeedsReviewPage() {
+export default function ReviewQueuePage() {
   return (
     <AppShell>
-      <ChangesDashboard defaultNeedsReview title="Needs Review" />
+      <ChangesDashboard defaultNeedsReview title="Review Queue" />
     </AppShell>
   );
 }

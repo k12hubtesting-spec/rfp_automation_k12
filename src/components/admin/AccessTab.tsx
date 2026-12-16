@@ -86,7 +86,7 @@ export function AccessTab({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
           <label className="space-y-1">
             <span className="font-medium text-slate-700 block">
-              Blocked Pages (comma-separated, e.g. /needs-review, /errors)
+              Blocked Pages (comma-separated, e.g. /review-queue, /crawl-errors)
             </span>
             <input
               type="text"

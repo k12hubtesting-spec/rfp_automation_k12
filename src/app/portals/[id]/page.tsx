@@ -49,7 +49,7 @@ interface SchoolDetailData {
   listingsPagination?: { page: number; limit: number; total: number; totalPages: number };
 }
 
-export default function SchoolDetailPage() {
+export default function PortalDetailPage() {
   const params = useParams<{ id: string }>();
   const [data, setData] = useState<SchoolDetailData | null>(null);
   const [changesPage, setChangesPage] = useState(1);
@@ -72,11 +72,11 @@ export default function SchoolDetailPage() {
   return (
     <AppShell>
       <div className="space-y-4">
-        <Link href="/schools" className="inline-flex items-center gap-1.5 text-sm text-sky-600 hover:underline">
-          <ArrowLeft className="w-4 h-4" /> Back to Schools
+        <Link href="/portals" className="inline-flex items-center gap-1.5 text-sm text-sky-600 hover:underline">
+          <ArrowLeft className="w-4 h-4" /> Back to Tracked Portals
         </Link>
 
-        {loading && <LoadingSpinner fullScreen label="Loading school details..." />}
+        {loading && <LoadingSpinner fullScreen label="Loading portal details..." />}
         {error && <div className="p-4 bg-red-50 text-red-700 rounded-xl border border-red-200 text-sm">{error}</div>}
 
         {data && (
@@ -90,7 +90,7 @@ export default function SchoolDetailPage() {
                   rel="noreferrer"
                   className="inline-flex items-center gap-1 text-sky-600 hover:underline"
                 >
-                  School Page <ExternalLink className="w-3.5 h-3.5" />
+                  Portal Page <ExternalLink className="w-3.5 h-3.5" />
                 </a>
                 {data.school.pagecrawlLink && (
                   <a
@@ -111,7 +111,7 @@ export default function SchoolDetailPage() {
               </div>
               {!data.currentListings || data.currentListings.length === 0 ? (
                 <div className="p-6 text-sm text-slate-500 text-center">
-                  No current listings extracted for this school yet.
+                  No current listings extracted for this portal yet.
                 </div>
               ) : (
                 <div className="divide-y divide-slate-200">
@@ -195,7 +195,7 @@ export default function SchoolDetailPage() {
               </div>
               {data.changes.length === 0 ? (
                 <div className="p-6 text-sm text-slate-500 text-center">
-                  No RFP changes recorded for this school yet.
+                  No RFP changes recorded for this portal yet.
                 </div>
               ) : (
                 <div className="divide-y divide-slate-200">

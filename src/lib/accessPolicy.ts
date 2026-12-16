@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
+import { matchesBlockedPagePattern } from "@/lib/routeAliases";
 
 export interface AccessPolicyData {
   teamWideAccess: boolean;
@@ -61,7 +62,7 @@ export async function getAccessPolicy(): Promise<AccessPolicyData> {
 
 export function isPageBlocked(pathname: string, policy: AccessPolicyData, effectiveRole: "admin" | "member"): boolean {
   if (effectiveRole !== "member" || policy.blockedPages.length === 0) return false;
-  return policy.blockedPages.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  return matchesBlockedPagePattern(pathname, policy.blockedPages);
 }
 
 export function isApiBlocked(pathname: string, policy: AccessPolicyData, effectiveRole: "admin" | "member"): boolean {

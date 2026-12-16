@@ -182,33 +182,33 @@ export function FilteredReportsClient() {
     [setMessage]
   );
 
-    const loadDuplicates = useCallback(async (opts?: { silent?: boolean; page?: number }) => {
-      const targetPage = opts?.page ?? duplicatesPage;
-      if (!opts?.silent) setDuplicatesLoading(true);
-      setDuplicatesError("");
-      try {
-        const res = await fetch(`/api/admin/duplicates?page=${targetPage}&limit=25`, {
-          cache: "no-store",
-        });
-        const data = await readApiJson(res);
-        if (!res.ok) {
-          const msg = String(data.error ?? `Failed to load possible duplicates (HTTP ${res.status})`);
-          setDuplicatesError(msg);
-          toast.error(msg);
-          return;
-        }
-        setDuplicates((data.items as DuplicatePairRow[]) ?? []);
-        setDuplicatesTotal(Number(data.total ?? 0));
-        setDuplicatesPage(Number(data.page ?? targetPage));
-        setDuplicatesTotalPages(Number(data.totalPages ?? 1));
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : "Failed to load possible duplicates";
+  const loadDuplicates = useCallback(async (opts?: { silent?: boolean; page?: number }) => {
+    const targetPage = opts?.page ?? duplicatesPage;
+    if (!opts?.silent) setDuplicatesLoading(true);
+    setDuplicatesError("");
+    try {
+      const res = await fetch(`/api/admin/duplicates?page=${targetPage}&limit=25`, {
+        cache: "no-store",
+      });
+      const data = await readApiJson(res);
+      if (!res.ok) {
+        const msg = String(data.error ?? `Failed to load possible duplicates (HTTP ${res.status})`);
         setDuplicatesError(msg);
         toast.error(msg);
-      } finally {
-        setDuplicatesLoaded(true);
-        if (!opts?.silent) setDuplicatesLoading(false);
+        return;
       }
+      setDuplicates((data.items as DuplicatePairRow[]) ?? []);
+      setDuplicatesTotal(Number(data.total ?? 0));
+      setDuplicatesPage(Number(data.page ?? targetPage));
+      setDuplicatesTotalPages(Number(data.totalPages ?? 1));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to load possible duplicates";
+      setDuplicatesError(msg);
+      toast.error(msg);
+    } finally {
+      setDuplicatesLoaded(true);
+      if (!opts?.silent) setDuplicatesLoading(false);
+    }
   }, [toast, duplicatesPage]);
 
   const loadHiddenItems = useCallback(
@@ -550,7 +550,7 @@ export function FilteredReportsClient() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
             <FilterX className="w-6 h-6 text-slate-600" />
-            Filtered &amp; Webhook Reports
+            Filtered &amp; Hidden
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
             Inspect filtered checks, possible duplicate RFP pairs, and hidden items in one place.
@@ -932,7 +932,7 @@ export function FilteredReportsClient() {
                             )}
                             {item.schoolId ? (
                               <Link
-                                href={`/schools/${item.schoolId}`}
+                                href={`/portals/${item.schoolId}`}
                                 onClick={(e) => e.stopPropagation()}
                                 className="text-sm font-medium text-slate-900 hover:text-sky-700 hover:underline"
                               >

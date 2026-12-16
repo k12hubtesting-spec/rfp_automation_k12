@@ -30,7 +30,19 @@ describe("Access Policy & Block List Enforcement", () => {
     };
 
     expect(isPageBlocked("/needs-review", policy, "member")).toBe(true);
+    expect(isPageBlocked("/review-queue", policy, "member")).toBe(true);
     expect(isPageBlocked("/needs-review", policy, "admin")).toBe(false);
+    expect(isPageBlocked("/review-queue", policy, "admin")).toBe(false);
+
+    const newRoutePolicy: AccessPolicyData = {
+      ...policy,
+      blockedPages: ["/crawl-errors", "/portals"],
+    };
+    expect(isPageBlocked("/crawl-errors", newRoutePolicy, "member")).toBe(true);
+    expect(isPageBlocked("/portal-health", newRoutePolicy, "member")).toBe(true);
+    expect(isPageBlocked("/errors", newRoutePolicy, "member")).toBe(true);
+    expect(isPageBlocked("/portals/12", newRoutePolicy, "member")).toBe(true);
+    expect(isPageBlocked("/schools/12", newRoutePolicy, "member")).toBe(true);
 
     expect(isApiBlocked("/api/admin/hidden", policy, "member")).toBe(true);
     expect(isApiBlocked("/api/admin/hidden", policy, "admin")).toBe(false);

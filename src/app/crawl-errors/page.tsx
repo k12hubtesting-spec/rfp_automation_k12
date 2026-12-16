@@ -27,7 +27,7 @@ function formatStatusLabel(status: string): string {
   return status.replace(/_/g, " ");
 }
 
-export default function ErrorsPage() {
+export default function CrawlErrorsPage() {
   const [items, setItems] = useState<ErrorRow[]>([]);
   const [statusCounts, setStatusCounts] = useState<StatusCount[]>([]);
   const [total, setTotal] = useState(0);
@@ -68,15 +68,15 @@ export default function ErrorsPage() {
   return (
     <AppShell>
       <div className="space-y-4">
-        {loading && <LoadingSpinner fullScreen label="Loading pages needing attention..." />}
+        {loading && <LoadingSpinner fullScreen label="Loading crawl errors..." />}
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-              Pages Needing Attention ({total})
+              Crawl Errors ({total})
             </h1>
             <p className="text-xs text-slate-500 mt-0.5">
-              Tracked portals currently showing unreadable, stale, or missing content.
+              School &amp; agency websites with crawl errors, unreadable pages, or stale content.
             </p>
           </div>
         </div>
@@ -118,7 +118,7 @@ export default function ErrorsPage() {
             <table className="w-full text-sm text-left">
               <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-600">
                 <tr>
-                  <th className="px-4 py-3">School</th>
+                  <th className="px-4 py-3">School / Agency Site</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3">Error</th>
                   <th className="px-4 py-3">First Seen</th>
@@ -130,7 +130,7 @@ export default function ErrorsPage() {
                 {items.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="px-4 py-10 text-center text-slate-500">
-                      {loading ? "Loading..." : "No page errors recorded."}
+                      {loading ? "Loading..." : "No crawl errors recorded."}
                     </td>
                   </tr>
                 ) : (

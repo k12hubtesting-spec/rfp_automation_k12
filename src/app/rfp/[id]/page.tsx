@@ -78,26 +78,26 @@ export default async function RfpDetailPage({
   const [updateHistory, assigneeName, memberAssigneeInfo] = await Promise.all([
     change.rfpRowId
       ? db
-          .select({
-            id: schema.rfpChanges.id,
-            detectedAt: schema.rfpChanges.detectedAt,
-            changeType: schema.rfpChanges.changeType,
-            oldValue: schema.rfpChanges.oldValue,
-            newValue: schema.rfpChanges.newValue,
-            dueDate: schema.rfpChanges.dueDate,
-            summary: schema.rfpChanges.summary,
-            sourceNotice: schema.rfpChanges.sourceNotice,
-          })
-          .from(schema.rfpChanges)
-          .where(eq(schema.rfpChanges.rfpRowId, change.rfpRowId))
-          .orderBy(asc(schema.rfpChanges.detectedAt), asc(schema.rfpChanges.id))
+        .select({
+          id: schema.rfpChanges.id,
+          detectedAt: schema.rfpChanges.detectedAt,
+          changeType: schema.rfpChanges.changeType,
+          oldValue: schema.rfpChanges.oldValue,
+          newValue: schema.rfpChanges.newValue,
+          dueDate: schema.rfpChanges.dueDate,
+          summary: schema.rfpChanges.summary,
+          sourceNotice: schema.rfpChanges.sourceNotice,
+        })
+        .from(schema.rfpChanges)
+        .where(eq(schema.rfpChanges.rfpRowId, change.rfpRowId))
+        .orderBy(asc(schema.rfpChanges.detectedAt), asc(schema.rfpChanges.id))
       : Promise.resolve([]),
     lookupAssigneeNameForChange(change.id, change.rfpRowId),
     role === "member" && !change.needsReview
       ? lookupUserAssigneeName({
-          userId,
-          email: rawUser?.email ?? "",
-        })
+        userId,
+        email: rawUser?.email ?? "",
+      })
       : Promise.resolve(null),
   ]);
   if (role === "member" && !change.needsReview && memberAssigneeInfo) {
@@ -156,7 +156,7 @@ export default async function RfpDetailPage({
     <AppShell>
       <div className="max-w-5xl mx-auto space-y-4 pb-12">
         <Link href="/" className="inline-flex items-center gap-1.5 text-sm font-medium text-sky-600 hover:underline">
-          <ArrowLeft className="w-4 h-4" /> Back to Dashboard
+          <ArrowLeft className="w-4 h-4" /> Back to Live RFPs
         </Link>
 
         <div className="bg-white border border-slate-200/90 rounded-2xl shadow-xs overflow-hidden flex flex-col">

@@ -6,6 +6,7 @@ import { Sidebar } from "./Sidebar";
 import { MainContent } from "./MainContent";
 import { PasswordInput } from "./PasswordInput";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
+import { matchesBlockedPagePattern } from "@/lib/routeAliases";
 import {
   fetchCurrentUser,
   formatUserDisplay,
@@ -36,8 +37,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { fullName, displayEmail, displayName, initials } = formatUserDisplay(user);
 
   const isCurrentPageBlocked =
-    user.effectiveRole === "member" &&
-    user.blockedPages.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+    user.effectiveRole === "member" && matchesBlockedPagePattern(pathname, user.blockedPages);
 
   return (
     <div className="app-shell min-h-screen flex flex-col md:flex-row bg-slate-50">

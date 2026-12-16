@@ -38,7 +38,12 @@ export default auth((req) => {
     pathname === "/api/admin/duplicates" ||
     pathname.startsWith("/api/admin/duplicates/");
 
-  if ((pathname.startsWith("/admin") || pathname.startsWith("/api/admin")) && !isSharedFilteredApi) {
+  if (
+    (pathname.startsWith("/admin") ||
+      pathname.startsWith("/settings") ||
+      pathname.startsWith("/api/admin")) &&
+    !isSharedFilteredApi
+  ) {
     if (role !== "admin") {
       if (pathname.startsWith("/api/")) {
         return NextResponse.json({ error: "Forbidden" }, { status: 403 });
