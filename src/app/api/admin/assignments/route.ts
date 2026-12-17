@@ -39,7 +39,8 @@ export async function GET(req: NextRequest) {
   const weekAgoIst = getIstDaysAgoIso(6);
   const visibleAssignmentCond = and(
     eq(schema.rfpAssignments.isTest, false),
-    ne(schema.rfpAssignments.status, "withdrawn")
+    ne(schema.rfpAssignments.status, "withdrawn"),
+    ne(schema.rfpAssignments.status, "web_only")
   );
 
   const [
@@ -94,7 +95,7 @@ export async function GET(req: NextRequest) {
         weekCount: sql<number>`count(*) FILTER (WHERE ${schema.rfpAssignments.assignedDateIst} >= ${weekAgoIst})::int`,
       })
       .from(schema.rfpAssignments)
-      .where(eq(schema.rfpAssignments.isTest, false))
+      .where(and(eq(schema.rfpAssignments.isTest, false), ne(schema.rfpAssignments.status, "web_only")))
       .groupBy(schema.rfpAssignments.assigneeId, schema.rfpAssignments.status),
     isSheetAssignWriteEnabled(),
   ]);

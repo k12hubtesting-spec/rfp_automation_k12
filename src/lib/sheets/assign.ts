@@ -13,6 +13,13 @@ import { loadGoogleServiceAccountCredentials } from "./credentials";
 
 const manualClaimAssignmentIds = new Set<number>();
 let lastAutoStaleRewriteHost = "";
+let lastManualReviewBacklogCheckAt = 0;
+
+export function resetAssignmentRuntimeStateForTests(): void {
+  manualClaimAssignmentIds.clear();
+  lastAutoStaleRewriteHost = "";
+  lastManualReviewBacklogCheckAt = 0;
+}
 
 export class SheetLayoutError extends Error {
   constructor(message: string) {
@@ -397,12 +404,18 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
 
   const { change, school, rfp } = row;
   if (school?.isTest) return { assigned: false, reason: "test_data" };
-  const isNew = change.changeType === "new_rfp";
+  const isManualReview = Boolean(change.needsReview);
+  if (isManualReview && ["not_relevant", "filtered_noise"].includes(change.changeType)) {
+    return { assigned: false, reason: `not_assignable_type:${change.changeType}` };
+  }
+  const isNew = !isManualReview && change.changeType === "new_rfp";
   // Do not create separate Sheet entries for documents_added; attach docs on the RFP while
   // still notifying the assignee on real updates like due_date_changed or addendum.
-  const isUpdate = isShownUpdateType(change.changeType) && change.changeType !== "documents_added";
-  if (!isNew && !isUpdate) return { assigned: false, reason: `not_assignable_type:${change.changeType}` };
-  if (change.needsReview) return { assigned: false, reason: "needs_review" };
+  const isUpdate =
+    !isManualReview && isShownUpdateType(change.changeType) && change.changeType !== "documents_added";
+  if (!isManualReview && !isNew && !isUpdate) {
+    return { assigned: false, reason: `not_assignable_type:${change.changeType}` };
+  }
 
   if (
     rfp?.status &&
@@ -419,22 +432,30 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
     return { assigned: false, reason: `past_due:${parsedDue}` };
   }
 
-  const sheetStatusText = formatAssignmentSheetStatus({
-    changeType: change.changeType,
-    oldValue: change.oldValue,
-    newValue: change.newValue,
-    dueDate: change.dueDate,
-  });
+  const sheetStatusText = isManualReview
+    ? "Manual Review"
+    : formatAssignmentSheetStatus({
+        changeType: change.changeType,
+        oldValue: change.oldValue,
+        newValue: change.newValue,
+        dueDate: change.dueDate,
+      });
 
   const schoolName = school?.name ?? (change.agencyName || "Unknown School");
-  const canonicalIdentity = computeAssignmentCanonicalIdentity({
-    rfpCanonicalKey: rfp?.canonicalKey,
-    agencyId: change.agencyId ?? rfp?.agencyId ?? school?.agencyId ?? null,
-    schoolName,
-    rfpNumber: change.rfpId,
-    rfpTitle: change.rfpTitle,
-    dueDate: change.dueDate,
-  });
+  const hasIdentifyingRfpFields = Boolean(
+    rfp?.canonicalKey?.trim() || change.rfpId?.trim() || change.rfpTitle?.trim()
+  );
+  const canonicalIdentity =
+    isManualReview && !hasIdentifyingRfpFields
+      ? `manual-review:${change.id}`
+      : computeAssignmentCanonicalIdentity({
+          rfpCanonicalKey: rfp?.canonicalKey,
+          agencyId: change.agencyId ?? rfp?.agencyId ?? school?.agencyId ?? null,
+          schoolName,
+          rfpNumber: change.rfpId,
+          rfpTitle: change.rfpTitle,
+          dueDate: change.dueDate,
+        });
 
   const { dateKeyIst, headerText } = formatIstSheetDateHeader(now);
   const portalUrl = buildRfpPortalUrl(change.id);
@@ -465,6 +486,56 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
       )
       .limit(1);
 
+    const activeAssignees = await tx
+      .select()
+      .from(schema.assignmentAssignees)
+      .where(eq(schema.assignmentAssignees.isActive, true))
+      .orderBy(asc(schema.assignmentAssignees.sortOrder), asc(schema.assignmentAssignees.id));
+
+    const preferred = input.preferredUserId
+      ? activeAssignees.find((a) => a.userId === input.preferredUserId)
+      : undefined;
+
+    if (
+      !isManualReview &&
+      existingForChange &&
+      existingForChange.status === "web_only" &&
+      activeAssignees.length > 0
+    ) {
+      const targetAssignee =
+        preferred ??
+        activeAssignees.find((a) => a.id === existingForChange.assigneeId) ??
+        activeAssignees[0]!;
+      const [promoted] = await tx
+        .update(schema.rfpAssignments)
+        .set({
+          canonicalIdentity,
+          assigneeId: targetAssignee.id,
+          assigneeName: targetAssignee.name,
+          tabName: targetAssignee.tabName,
+          assignedDateIst: dateKeyIst,
+          dateHeader: headerText,
+          schoolName,
+          rfpNumber: change.rfpId || "",
+          rfpTitle: change.rfpTitle || change.summary || "",
+          portalUrl,
+          assignmentKind: isNew ? "initial" : "update",
+          sheetStatusText,
+          status: "pending_write",
+          assignedAt: now,
+        })
+        .where(eq(schema.rfpAssignments.id, existingForChange.id))
+        .returning();
+
+      if (!promoted) {
+        return { assigned: false, reason: "promotion_failed" };
+      }
+      if (preferred || row.change.adminCorrected) {
+        manualClaimAssignmentIds.add(promoted.id);
+      }
+      return { assigned: true, assignment: promoted };
+    }
+
     if (existingForChange && !(input.preferredUserId && existingForChange.status === "withdrawn" && isNew)) {
       return { assigned: false, reason: "already_assigned", assignment: existingForChange };
     }
@@ -480,7 +551,50 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
       )
       .limit(1);
 
-    if (existing && !(input.preferredUserId && existing.status === "withdrawn" && isNew)) {
+    if (isManualReview && existing && existing.status !== "withdrawn") {
+      if (activeAssignees.length === 0) {
+        return { assigned: false, reason: "no_active_assignees" };
+      }
+      const existingOwner =
+        activeAssignees.find((a) => a.id === existing.assigneeId) ?? activeAssignees[0]!;
+      const [insertedReview] = await tx
+        .insert(schema.rfpAssignments)
+        .values({
+          canonicalIdentity,
+          rfpChangeId: change.id,
+          rfpRowId: change.rfpRowId,
+          schoolId: change.schoolId,
+          connectionId: change.connectionId,
+          assigneeId: existingOwner.id,
+          assigneeName: existingOwner.name,
+          tabName: existingOwner.tabName,
+          assignedDateIst: dateKeyIst,
+          dateHeader: headerText,
+          schoolName,
+          rfpNumber: change.rfpId || "",
+          rfpTitle: change.rfpTitle || change.summary || "",
+          portalUrl,
+          assignmentKind: "manual_review",
+          sheetStatusText,
+          status: "web_only",
+          assignedAt: now,
+          isTest: false,
+        })
+        .onConflictDoNothing()
+        .returning();
+
+      if (!insertedReview) {
+        return { assigned: false, reason: "already_assigned_conflict" };
+      }
+      return { assigned: true, assignment: insertedReview };
+    }
+
+    if (
+      !isManualReview &&
+      existing &&
+      existing.status !== "web_only" &&
+      !(input.preferredUserId && existing.status === "withdrawn" && isNew)
+    ) {
       if (isNew) {
         return { assigned: false, reason: "already_assigned", assignment: existing };
       }
@@ -520,55 +634,70 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
       return { assigned: true, assignment: insertedUpdate[0] };
     }
 
-    if (respectStartFrom && settings?.startFrom && change.detectedAt < settings.startFrom) {
+    if (!isManualReview && respectStartFrom && settings?.startFrom && change.detectedAt < settings.startFrom) {
       return { assigned: false, reason: "before_start_from" };
     }
-
-    const activeAssignees = await tx
-      .select()
-      .from(schema.assignmentAssignees)
-      .where(eq(schema.assignmentAssignees.isActive, true))
-      .orderBy(asc(schema.assignmentAssignees.sortOrder), asc(schema.assignmentAssignees.id));
 
     if (activeAssignees.length === 0) {
       return { assigned: false, reason: "no_active_assignees" };
     }
 
-    const preferred = input.preferredUserId
-      ? activeAssignees.find((a) => a.userId === input.preferredUserId)
-      : undefined;
-
     let nextIndex = 0;
     if (!preferred) {
-      let cursorAssigneeId: number | null = settings?.lastAssignedAssigneeId ?? null;
-      const pendingAutoRows = await tx
-        .select({
-          id: schema.rfpAssignments.id,
-          assigneeId: schema.rfpAssignments.assigneeId,
-        })
-        .from(schema.rfpAssignments)
-        .where(
-          and(
-            eq(schema.rfpAssignments.status, "pending_write"),
-            eq(schema.rfpAssignments.assignmentKind, "initial"),
-            eq(schema.rfpAssignments.isTest, false),
-            isNull(schema.rfpAssignments.reassignedFromId)
+      if (isManualReview) {
+        // Independent round-robin for web-only Manual Review so sheet rotation stays balanced
+        const [latestManualReview] = await tx
+          .select({
+            id: schema.rfpAssignments.id,
+            assigneeId: schema.rfpAssignments.assigneeId,
+          })
+          .from(schema.rfpAssignments)
+          .where(
+            and(
+              eq(schema.rfpAssignments.assignmentKind, "manual_review"),
+              eq(schema.rfpAssignments.isTest, false),
+              isNull(schema.rfpAssignments.reassignedFromId)
+            )
           )
-        )
-        .orderBy(desc(schema.rfpAssignments.assignedAt), desc(schema.rfpAssignments.id));
+          .orderBy(desc(schema.rfpAssignments.assignedAt), desc(schema.rfpAssignments.id))
+          .limit(1);
+        const lastIdx = latestManualReview?.assigneeId
+          ? activeAssignees.findIndex((a) => a.id === latestManualReview.assigneeId)
+          : -1;
+        if (lastIdx >= 0) {
+          nextIndex = (lastIdx + 1) % activeAssignees.length;
+        }
+      } else {
+        let cursorAssigneeId: number | null = settings?.lastAssignedAssigneeId ?? null;
+        const pendingAutoRows = await tx
+          .select({
+            id: schema.rfpAssignments.id,
+            assigneeId: schema.rfpAssignments.assigneeId,
+          })
+          .from(schema.rfpAssignments)
+          .where(
+            and(
+              eq(schema.rfpAssignments.status, "pending_write"),
+              eq(schema.rfpAssignments.assignmentKind, "initial"),
+              eq(schema.rfpAssignments.isTest, false),
+              isNull(schema.rfpAssignments.reassignedFromId)
+            )
+          )
+          .orderBy(desc(schema.rfpAssignments.assignedAt), desc(schema.rfpAssignments.id));
 
-      const latestQueuedAuto = pendingAutoRows.find(
-        (r) => !manualClaimAssignmentIds.has(r.id)
-      );
-      if (latestQueuedAuto) {
-        cursorAssigneeId = latestQueuedAuto.assigneeId;
-      }
+        const latestQueuedAuto = pendingAutoRows.find(
+          (r) => !manualClaimAssignmentIds.has(r.id)
+        );
+        if (latestQueuedAuto) {
+          cursorAssigneeId = latestQueuedAuto.assigneeId;
+        }
 
-      const lastIdx = cursorAssigneeId
-        ? activeAssignees.findIndex((a) => a.id === cursorAssigneeId)
-        : -1;
-      if (lastIdx >= 0) {
-        nextIndex = (lastIdx + 1) % activeAssignees.length;
+        const lastIdx = cursorAssigneeId
+          ? activeAssignees.findIndex((a) => a.id === cursorAssigneeId)
+          : -1;
+        if (lastIdx >= 0) {
+          nextIndex = (lastIdx + 1) % activeAssignees.length;
+        }
       }
     }
     const chosen = preferred ?? activeAssignees[nextIndex]!;
@@ -602,9 +731,9 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
         rfpNumber: change.rfpId || "",
         rfpTitle: change.rfpTitle || change.summary || "",
         portalUrl,
-        assignmentKind: "initial",
+        assignmentKind: isManualReview ? "manual_review" : "initial",
         sheetStatusText,
-        status: "pending_write",
+        status: isManualReview ? "web_only" : "pending_write",
         assignedAt: now,
         isTest: false,
       })
@@ -615,12 +744,60 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
       return { assigned: false, reason: "already_assigned_conflict" };
     }
 
-    if (preferred || row.change.adminCorrected) {
+    if (!isManualReview && (preferred || row.change.adminCorrected)) {
       manualClaimAssignmentIds.add(inserted[0].id);
     }
 
     return { assigned: true, assignment: inserted[0] };
   });
+}
+
+export async function ensureManualReviewBacklogAssigned(options: {
+  limit?: number;
+  force?: boolean;
+} = {}): Promise<number> {
+  if (!options.force && process.env.NODE_ENV !== "test") {
+    if (Date.now() - lastManualReviewBacklogCheckAt < 30_000) {
+      return 0;
+    }
+    lastManualReviewBacklogCheckAt = Date.now();
+  }
+
+  const db = getDb();
+  const todayIst = getTodayIstIso();
+  const unassignedRows = await db
+    .select({ id: schema.rfpChanges.id })
+    .from(schema.rfpChanges)
+    .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
+    .where(
+      and(
+        eq(schema.rfpChanges.needsReview, true),
+        sql`${schema.rfpChanges.changeType} NOT IN ('not_relevant', 'filtered_noise')`,
+        or(isNull(schema.rfpChanges.schoolId), eq(schema.schools.isTest, false)),
+        or(
+          isNull(schema.rfpChanges.dueDateParsed),
+          eq(schema.rfpChanges.dueDateParsed, ""),
+          sql`${schema.rfpChanges.dueDateParsed} >= ${todayIst}`
+        ),
+        sql`NOT EXISTS (
+          SELECT 1 FROM rfp_assignments ra
+          WHERE ra.rfp_change_id = ${schema.rfpChanges.id}
+            AND ra.status <> 'reassigned'
+        )`
+      )
+    )
+    .orderBy(asc(schema.rfpChanges.detectedAt), asc(schema.rfpChanges.id))
+    .limit(options.limit ?? 200);
+
+  let assignedCount = 0;
+  for (const row of unassignedRows) {
+    const res = await assignRfpChangeIfEligible({
+      rfpChangeId: row.id,
+      respectStartFrom: false,
+    }).catch(() => null);
+    if (res?.assigned) assignedCount++;
+  }
+  return assignedCount;
 }
 
 export async function withdrawAssignmentForChange(
@@ -637,7 +814,7 @@ export async function withdrawAssignmentForChange(
     .where(
       and(
         eq(schema.rfpAssignments.rfpChangeId, rfpChangeId),
-        inArray(schema.rfpAssignments.status, ["pending_write", "written", "failed"])
+        inArray(schema.rfpAssignments.status, ["pending_write", "written", "failed", "web_only"])
       )
     )
     .returning({
@@ -725,6 +902,8 @@ export async function reassignRfpAssignment(
       .set({ status: "reassigned" })
       .where(eq(schema.rfpAssignments.id, oldRow.id));
 
+    const isWebOnly = oldRow.assignmentKind === "manual_review" || oldRow.status === "web_only";
+
     const [created] = await tx
       .insert(schema.rfpAssignments)
       .values({
@@ -744,7 +923,7 @@ export async function reassignRfpAssignment(
         portalUrl: oldRow.rfpChangeId ? buildRfpPortalUrl(oldRow.rfpChangeId) : oldRow.portalUrl,
         assignmentKind: oldRow.assignmentKind,
         sheetStatusText: oldRow.sheetStatusText,
-        status: "pending_write",
+        status: isWebOnly ? "web_only" : "pending_write",
         assignedAt: now,
         reassignedFromId: oldRow.id,
         isTest: oldRow.isTest,

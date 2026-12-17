@@ -112,7 +112,7 @@ export async function GET(req: NextRequest) {
         updatedToday: sql<number>`COUNT(DISTINCT CASE WHEN ${visibleSql} AND ${inArray(schema.rfpChanges.changeType, [...SHOWN_UPDATE_CHANGE_TYPES])} AND ${schema.rfpChanges.needsReview} = false AND ${schema.rfpChanges.detectedAt} >= ${startOfToday} THEN ${groupKeySql} END)::int`,
         newRfpsThisWeek: sql<number>`COUNT(DISTINCT CASE WHEN ${visibleSql} AND ${schema.rfpChanges.changeType} = 'new_rfp' AND ${schema.rfpChanges.detectedAt} >= ${sevenDaysAgo} THEN ${groupKeySql} END)::int`,
         closingSoon: sql<number>`COUNT(DISTINCT CASE WHEN ${visibleSql} AND ${inArray(schema.rfpChanges.changeType, [...DEFAULT_VISIBLE_CHANGE_TYPES])} AND ${schema.rfpChanges.needsReview} = false AND ${schema.rfpChanges.dueDateParsed} >= ${todayIso} AND ${schema.rfpChanges.dueDateParsed} <= ${sevenDaysAheadIso} THEN ${groupKeySql} END)::int`,
-        needsReviewCount: sql<number>`COUNT(*) FILTER (WHERE ${schema.rfpChanges.needsReview} = true AND ${schema.rfpChanges.detectedAt} >= ${startOfToday})::int`,
+        needsReviewCount: sql<number>`COUNT(*) FILTER (WHERE ${visibleSql} AND ${schema.rfpChanges.needsReview} = true AND ${schema.rfpChanges.detectedAt} >= ${startOfToday})::int`,
       })
       .from(schema.rfpChanges)
       .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))

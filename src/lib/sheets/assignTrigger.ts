@@ -82,8 +82,9 @@ export async function triggerAssignmentForChangesDetailed(
   let sheetSkippedReason: string | undefined;
   let sheetError: string | undefined;
 
+  const hasPendingSheetWrite = assignments.some((a) => a.status === "pending_write");
   const shouldFlushNow = options.flushNow ?? shouldProcessWebhookInline();
-  if (shouldFlushNow && (assignedCount > 0 || assignments.some((a) => a.status === "pending_write"))) {
+  if (shouldFlushNow && hasPendingSheetWrite) {
     try {
       const flushRes = await flushPendingAssignmentsToSheet();
       sheetWritten = flushRes.written;
@@ -92,7 +93,11 @@ export async function triggerAssignmentForChangesDetailed(
         sheetError = flushRes.errors.map((e) => e.error).join("; ");
       }
       for (const a of assignments) {
-        if (flushRes.positions.some((p) => p.id > 0 && flushRes.written > 0) && !sheetError) {
+        if (
+          a.status === "pending_write" &&
+          flushRes.positions.some((p) => p.id > 0 && flushRes.written > 0) &&
+          !sheetError
+        ) {
           a.status = "written";
         }
       }
@@ -101,7 +106,7 @@ export async function triggerAssignmentForChangesDetailed(
     }
   }
 
-  if (assignedCount > 0 && (!shouldFlushNow || Boolean(sheetError))) {
+  if (hasPendingSheetWrite && (!shouldFlushNow || Boolean(sheetError))) {
     try {
       const boss = await getBoss();
       await boss.send(

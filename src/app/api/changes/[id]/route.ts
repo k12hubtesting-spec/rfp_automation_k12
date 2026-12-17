@@ -100,12 +100,12 @@ export async function GET(
     lookupAssigneeNameForChange(row.change.id, row.change.rfpRowId),
     isMemberRestricted ? lookupUserAssigneeName(authCheck.user) : Promise.resolve(null),
   ]);
-  const isFilteredOrReviewableUnassigned =
-    row.change.needsReview ||
+  const isFilteredOrPastDue =
     ["not_relevant", "filtered_noise"].includes(row.change.changeType) ||
-    !(DEFAULT_VISIBLE_CHANGE_TYPES as readonly string[]).includes(row.change.changeType) ||
+    (!row.change.needsReview &&
+      !(DEFAULT_VISIBLE_CHANGE_TYPES as readonly string[]).includes(row.change.changeType)) ||
     isDueDatePastIst(row.change.dueDate);
-  if (isMemberRestricted && !isFilteredOrReviewableUnassigned && memberAssigneeInfo) {
+  if (isMemberRestricted && !isFilteredOrPastDue && memberAssigneeInfo) {
     const { assigneeName: memberAssignee, hasAssigneesConfigured } = memberAssigneeInfo;
     if (hasAssigneesConfigured) {
       if (

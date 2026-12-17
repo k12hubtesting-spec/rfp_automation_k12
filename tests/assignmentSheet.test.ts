@@ -10,6 +10,7 @@ import {
   assignRfpChangeIfEligible,
   flushPendingAssignmentsToSheet,
   rewriteWrittenAssignmentLinksInSheet,
+  resetAssignmentRuntimeStateForTests,
 } from "@/lib/sheets/assign";
 import { AssignSheetAdapter } from "@/lib/sheets/assignAdapter";
 
@@ -111,6 +112,7 @@ function resetMem() {
   mem.assignments = [];
   mem.nextAssignmentId = 1;
   mem.lockChain = Promise.resolve();
+  resetAssignmentRuntimeStateForTests();
 }
 
 vi.mock("drizzle-orm", async () => {
@@ -221,6 +223,16 @@ vi.mock("@/db", () => {
               .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
           }
           if (state.tableName === "rfpAssignments") {
+            if (state.params.includes("manual_review")) {
+              return mem.assignments
+                .filter(
+                  (a) =>
+                    a.assignmentKind === "manual_review" &&
+                    !a.isTest &&
+                    a.reassignedFromId == null
+                )
+                .sort((a, b) => b.assignedAt.getTime() - a.assignedAt.getTime() || b.id - a.id);
+            }
             if (state.params.includes("pending_write")) {
               return mem.assignments
                 .filter(
@@ -244,10 +256,29 @@ vi.mock("@/db", () => {
     }),
     update: (table: { __name: string }) => ({
       set: (vals: Record<string, unknown>) => ({
-        where: async () => {
-          if (table.__name === "assignmentSettings") {
-            Object.assign(mem.settings, vals);
-          }
+        where: (w: unknown) => {
+          const execUpdate = async () => {
+            if (table.__name === "assignmentSettings") {
+              Object.assign(mem.settings, vals);
+              return [mem.settings];
+            }
+            if (table.__name === "rfpAssignments") {
+              const params = collectFilterValues(w);
+              const updated: MemAssignment[] = [];
+              for (const a of mem.assignments) {
+                if (params.includes(a.id)) {
+                  Object.assign(a, vals);
+                  updated.push(a);
+                }
+              }
+              return updated;
+            }
+            return [];
+          };
+          return {
+            returning: async () => execUpdate(),
+            then: (res: (v: unknown) => void) => res(execUpdate()),
+          };
         },
       }),
     }),
@@ -336,6 +367,8 @@ vi.mock("@/db", () => {
         id: "id",
         canonicalIdentity: "canonicalIdentity",
         rfpChangeId: "rfpChangeId",
+        assignmentKind: "assignmentKind",
+        reassignedFromId: "reassignedFromId",
         status: "status",
         isTest: "isTest",
         assignedAt: "assignedAt",
@@ -591,7 +624,7 @@ describe("Assignment Sheet Engine & Rules", () => {
     expect(assigned).toEqual(["daksh", "priyansh", "daksh", "priyansh"]);
   });
 
-  it("does not assign past-due or needs_review items, but assigns once confirmed", async () => {
+  it("skips past-due items, assigns manual review items web-only without writing to sheets, and promotes to sheet once confirmed", async () => {
     mem.changes.push(
       {
         id: 1,
@@ -617,13 +650,29 @@ describe("Assignment Sheet Engine & Rules", () => {
         agencyName: "Test Unified SD",
         changeType: "new_rfp",
         needsReview: true,
-        rfpTitle: "Uncertain Bid",
+        rfpTitle: "Uncertain Bid A",
         rfpId: "UNC-2",
         dueDate: "2027-05-01",
         dueDateParsed: "2027-05-01",
         summary: "",
         rfpRowId: null,
         detectedAt: new Date("2026-12-11T10:00:00Z"),
+      },
+      {
+        id: 3,
+        connectionId: 1,
+        schoolId: 11,
+        agencyId: 101,
+        agencyName: "North Unified SD",
+        changeType: "other",
+        needsReview: true,
+        rfpTitle: "Uncertain Bid B",
+        rfpId: "UNC-3",
+        dueDate: "2027-05-01",
+        dueDateParsed: "2027-05-01",
+        summary: "",
+        rfpRowId: null,
+        detectedAt: new Date("2026-12-11T10:05:00Z"),
       }
     );
 
@@ -634,18 +683,40 @@ describe("Assignment Sheet Engine & Rules", () => {
     expect(pastDueRes.assigned).toBe(false);
     expect(pastDueRes.reason).toContain("past_due");
 
-    const reviewRes = await assignRfpChangeIfEligible({ rfpChangeId: 2 });
-    expect(reviewRes.assigned).toBe(false);
-    expect(reviewRes.reason).toBe("needs_review");
+    const reviewResA = await assignRfpChangeIfEligible({ rfpChangeId: 2 });
+    const reviewResB = await assignRfpChangeIfEligible({ rfpChangeId: 3 });
+    expect(reviewResA.assigned).toBe(true);
+    expect(reviewResA.assignment!.assignmentKind).toBe("manual_review");
+    expect(reviewResA.assignment!.status).toBe("web_only");
+    expect(reviewResA.assignment!.assigneeName).toBe("daksh");
 
-    // Admin confirms item 2
+    expect(reviewResB.assigned).toBe(true);
+    expect(reviewResB.assignment!.assignmentKind).toBe("manual_review");
+    expect(reviewResB.assignment!.status).toBe("web_only");
+    expect(reviewResB.assignment!.assigneeName).toBe("vansh");
+
+    // Web-only manual review items must NEVER be written to Google Sheets while in Manual Review
+    const mock = createMockSheetAdapter({});
+    const flushWhilePendingReview = await flushPendingAssignmentsToSheet({ adapter: mock.adapter });
+    expect(flushWhilePendingReview.written).toBe(0);
+    expect(mock.tabs.daksh).toBeUndefined();
+
+    // User confirms item 2 as New RFP -> promotes web_only row to pending_write and writes to Sheet
     mem.changes[1]!.needsReview = false;
     const confirmedRes = await assignRfpChangeIfEligible({
       rfpChangeId: 2,
       respectStartFrom: false,
+      preferredUserId: 2, // vansh confirms it
     });
     expect(confirmedRes.assigned).toBe(true);
-    expect(confirmedRes.assignment!.assigneeName).toBe("daksh");
+    expect(confirmedRes.assignment!.assignmentKind).toBe("initial");
+    expect(confirmedRes.assignment!.status).toBe("pending_write");
+    expect(confirmedRes.assignment!.assigneeName).toBe("vansh");
+
+    const flushAfterConfirm = await flushPendingAssignmentsToSheet({ adapter: mock.adapter });
+    expect(flushAfterConfirm.written).toBe(1);
+    expect(mock.tabs.vansh).toHaveLength(2);
+    expect(mock.tabs.vansh[1]![1]).toBe("Test Unified SD");
   });
 
   it("formats IST date headers and restarts index at 1 on a new date, and increments 1 then 2 on same date", async () => {

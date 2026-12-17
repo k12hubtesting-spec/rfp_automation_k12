@@ -208,7 +208,7 @@ export function ChangesDashboard({
         params.set("needsReview", "false");
       }
       if (sourceFilter) params.set("source", sourceFilter);
-      if (!defaultNeedsReview && effectiveAssigneeFilter && effectiveAssigneeFilter !== "all") {
+      if (effectiveAssigneeFilter && effectiveAssigneeFilter !== "all") {
         params.set("assignee", effectiveAssigneeFilter);
       }
       params.set("educationOnly", "false");
@@ -472,7 +472,7 @@ export function ChangesDashboard({
               <option value="bidnet">BidNet Direct</option>
             </select>
 
-            {!defaultNeedsReview && isAdmin && assigneesList.length > 0 && (
+            {isAdmin && assigneesList.length > 0 && (
               <select
                 value={effectiveAssigneeFilter}
                 onChange={(e) => {
@@ -1094,7 +1094,7 @@ export function ChangesDashboard({
         onSelectItemId={(id) => setSelectedId(id)}
         showRawIso={showRawIso}
         showOtherChanges={showOtherChanges}
-        assigneeFilter={defaultNeedsReview ? "" : effectiveAssigneeFilter}
+        assigneeFilter={effectiveAssigneeFilter}
         onClose={() => {
           setSelectedId(null);
           setSelectedEntry(null);

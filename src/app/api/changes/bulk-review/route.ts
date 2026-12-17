@@ -26,36 +26,52 @@ const bulkSchema = z.object({
 });
 
 async function reactivateAndAssignRestoredChanges(
-  assignableIds: number[],
+  sheetAssignableIds: number[],
+  manualReviewRestoreIds: number[],
   preferredUserId: number
 ) {
-  if (assignableIds.length === 0) return { restoredAssignments: 0, assignmentInfo: null };
+  const allIds = [...new Set([...sheetAssignableIds, ...manualReviewRestoreIds])];
+  if (allIds.length === 0) return { restoredAssignments: 0, assignmentInfo: null };
   const db = getDb();
+  const sheetSet = new Set(sheetAssignableIds);
   const existingRows = await db
     .select({
       id: schema.rfpAssignments.id,
       rfpChangeId: schema.rfpAssignments.rfpChangeId,
       status: schema.rfpAssignments.status,
+      assignmentKind: schema.rfpAssignments.assignmentKind,
       sheetRowNumber: schema.rfpAssignments.sheetRowNumber,
     })
     .from(schema.rfpAssignments)
-    .where(inArray(schema.rfpAssignments.rfpChangeId, assignableIds));
+    .where(inArray(schema.rfpAssignments.rfpChangeId, allIds));
 
-  const alreadyActiveChangeIds = new Set<number>();
+  const alreadyHandledIds = new Set<number>();
   const writtenRestoreIds: number[] = [];
   const pendingRestoreIds: number[] = [];
+  const webOnlyRestoreIds: number[] = [];
 
   for (const row of existingRows) {
     if (row.rfpChangeId == null) continue;
+    const isSheetPromo = sheetSet.has(row.rfpChangeId);
     if (row.status === "withdrawn") {
-      if (row.sheetRowNumber != null) {
+      if (!isSheetPromo || row.assignmentKind === "manual_review") {
+        if (isSheetPromo) {
+          // Was a withdrawn manual_review row now being promoted to New RFP: let trigger upgrade it cleanly
+          continue;
+        }
+        webOnlyRestoreIds.push(row.id);
+      } else if (row.sheetRowNumber != null) {
         writtenRestoreIds.push(row.id);
       } else {
         pendingRestoreIds.push(row.id);
       }
-      alreadyActiveChangeIds.add(row.rfpChangeId);
+      alreadyHandledIds.add(row.rfpChangeId);
     } else if (row.status !== "reassigned") {
-      alreadyActiveChangeIds.add(row.rfpChangeId);
+      if (isSheetPromo && row.status === "web_only") {
+        // Needs promotion from web_only -> pending_write via triggerAssignmentForChangesDetailed
+        continue;
+      }
+      alreadyHandledIds.add(row.rfpChangeId);
     }
   }
 
@@ -71,14 +87,21 @@ async function reactivateAndAssignRestoredChanges(
       .set({ status: "pending_write", lastError: "" })
       .where(inArray(schema.rfpAssignments.id, pendingRestoreIds));
   }
+  if (webOnlyRestoreIds.length > 0) {
+    await db
+      .update(schema.rfpAssignments)
+      .set({ status: "web_only", lastError: "" })
+      .where(inArray(schema.rfpAssignments.id, webOnlyRestoreIds));
+  }
 
-  const missingIds = assignableIds.filter((id) => !alreadyActiveChangeIds.has(id));
+  const missingSheetIds = sheetAssignableIds.filter((id) => !alreadyHandledIds.has(id));
+  const missingReviewIds = manualReviewRestoreIds.filter((id) => !alreadyHandledIds.has(id));
   const { triggerAssignmentForChangesDetailed } = await import("@/lib/sheets/assignTrigger");
   const { flushPendingAssignmentsToSheet } = await import("@/lib/sheets/assign");
 
   let assignmentInfo = null;
-  if (missingIds.length > 0) {
-    assignmentInfo = await triggerAssignmentForChangesDetailed(missingIds, {
+  if (missingSheetIds.length > 0) {
+    assignmentInfo = await triggerAssignmentForChangesDetailed(missingSheetIds, {
       respectStartFrom: false,
       preferredUserId,
       flushNow: true,
@@ -87,8 +110,15 @@ async function reactivateAndAssignRestoredChanges(
     await flushPendingAssignmentsToSheet({ includeFailed: false }).catch(() => null);
   }
 
+  if (missingReviewIds.length > 0) {
+    await triggerAssignmentForChangesDetailed(missingReviewIds, {
+      respectStartFrom: false,
+      flushNow: false,
+    }).catch(() => null);
+  }
+
   return {
-    restoredAssignments: writtenRestoreIds.length + pendingRestoreIds.length,
+    restoredAssignments: writtenRestoreIds.length + pendingRestoreIds.length + webOnlyRestoreIds.length,
     assignmentInfo,
   };
 }
@@ -217,6 +247,7 @@ export async function POST(req: NextRequest) {
 
     const restoredIds: number[] = [];
     const assignableIds: number[] = [];
+    const manualReviewRestoreIds: number[] = [];
 
     for (const row of rows) {
       const raw = { ...(row.rawDiff ?? {}) } as Record<string, unknown>;
@@ -268,11 +299,14 @@ export async function POST(req: NextRequest) {
         (DEFAULT_VISIBLE_CHANGE_TYPES as readonly string[]).includes(nextChangeType)
       ) {
         assignableIds.push(row.id);
+      } else if (nextNeedsReview) {
+        manualReviewRestoreIds.push(row.id);
       }
     }
 
     const { restoredAssignments, assignmentInfo } = await reactivateAndAssignRestoredChanges(
       assignableIds,
+      manualReviewRestoreIds,
       authCheck.user.userId
     );
 

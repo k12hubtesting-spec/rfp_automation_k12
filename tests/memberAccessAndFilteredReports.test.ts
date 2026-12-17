@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 
 let mockUser = { userId: 90, email: "vansh@example.com", role: "member" as "admin" | "member" };
 let mockEffectiveRole: "admin" | "member" = "member";
-let mockMode: "changes" | "detail_other" | "detail_own" | "detail_filtered" | "filtered_reports" | "filtered_detail" = "changes";
+let mockMode: "changes" | "detail_other" | "detail_own" | "detail_manual_review_other" | "detail_manual_review_own" | "detail_filtered" | "filtered_reports" | "filtered_detail" = "changes";
 let lastSqlDebug = "";
 
 vi.mock("@/lib/api-auth", () => ({
@@ -31,7 +31,7 @@ vi.mock("@/lib/sheets/resolveAssignee", async () => {
   return {
     ...actual,
     lookupAssigneeNameForChange: async () =>
-      mockMode === "detail_other"
+      mockMode === "detail_other" || mockMode === "detail_manual_review_other"
         ? "daksh"
         : mockMode === "detail_filtered"
           ? ""
@@ -67,16 +67,24 @@ vi.mock("@/db", () => {
           ]);
           return;
         }
-        if (mockMode === "detail_other" || mockMode === "detail_own" || mockMode === "detail_filtered") {
+        if (
+          mockMode === "detail_other" ||
+          mockMode === "detail_own" ||
+          mockMode === "detail_manual_review_other" ||
+          mockMode === "detail_manual_review_own" ||
+          mockMode === "detail_filtered"
+        ) {
           if (tableObj && tableObj.__name === "rfpChanges") {
+            const isManualReviewMode =
+              mockMode === "detail_manual_review_other" || mockMode === "detail_manual_review_own";
             resolve([
               {
                 change: {
                   id: 500,
                   schoolId: 1,
                   rfpRowId: 10,
-                  changeType: mockMode === "detail_filtered" ? "not_relevant" : "new_rfp",
-                  needsReview: false,
+                  changeType: mockMode === "detail_filtered" ? "not_relevant" : isManualReviewMode ? "other" : "new_rfp",
+                  needsReview: isManualReviewMode,
                   rfpTitle: "Roofing Project",
                   rfpId: "RFP-500",
                   dueDate: "02/15/2027",
@@ -249,6 +257,13 @@ describe("Member Assignee Isolation & Filtered Reports", () => {
     expect(json.currentUserAssigneeName).toBe("vansh");
     expect(lastSqlDebug).toContain("vansh");
     expect(lastSqlDebug).not.toContain("daksh");
+
+    lastSqlDebug = "";
+    const manualReq = new NextRequest("http://localhost:3000/api/changes?needsReview=true&assignee=daksh");
+    const manualRes = await getChanges(manualReq);
+    expect(manualRes.status).toBe(200);
+    expect(lastSqlDebug).toContain("vansh");
+    expect(lastSqlDebug).not.toContain("daksh");
   });
 
   it("returns assignees dropdown list for admins", async () => {
@@ -261,7 +276,7 @@ describe("Member Assignee Isolation & Filtered Reports", () => {
     expect(json.assignees.length).toBe(2);
   });
 
-  it("blocks members from viewing another user's assigned RFP detail and allows their own", async () => {
+  it("blocks members from viewing another user's assigned RFP or Manual Review detail and allows their own", async () => {
     mockMode = "detail_other";
     const req1 = new NextRequest("http://localhost:3000/api/changes/500");
     const res1 = await getChangeDetail(req1, { params: Promise.resolve({ id: "500" }) });
@@ -271,6 +286,16 @@ describe("Member Assignee Isolation & Filtered Reports", () => {
     const req2 = new NextRequest("http://localhost:3000/api/changes/500");
     const res2 = await getChangeDetail(req2, { params: Promise.resolve({ id: "500" }) });
     expect(res2.status).toBe(200);
+
+    mockMode = "detail_manual_review_other";
+    const reqMr1 = new NextRequest("http://localhost:3000/api/changes/500");
+    const resMr1 = await getChangeDetail(reqMr1, { params: Promise.resolve({ id: "500" }) });
+    expect(resMr1.status).toBe(404);
+
+    mockMode = "detail_manual_review_own";
+    const reqMr2 = new NextRequest("http://localhost:3000/api/changes/500");
+    const resMr2 = await getChangeDetail(reqMr2, { params: Promise.resolve({ id: "500" }) });
+    expect(resMr2.status).toBe(200);
 
     mockMode = "detail_filtered";
     const req3 = new NextRequest("http://localhost:3000/api/changes/500");

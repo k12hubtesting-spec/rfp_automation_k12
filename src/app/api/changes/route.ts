@@ -17,7 +17,7 @@ import {
   shouldProcessWebhookInline,
   syncStaleActiveSourcesIfDue,
 } from "@/lib/queue/serverlessWorker";
-import { flushPendingAssignmentsToSheet } from "@/lib/sheets/assign";
+import { ensureManualReviewBacklogAssigned, flushPendingAssignmentsToSheet } from "@/lib/sheets/assign";
 
 export const maxDuration = 60;
 
@@ -81,9 +81,12 @@ export async function GET(req: NextRequest) {
 
   const sp = req.nextUrl.searchParams;
   const requestedOwnerId = sp.get("ownerId") ? Number(sp.get("ownerId")) : null;
+  const needsReview = sp.get("needsReview");
+  const isManualReviewBackfillNeeded = needsReview === "true" && sp.get("page") !== "0" && (!sp.get("page") || sp.get("page") === "1");
   const [allowedIds, assigneesList] = await Promise.all([
     getAllowedConnectionIds(user, requestedOwnerId, policy),
     loadActiveAssigneesCached(),
+    isManualReviewBackfillNeeded ? ensureManualReviewBacklogAssigned().catch(() => 0) : Promise.resolve(0),
   ]);
   const scopeCond = connectionOrSharedScopeCondition(schema.rfpChanges.connectionId, allowedIds);
   const from = sp.get("from");
@@ -98,7 +101,6 @@ export async function GET(req: NextRequest) {
   const includeExisting = sp.get("includeExisting") === "true";
   const hidePastDue = sp.get("hidePastDue") !== "false";
   const includeHidden = (policy.teamWideAccess || effectiveRole === "admin") && sp.get("includeHidden") === "true";
-  const needsReview = sp.get("needsReview");
   const important = sp.get("important");
   const hasDocuments = sp.get("hasDocuments");
   const minConfidence = sp.get("minConfidence");
@@ -128,9 +130,7 @@ export async function GET(req: NextRequest) {
   });
   const isMemberRestricted = effectiveRole === "member" || user.role === "member";
   const effectiveAssigneeParam = isMemberRestricted
-    ? needsReview === "true"
-      ? ""
-      : currentUserAssigneeName ?? (assigneesList.length > 0 ? "__unassigned_none__" : "")
+    ? currentUserAssigneeName ?? (assigneesList.length > 0 ? "__unassigned_none__" : "")
     : assignee;
 
   const notTestCond = or(isNull(schema.rfpChanges.schoolId), eq(schema.schools.isTest, false));
