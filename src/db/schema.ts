@@ -112,6 +112,7 @@ export const webhookEvents = pgTable(
     index("webhook_events_connection_id_idx").on(table.connectionId),
     index("webhook_events_received_at_idx").on(table.receivedAt),
     index("webhook_events_process_status_idx").on(table.processStatus),
+    index("webhook_events_status_received_idx").on(table.processStatus, table.receivedAt),
   ]
 );
 
@@ -240,6 +241,9 @@ export const rfpChanges = pgTable(
     index("rfp_changes_connection_id_idx").on(table.connectionId),
     index("rfp_changes_source_key_idx").on(table.sourceKey),
     index("rfp_changes_is_education_idx").on(table.isEducation),
+    index("rfp_changes_needs_review_detected_idx").on(table.needsReview, table.detectedAt),
+    index("rfp_changes_change_type_created_idx").on(table.changeType, table.createdAt),
+    index("rfp_changes_school_detected_idx").on(table.schoolId, table.detectedAt),
   ]
 );
 
@@ -261,6 +265,8 @@ export const processingLog = pgTable(
     index("processing_log_outcome_idx").on(table.outcome),
     index("processing_log_change_key_idx").on(table.changeKey),
     index("processing_log_webhook_event_id_idx").on(table.webhookEventId),
+    index("processing_log_webhook_event_id_id_idx").on(table.webhookEventId, table.id),
+    index("processing_log_outcome_processed_idx").on(table.outcome, table.processedAt),
   ]
 );
 
@@ -435,7 +441,10 @@ export const possibleDuplicates = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),
   },
-  (table) => [uniqueIndex("possible_duplicates_pair_idx").on(table.rfpIdA, table.rfpIdB)]
+  (table) => [
+    uniqueIndex("possible_duplicates_pair_idx").on(table.rfpIdA, table.rfpIdB),
+    index("possible_duplicates_status_created_idx").on(table.status, table.createdAt),
+  ]
 );
 
 export const diffCache = pgTable("diff_cache", {
@@ -505,6 +514,7 @@ export const webhookAttempts = pgTable(
   (table) => [
     index("webhook_attempts_attempted_at_idx").on(table.attemptedAt),
     index("webhook_attempts_result_idx").on(table.result),
+    index("webhook_attempts_result_attempted_idx").on(table.result, table.attemptedAt),
   ]
 );
 
@@ -578,6 +588,8 @@ export const checkLedger = pgTable(
     index("check_ledger_outcome_idx").on(table.outcome),
     index("check_ledger_received_at_idx").on(table.receivedAt),
     index("check_ledger_updated_at_idx").on(table.updatedAt),
+    index("check_ledger_webhook_event_id_idx").on(table.webhookEventId),
+    index("check_ledger_school_updated_idx").on(table.schoolId, table.updatedAt),
   ]
 );
 
@@ -653,6 +665,7 @@ export const rfpAssignments = pgTable(
     index("rfp_assignments_assignee_idx").on(table.assigneeId),
     index("rfp_assignments_change_id_idx").on(table.rfpChangeId),
     index("rfp_assignments_rfp_row_id_idx").on(table.rfpRowId),
+    index("rfp_assignments_change_status_idx").on(table.rfpChangeId, table.status),
   ]
 );
 

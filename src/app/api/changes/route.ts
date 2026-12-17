@@ -1,6 +1,6 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { and, asc, desc, eq, gte, ilike, inArray, isNull, lte, notInArray, or, sql, SQL } from "drizzle-orm";
-import { getDb, schema } from "@/db";
+import { getDb, schema, type AppDb } from "@/db";
 import { withDbRetry } from "@/db/retry";
 import {
   connectionOrSharedScopeCondition,
@@ -83,10 +83,18 @@ export async function GET(req: NextRequest) {
   const requestedOwnerId = sp.get("ownerId") ? Number(sp.get("ownerId")) : null;
   const needsReview = sp.get("needsReview");
   const isManualReviewBackfillNeeded = needsReview === "true" && sp.get("page") !== "0" && (!sp.get("page") || sp.get("page") === "1");
+  let assignedInlineCount = 0;
   const [allowedIds, assigneesList] = await Promise.all([
     getAllowedConnectionIds(user, requestedOwnerId, policy),
     loadActiveAssigneesCached(),
-    isManualReviewBackfillNeeded ? ensureManualReviewBacklogAssigned().catch(() => 0) : Promise.resolve(0),
+    isManualReviewBackfillNeeded
+      ? ensureManualReviewBacklogAssigned({ limit: 25 })
+          .then((n) => {
+            assignedInlineCount = n;
+            return n;
+          })
+          .catch(() => 0)
+      : Promise.resolve(0),
   ]);
   const scopeCond = connectionOrSharedScopeCondition(schema.rfpChanges.connectionId, allowedIds);
   const from = sp.get("from");
@@ -244,13 +252,12 @@ export async function GET(req: NextRequest) {
       : sql`MAX(${schema.rfpChanges.detectedAt})`;
   const groupOrderExpr = order === "asc" ? asc(groupSortCol) : desc(groupSortCol);
 
-  const fetchPending = async (): Promise<{
+  const fetchPending = async (activeDb: AppDb): Promise<{
     rows: Array<{
       id: number;
       receivedAt: Date;
       processStatus: string;
       schoolName?: string;
-      parsedBody?: unknown;
     }>;
     totalCount: number;
   }> => {
@@ -269,7 +276,7 @@ export async function GET(req: NextRequest) {
         }
       }
       const [rows, countRows] = await Promise.all([
-        db
+        activeDb
           .select({
             id: schema.webhookEvents.id,
             receivedAt: schema.webhookEvents.receivedAt,
@@ -280,7 +287,7 @@ export async function GET(req: NextRequest) {
           .where(and(...pendingConds))
           .orderBy(desc(schema.webhookEvents.receivedAt))
           .limit(20),
-        db
+        activeDb
           .select({ count: sql<number>`count(*)::int` })
           .from(schema.webhookEvents)
           .where(and(...pendingConds)),
@@ -295,16 +302,15 @@ export async function GET(req: NextRequest) {
   };
 
   try {
-    const [[countRow], pagedGroups, owners, pendingResult, [hiddenByEduRow]] = await withDbRetry(() =>
-      Promise.all([
-        db
-          .select({ count: sql<number>`COUNT(DISTINCT ${groupKeySql})::int` })
-          .from(schema.rfpChanges)
-          .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
-          .leftJoin(schema.rfps, eq(schema.rfpChanges.rfpRowId, schema.rfps.id))
-          .where(whereClause),
-        db
-          .select({ groupKey: groupKeySql })
+    let queryDurationMs = 0;
+    const [pagedGroups, owners, pendingResult, [hiddenByEduRow]] = await withDbRetry((activeDb) => {
+      const qStart = Date.now();
+      return Promise.all([
+        activeDb
+          .select({
+            groupKey: groupKeySql,
+            totalCount: sql<number>`COUNT(*) OVER()::int`,
+          })
           .from(schema.rfpChanges)
           .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
           .leftJoin(schema.rfps, eq(schema.rfpChanges.rfpRowId, schema.rfps.id))
@@ -314,16 +320,16 @@ export async function GET(req: NextRequest) {
           .limit(limit)
           .offset(offset),
         page === 1 && user.role === "admin"
-          ? db
+          ? activeDb
             .select({ id: schema.users.id, email: schema.users.email })
             .from(schema.users)
             .orderBy(asc(schema.users.email))
           : Promise.resolve([] as Array<{ id: number; email: string }>),
         page === 1
-          ? fetchPending()
+          ? fetchPending(activeDb)
           : Promise.resolve({ rows: [], totalCount: 0 }),
         page === 1 && educationOnly
-          ? db
+          ? activeDb
             .select({ count: sql<number>`count(*)::int` })
             .from(schema.rfpChanges)
             .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
@@ -338,8 +344,32 @@ export async function GET(req: NextRequest) {
               )
             )
           : Promise.resolve([{ count: 0 }]),
-      ])
-    );
+      ]).finally(() => {
+        queryDurationMs += Date.now() - qStart;
+      });
+    });
+
+    let totalGroupsCount = 0;
+    if (pagedGroups.length > 0) {
+      totalGroupsCount = Number(
+        (pagedGroups[0] as { totalCount?: number } | undefined)?.totalCount ?? pagedGroups.length
+      );
+    } else if (offset > 0) {
+      // Page requested is beyond the end of results; run fallback count only in that edge case
+      const [fallbackCountRow] = await withDbRetry((activeDb) => {
+        const qStart = Date.now();
+        return activeDb
+          .select({ count: sql<number>`COUNT(DISTINCT ${groupKeySql})::int` })
+          .from(schema.rfpChanges)
+          .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
+          .leftJoin(schema.rfps, eq(schema.rfpChanges.rfpRowId, schema.rfps.id))
+          .where(whereClause)
+          .finally(() => {
+            queryDurationMs += Date.now() - qStart;
+          });
+      });
+      totalGroupsCount = Number(fallbackCountRow?.count ?? 0);
+    }
 
     const groupKeys = pagedGroups.map((g) => g.groupKey).filter(Boolean);
     let entries: Array<Record<string, unknown>> = [];
@@ -381,8 +411,9 @@ export async function GET(req: NextRequest) {
 
       const childCond = whereClause ? and(whereClause, ...indexHints) : and(...indexHints);
 
-      const childRows = await withDbRetry(() =>
-        db
+      const childRows = await withDbRetry((activeDb) => {
+        const qStart = Date.now();
+        return activeDb
           .select({
             groupKey: groupKeySql,
             dayIst: sql<string>`to_char(${schema.rfpChanges.detectedAt} AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD')`,
@@ -442,7 +473,10 @@ export async function GET(req: NextRequest) {
           .leftJoin(schema.users, eq(schema.pagecrawlConnections.ownerUserId, schema.users.id))
           .where(childCond)
           .orderBy(desc(schema.rfpChanges.detectedAt), desc(schema.rfpChanges.id))
-      );
+          .finally(() => {
+            queryDurationMs += Date.now() - qStart;
+          });
+      });
 
       // Batch-resolve active assignees in 1 query instead of N correlated subqueries
       const assigneeByChangeId = new Map<number, string>();
@@ -453,25 +487,31 @@ export async function GET(req: NextRequest) {
           const rfpRowIds = Array.from(
             new Set(childRows.map((r) => r.rfpRowId).filter((v): v is number => v != null))
           );
-          const assignRows = await db
-            .select({
-              rfpChangeId: schema.rfpAssignments.rfpChangeId,
-              rfpRowId: schema.rfpAssignments.rfpRowId,
-              assigneeName: schema.rfpAssignments.assigneeName,
-            })
-            .from(schema.rfpAssignments)
-            .where(
-              and(
-                notInArray(schema.rfpAssignments.status, ["withdrawn", "reassigned"]),
-                rfpRowIds.length > 0
-                  ? or(
-                    inArray(schema.rfpAssignments.rfpChangeId, changeIds),
-                    inArray(schema.rfpAssignments.rfpRowId, rfpRowIds)
-                  )
-                  : inArray(schema.rfpAssignments.rfpChangeId, changeIds)
+          const assignRows = await withDbRetry((activeDb) => {
+            const qStart = Date.now();
+            return activeDb
+              .select({
+                rfpChangeId: schema.rfpAssignments.rfpChangeId,
+                rfpRowId: schema.rfpAssignments.rfpRowId,
+                assigneeName: schema.rfpAssignments.assigneeName,
+              })
+              .from(schema.rfpAssignments)
+              .where(
+                and(
+                  notInArray(schema.rfpAssignments.status, ["withdrawn", "reassigned"]),
+                  rfpRowIds.length > 0
+                    ? or(
+                      inArray(schema.rfpAssignments.rfpChangeId, changeIds),
+                      inArray(schema.rfpAssignments.rfpRowId, rfpRowIds)
+                    )
+                    : inArray(schema.rfpAssignments.rfpChangeId, changeIds)
+                )
               )
-            )
-            .orderBy(desc(schema.rfpAssignments.assignedAt));
+              .orderBy(desc(schema.rfpAssignments.assignedAt))
+              .finally(() => {
+                queryDurationMs += Date.now() - qStart;
+              });
+          });
           for (const a of assignRows) {
             if (a.rfpChangeId != null && !assigneeByChangeId.has(a.rfpChangeId)) {
               assigneeByChangeId.set(a.rfpChangeId, a.assigneeName);
@@ -576,16 +616,13 @@ export async function GET(req: NextRequest) {
 
     const pendingRaw = pendingResult.rows;
     const pendingTotalCount = pendingResult.totalCount;
-    const pendingEvents = pendingRaw.map((p) => {
-      const body = (p.parsedBody ?? {}) as { title?: string; page?: { name?: string } };
-      return {
-        id: p.id,
-        schoolName: p.schoolName || body.page?.name || body.title || `Webhook Event #${p.id}`,
-        receivedAt: p.receivedAt,
-        processStatus: p.processStatus,
-        statusLabel: "Pending classification",
-      };
-    });
+    const pendingEvents = pendingRaw.map((p) => ({
+      id: p.id,
+      schoolName: p.schoolName || `Webhook Event #${p.id}`,
+      receivedAt: p.receivedAt,
+      processStatus: p.processStatus,
+      statusLabel: "Pending classification",
+    }));
 
     if (includeExisting && !isMemberRestricted && page === 1 && !needsReview && (!type || type === "existing")) {
       const existingConds: SQL[] = [
@@ -611,27 +648,33 @@ export async function GET(req: NextRequest) {
           )!
         );
       }
-      const existingRows = await db
-        .select({
-          id: schema.rfps.id,
-          schoolId: schema.rfps.schoolId,
-          schoolName: sql<string>`COALESCE(${schema.schools.name}, ${schema.rfps.agency})`,
-          schoolUrl: sql<string>`COALESCE(${schema.schools.pageUrl}, ${schema.rfps.sourcePageUrl})`,
-          pagecrawlLink: sql<string>`COALESCE(${schema.schools.pagecrawlLink}, '')`,
-          sourceKey: schema.rfps.sourceKey,
-          rfpTitle: schema.rfps.title,
-          rfpId: schema.rfps.rfpNumber,
-          dueDate: schema.rfps.dueDate,
-          detailUrl: schema.rfps.detailUrl,
-          documents: schema.rfps.documents,
-          firstSeenAt: schema.rfps.firstSeenAt,
-          lastSeenAt: schema.rfps.lastSeenAt,
-        })
-        .from(schema.rfps)
-        .leftJoin(schema.schools, eq(schema.rfps.schoolId, schema.schools.id))
-        .where(and(...existingConds))
-        .orderBy(desc(schema.rfps.lastSeenAt))
-        .limit(100);
+      const existingRows = await withDbRetry((activeDb) => {
+        const qStart = Date.now();
+        return activeDb
+          .select({
+            id: schema.rfps.id,
+            schoolId: schema.rfps.schoolId,
+            schoolName: sql<string>`COALESCE(${schema.schools.name}, ${schema.rfps.agency})`,
+            schoolUrl: sql<string>`COALESCE(${schema.schools.pageUrl}, ${schema.rfps.sourcePageUrl})`,
+            pagecrawlLink: sql<string>`COALESCE(${schema.schools.pagecrawlLink}, '')`,
+            sourceKey: schema.rfps.sourceKey,
+            rfpTitle: schema.rfps.title,
+            rfpId: schema.rfps.rfpNumber,
+            dueDate: schema.rfps.dueDate,
+            detailUrl: schema.rfps.detailUrl,
+            documents: schema.rfps.documents,
+            firstSeenAt: schema.rfps.firstSeenAt,
+            lastSeenAt: schema.rfps.lastSeenAt,
+          })
+          .from(schema.rfps)
+          .leftJoin(schema.schools, eq(schema.rfps.schoolId, schema.schools.id))
+          .where(and(...existingConds))
+          .orderBy(desc(schema.rfps.lastSeenAt))
+          .limit(100)
+          .finally(() => {
+            queryDurationMs += Date.now() - qStart;
+          });
+      });
 
       const bySchool = new Map<string, typeof existingRows>();
       for (const row of existingRows) {
@@ -698,19 +741,23 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    if (shouldProcessWebhookInline()) {
+    const needsMoreManualBackfill = assignedInlineCount >= 25;
+    if (shouldProcessWebhookInline() || needsMoreManualBackfill) {
       const shouldDrainPending =
-        pendingTotalCount > 0 && Date.now() - lastChangesAutoDrainAt > 15_000;
+        shouldProcessWebhookInline() && pendingTotalCount > 0 && Date.now() - lastChangesAutoDrainAt > 15_000;
       const shouldCheckSources =
-        pendingTotalCount === 0 && Date.now() - lastChangesSourceCheckAt > 120_000;
+        shouldProcessWebhookInline() && pendingTotalCount === 0 && Date.now() - lastChangesSourceCheckAt > 120_000;
 
-      if (shouldDrainPending || shouldCheckSources) {
+      if (shouldDrainPending || shouldCheckSources || needsMoreManualBackfill) {
         if (shouldDrainPending) lastChangesAutoDrainAt = Date.now();
         if (shouldCheckSources) lastChangesSourceCheckAt = Date.now();
         const origin = req.nextUrl.origin;
         try {
           after(async () => {
             try {
+              if (needsMoreManualBackfill) {
+                await ensureManualReviewBacklogAssigned({ limit: 200, force: true }).catch(() => 0);
+              }
               if (shouldDrainPending) {
                 await drainPendingWebhooks({
                   maxEvents: 25,
@@ -733,16 +780,27 @@ export async function GET(req: NextRequest) {
     }
 
     const tDone = Date.now();
+    const authMs = tAuth - tStart;
+    const totalMs = tDone - tStart;
+    const queryMs = Math.min(queryDurationMs, Math.max(0, totalMs - authMs));
+    const transformMs = Math.max(0, totalMs - authMs - queryMs);
+
+    if (process.env.NODE_ENV !== "test" && totalMs > 500) {
+      console.info(
+        `[api/changes] page=${page} needsReview=${needsReview ?? "all"} total=${totalGroupsCount} auth=${authMs}ms query=${queryMs}ms transform=${transformMs}ms total=${totalMs}ms`
+      );
+    }
+
     return NextResponse.json(
       {
         items: stripBlockedFields(entries, policy, effectiveRole),
         pendingEvents,
         pendingTotalCount,
         hiddenByFilterCount: hiddenByEduRow?.count ?? 0,
-        total: countRow?.count ?? 0,
+        total: totalGroupsCount,
         page,
         limit,
-        totalPages: Math.max(1, Math.ceil((countRow?.count ?? 0) / limit)),
+        totalPages: Math.max(1, Math.ceil(totalGroupsCount / limit)),
         role: user.role,
         owners,
         assignees: isMemberRestricted ? [] : assigneesList,
@@ -750,7 +808,7 @@ export async function GET(req: NextRequest) {
       },
       {
         headers: {
-          "Server-Timing": `auth;dur=${tAuth - tStart},query;dur=${tDone - tAuth},total;dur=${tDone - tStart}`,
+          "Server-Timing": `auth;dur=${authMs},query;dur=${queryMs},transform;dur=${transformMs},total;dur=${totalMs}`,
         },
       }
     );

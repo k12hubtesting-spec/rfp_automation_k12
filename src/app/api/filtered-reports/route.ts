@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, desc, eq, gte, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { getDb, schema } from "@/db";
+import { getDb, schema, type AppDb } from "@/db";
+import { withDbRetry } from "@/db/retry";
 import { DEFAULT_VISIBLE_CHANGE_TYPES } from "@/config/classifier";
 import { getTodayIstDateString, parseDueDateToIso } from "@/lib/dateUtils";
 import {
@@ -229,29 +230,33 @@ function classifyLedgerCategory(
 }
 
 export async function GET(req: NextRequest) {
+  const tStart = Date.now();
   const authCheck = await requireMemberOrAdminApi(req);
   if (!authCheck.ok) return authCheck.response;
+  const tAuth = Date.now();
 
   const sp = req.nextUrl.searchParams;
   const detailKind = sp.get("refKind")?.trim();
   const detailId = Number(sp.get("id") || "0");
 
   if (detailKind === "check_ledger" && Number.isInteger(detailId) && detailId > 0) {
-    const db = getDb();
-    const [ledgerRow] = await db
-      .select({
-        cl: schema.checkLedger,
-        schoolName: schema.schools.name,
-        schoolUrl: schema.schools.pageUrl,
-        pagecrawlLink: schema.schools.pagecrawlLink,
-        parsedBody: schema.webhookEvents.parsedBody,
-        receivedAt: schema.webhookEvents.receivedAt,
-      })
-      .from(schema.checkLedger)
-      .leftJoin(schema.schools, eq(schema.checkLedger.schoolId, schema.schools.id))
-      .leftJoin(schema.webhookEvents, eq(schema.checkLedger.webhookEventId, schema.webhookEvents.id))
-      .where(eq(schema.checkLedger.id, detailId))
-      .limit(1);
+    const ledgerRow = await withDbRetry(async (db) => {
+      const [row] = await db
+        .select({
+          cl: schema.checkLedger,
+          schoolName: schema.schools.name,
+          schoolUrl: schema.schools.pageUrl,
+          pagecrawlLink: schema.schools.pagecrawlLink,
+          parsedBody: schema.webhookEvents.parsedBody,
+          receivedAt: schema.webhookEvents.receivedAt,
+        })
+        .from(schema.checkLedger)
+        .leftJoin(schema.schools, eq(schema.checkLedger.schoolId, schema.schools.id))
+        .leftJoin(schema.webhookEvents, eq(schema.checkLedger.webhookEventId, schema.webhookEvents.id))
+        .where(eq(schema.checkLedger.id, detailId))
+        .limit(1);
+      return row;
+    });
 
     if (!ledgerRow) {
       return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -259,16 +264,18 @@ export async function GET(req: NextRequest) {
 
     let logDetail = "";
     if (ledgerRow.cl.webhookEventId) {
-      const logQuery = db
-        .select({ details: schema.processingLog.details })
-        .from(schema.processingLog)
-        .where(eq(schema.processingLog.webhookEventId, ledgerRow.cl.webhookEventId));
-      const [logRow] = await (
-        "id" in schema.processingLog && schema.processingLog.id
-          ? logQuery.orderBy(desc(schema.processingLog.id)).limit(1)
-          : logQuery.limit(1)
-      );
-      logDetail = logRow?.details ?? "";
+      logDetail = await withDbRetry(async (db) => {
+        const logQuery = db
+          .select({ details: schema.processingLog.details })
+          .from(schema.processingLog)
+          .where(eq(schema.processingLog.webhookEventId, ledgerRow.cl.webhookEventId!));
+        const [logRow] = await (
+          "id" in schema.processingLog && schema.processingLog.id
+            ? logQuery.orderBy(desc(schema.processingLog.id)).limit(1)
+            : logQuery.limit(1)
+        );
+        return logRow?.details ?? "";
+      });
     }
 
     const bodyObj = (ledgerRow.parsedBody ?? null) as Record<string, unknown> | null;
@@ -322,16 +329,18 @@ export async function GET(req: NextRequest) {
     let ledgerStatus: "new" | "reviewed" | "flagged" = "new";
     if (schema.hiddenSampleReviews) {
       try {
-        const [stRow] = await db
-          .select({ verdict: schema.hiddenSampleReviews.verdict })
-          .from(schema.hiddenSampleReviews)
-          .where(
-            and(
-              eq(schema.hiddenSampleReviews.refKind, "check_ledger_status"),
-              eq(schema.hiddenSampleReviews.refId, detailId)
+        const [stRow] = await withDbRetry((db) =>
+          db
+            .select({ verdict: schema.hiddenSampleReviews.verdict })
+            .from(schema.hiddenSampleReviews)
+            .where(
+              and(
+                eq(schema.hiddenSampleReviews.refKind, "check_ledger_status"),
+                eq(schema.hiddenSampleReviews.refId, detailId)
+              )
             )
-          )
-          .limit(1);
+            .limit(1)
+        );
         if (stRow?.verdict === "reviewed" || stRow?.verdict === "flagged" || stRow?.verdict === "new") {
           ledgerStatus = stRow.verdict;
         }
@@ -367,19 +376,21 @@ export async function GET(req: NextRequest) {
         | undefined;
       if (linkedIds.length > 0 && "rfpTitle" in schema.rfpChanges) {
         try {
-          const [m] = await db
-            .select({
-              id: schema.rfpChanges.id,
-              rfpTitle: schema.rfpChanges.rfpTitle,
-              rfpId: schema.rfpChanges.rfpId,
-              changeType: schema.rfpChanges.changeType,
-              needsReview: schema.rfpChanges.needsReview,
-              dueDateParsed: schema.rfpChanges.dueDateParsed,
-              detectedAt: schema.rfpChanges.detectedAt,
-            })
-            .from(schema.rfpChanges)
-            .where(eq(schema.rfpChanges.id, linkedIds[0]))
-            .limit(1);
+          const [m] = await withDbRetry((db) =>
+            db
+              .select({
+                id: schema.rfpChanges.id,
+                rfpTitle: schema.rfpChanges.rfpTitle,
+                rfpId: schema.rfpChanges.rfpId,
+                changeType: schema.rfpChanges.changeType,
+                needsReview: schema.rfpChanges.needsReview,
+                dueDateParsed: schema.rfpChanges.dueDateParsed,
+                detectedAt: schema.rfpChanges.detectedAt,
+              })
+              .from(schema.rfpChanges)
+              .where(eq(schema.rfpChanges.id, linkedIds[0]))
+              .limit(1)
+          );
           if (m) matchedTarget = m;
         } catch {}
       }
@@ -469,9 +480,17 @@ export async function GET(req: NextRequest) {
       updateHistory: [],
     };
 
-    return NextResponse.json({
-      detail: stripBlockedFields(detail, authCheck.policy, authCheck.effectiveRole),
-    });
+    const tDetailDone = Date.now();
+    return NextResponse.json(
+      {
+        detail: stripBlockedFields(detail, authCheck.policy, authCheck.effectiveRole),
+      },
+      {
+        headers: {
+          "Server-Timing": `auth;dur=${tAuth - tStart},total;dur=${tDetailDone - tStart}`,
+        },
+      }
+    );
   }
 
   const windowKey = sp.get("window") || "24h";
@@ -482,10 +501,1058 @@ export async function GET(req: NextRequest) {
 
   const windowStart = getWindowStart(windowKey);
   const allowedIds = await getAllowedConnectionIds(authCheck.user, null, authCheck.policy);
+  const todayIst = getTodayIstDateString();
+  const initialDb = getDb();
+  const canUseRawSql = typeof (initialDb as { execute?: unknown }).execute === "function";
+
+  let tQueryEnd = Date.now();
+  let responsePayload: {
+    items: FilteredReportItem[];
+    summary: {
+      totalChecked: number;
+      acceptedWebhooks: number;
+      rejectedWebhooks: number;
+      savedChecks: number;
+      filteredOutCount: number;
+      pastDueHiddenCount: number;
+      nonNewRfpCount: number;
+      duplicateCount: number;
+    };
+    undoableDismissCount: number;
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+    window: string;
+  };
+
+  if (canUseRawSql) {
+    responsePayload = await withDbRetry(async (db) => {
+      const result = await executeFilteredReportsSql(db, {
+        allowedIds,
+        windowStart,
+        todayIst,
+        categoryFilter,
+        q,
+        pageNum,
+        limit,
+        onQueryDone: () => {
+          tQueryEnd = Date.now();
+        },
+      });
+      return {
+        ...result,
+        items: stripBlockedFields(result.items, authCheck.policy, authCheck.effectiveRole),
+        window: windowKey,
+      };
+    });
+  } else {
+    const fallbackRes = await executeFilteredReportsFallback(initialDb, {
+      allowedIds,
+      windowStart,
+      todayIst,
+      categoryFilter,
+      q,
+      pageNum,
+      limit,
+      windowKey,
+    });
+    tQueryEnd = Date.now();
+    responsePayload = {
+      ...fallbackRes,
+      items: stripBlockedFields(fallbackRes.items, authCheck.policy, authCheck.effectiveRole),
+    };
+  }
+
+  const tDone = Date.now();
+  const authMs = tAuth - tStart;
+  const queryMs = Math.max(0, tQueryEnd - tAuth);
+  const transformMs = Math.max(0, tDone - tQueryEnd);
+  const totalMs = tDone - tStart;
+
+  if (process.env.NODE_ENV !== "test" && totalMs > 500) {
+    console.info(
+      `[api/filtered-reports] window=${windowKey} category=${categoryFilter} page=${responsePayload.page} total=${responsePayload.total} auth=${authMs}ms query=${queryMs}ms transform=${transformMs}ms total=${totalMs}ms`
+    );
+  }
+
+  return NextResponse.json(responsePayload, {
+    headers: {
+      "Server-Timing": `auth;dur=${authMs},query;dur=${queryMs},transform;dur=${transformMs},total;dur=${totalMs}`,
+    },
+  });
+}
+
+type PgRow = Record<string, unknown>;
+
+async function executeFilteredReportsSql(
+  db: AppDb,
+  params: {
+    allowedIds: number[] | null;
+    windowStart: Date | null;
+    todayIst: string;
+    categoryFilter: string;
+    q: string;
+    pageNum: number;
+    limit: number;
+    onQueryDone?: () => void;
+  }
+) {
+  const { allowedIds, windowStart, todayIst, categoryFilter, q, pageNum, limit, onQueryDone } = params;
+  const allowedInSql =
+    allowedIds && allowedIds.length > 0
+      ? sql`(${sql.join(allowedIds.map((id) => sql`${id}`), sql`, `)})`
+      : null;
+
+  const schoolScopeSql =
+    allowedIds === null
+      ? sql`true`
+      : allowedInSql
+        ? sql`s.connection_id IN ${allowedInSql}`
+        : sql`false`;
+  const changeScopeSql =
+    allowedIds === null
+      ? sql`true`
+      : allowedInSql
+        ? sql`(rc.connection_id IS NULL OR rc.connection_id IN ${allowedInSql})`
+        : sql`rc.connection_id IS NULL`;
+  const attemptScopeSql =
+    allowedIds === null
+      ? sql`true`
+      : allowedInSql
+        ? sql`(wa.connection_id IS NULL OR wa.connection_id IN ${allowedInSql})`
+        : sql`wa.connection_id IS NULL`;
+  const dupScopeSql =
+    allowedIds === null
+      ? sql`true`
+      : allowedInSql
+        ? sql`(ra.connection_id IN ${allowedInSql} OR rb.connection_id IN ${allowedInSql} OR (ra.connection_id IS NULL AND rb.connection_id IS NULL))`
+        : sql`(ra.connection_id IS NULL AND rb.connection_id IS NULL)`;
+
+  const windowIso = windowStart ? windowStart.toISOString() : null;
+  const ledgerWindowSql = windowIso ? sql`cl.updated_at >= ${windowIso}::timestamptz` : sql`true`;
+  const rcWindowSql = windowIso ? sql`rc.created_at >= ${windowIso}::timestamptz` : sql`true`;
+  const attemptWindowSql = windowIso ? sql`wa.attempted_at >= ${windowIso}::timestamptz` : sql`true`;
+  const plWindowSql = windowIso ? sql`pl.processed_at >= ${windowIso}::timestamptz` : sql`true`;
+  const dupWindowSql = windowIso ? sql`pd.created_at >= ${windowIso}::timestamptz` : sql`true`;
+
+  const defaultVisibleListSql = sql`(${sql.join(
+    DEFAULT_VISIBLE_CHANGE_TYPES.map((t) => sql`${t}`),
+    sql`, `
+  )})`;
+
+  const buildBaseCtesSql = (options: {
+    includeLedger: boolean;
+    includeRc: boolean;
+    includeAttempts: boolean;
+    includePl: boolean;
+    includeDup: boolean;
+  }) => sql`
+    rc_base AS (
+      SELECT
+        rc.id,
+        COALESCE(rc.created_at, rc.detected_at) AS sort_ts,
+        CASE
+          WHEN rc.change_type = 'not_relevant' THEN 'not_relevant'
+          WHEN rc.change_type = 'filtered_noise' THEN 'filtered_noise'
+          WHEN rc.due_date_parsed IS NOT NULL AND rc.due_date_parsed <> '' AND rc.due_date_parsed < ${todayIst} THEN 'past_due'
+          ELSE 'non_new_rfp'
+        END AS category
+      FROM rfp_changes rc
+      LEFT JOIN schools s ON s.id = rc.school_id
+      WHERE (rc.school_id IS NULL OR s.is_test = false)
+        AND (
+          rc.change_type IN ('not_relevant', 'filtered_noise')
+          OR (rc.due_date_parsed IS NOT NULL AND rc.due_date_parsed <> '' AND rc.due_date_parsed < ${todayIst})
+          OR (rc.needs_review = false AND rc.change_type NOT IN ${defaultVisibleListSql})
+        )
+        AND ${changeScopeSql}
+        AND ${rcWindowSql}
+    ),
+    pl_latest AS (
+      SELECT DISTINCT ON (pl.webhook_event_id)
+        pl.webhook_event_id,
+        pl.details
+      FROM processing_log pl
+      WHERE pl.webhook_event_id IS NOT NULL
+      ORDER BY pl.webhook_event_id, pl.id DESC
+    ),
+    ledger_all AS (
+      SELECT
+        cl.id,
+        cl.outcome,
+        cl.outcome_detail,
+        cl.linked_change_ids,
+        cl.webhook_event_id,
+        COALESCE(cl.updated_at, cl.received_at) AS sort_ts,
+        CASE
+          WHEN cl.outcome = 'duplicate' OR LOWER(cl.outcome_detail) LIKE '%duplicate%' OR LOWER(COALESCE(pl_lat.details, '')) LIKE '%deduplicated%' THEN 'duplicate'
+          WHEN cl.outcome = 'no_content_change' THEN 'no_content_change'
+          WHEN cl.outcome = 'unreadable_content' THEN 'unreadable_content'
+          WHEN LOWER(cl.outcome_detail) LIKE '%baseline%' THEN 'baseline'
+          WHEN LOWER(cl.outcome_detail) LIKE '%not_relevant%' THEN 'not_relevant'
+          ELSE 'filtered_noise'
+        END AS category
+      FROM check_ledger cl
+      LEFT JOIN schools s ON s.id = cl.school_id
+      LEFT JOIN pl_latest pl_lat ON pl_lat.webhook_event_id = cl.webhook_event_id
+      WHERE (cl.school_id IS NULL OR s.is_test = false)
+        AND ${schoolScopeSql}
+        AND ${ledgerWindowSql}
+    ),
+    ledger_rc_overlap AS (
+      SELECT DISTINCT la.id
+      FROM ledger_all la
+      CROSS JOIN LATERAL jsonb_array_elements_text(
+        CASE WHEN jsonb_typeof(la.linked_change_ids) = 'array' THEN la.linked_change_ids ELSE '[]'::jsonb END
+      ) AS elem(val)
+      INNER JOIN rc_base rb ON elem.val ~ '^[0-9]+$' AND rb.id = elem.val::int
+      WHERE ${options.includeLedger ? sql`true` : sql`false`}
+    ),
+    ledger_visible AS (
+      SELECT la.id, la.sort_ts, la.category
+      FROM ledger_all la
+      LEFT JOIN ledger_rc_overlap lro ON lro.id = la.id
+      WHERE ${options.includeLedger ? sql`true` : sql`false`}
+        AND lro.id IS NULL
+        AND NOT (la.outcome = 'analysed' AND la.outcome_detail = 'rfp_changes_saved' AND jsonb_typeof(la.linked_change_ids) = 'array' AND jsonb_array_length(la.linked_change_ids) > 0)
+        AND la.outcome <> 'pending'
+    ),
+    attempt_stats AS (
+      SELECT
+        COUNT(*) FILTER (WHERE wa.result = 'accepted')::int AS accepted_webhooks,
+        COUNT(*) FILTER (WHERE wa.result <> 'accepted')::int AS rejected_webhooks
+      FROM webhook_attempts wa
+      WHERE ${attemptScopeSql}
+        AND ${attemptWindowSql}
+    ),
+    pl_fallback AS (
+      SELECT
+        pl.id,
+        pl.processed_at AS sort_ts,
+        CASE WHEN pl.outcome = 'baseline' THEN 'baseline' ELSE 'filtered_noise' END AS category
+      FROM processing_log pl
+      INNER JOIN schools s ON s.id = pl.school_id
+      LEFT JOIN ledger_all la ON la.webhook_event_id = pl.webhook_event_id
+      WHERE ${options.includePl ? sql`true` : sql`false`}
+        AND s.is_test = false
+        AND pl.outcome IN ('filtered_noise', 'baseline')
+        AND ${schoolScopeSql}
+        AND ${plWindowSql}
+        AND la.webhook_event_id IS NULL
+    ),
+    dup_pairs_visible AS (
+      SELECT
+        pd.id,
+        pd.created_at AS sort_ts,
+        'duplicate'::text AS category
+      FROM possible_duplicates pd
+      INNER JOIN rfps ra ON ra.id = pd.rfp_id_a
+      INNER JOIN rfps rb ON rb.id = pd.rfp_id_b
+      WHERE ${options.includeDup ? sql`true` : sql`false`}
+        AND pd.status = 'pending'
+        AND ${dupScopeSql}
+        AND ${dupWindowSql}
+    )
+  `;
+
+  const catMatches = (cats: string[]) =>
+    categoryFilter === "all" ||
+    (categoryFilter === "filtered_out" &&
+      cats.some((c) => ["not_relevant", "filtered_noise", "no_content_change", "unreadable_content", "baseline"].includes(c))) ||
+    cats.includes(categoryFilter);
+
+  const includeLedger = catMatches(["duplicate", "not_relevant", "filtered_noise", "no_content_change", "unreadable_content", "baseline"]);
+  const includeRc = catMatches(["not_relevant", "filtered_noise", "past_due", "non_new_rfp"]);
+  const includeAttempts = catMatches(["rejected_webhook"]);
+  const includePl = catMatches(["baseline", "filtered_noise"]);
+  const includeDup = catMatches(["duplicate"]);
+
+  const categoryCondSql =
+    categoryFilter === "all"
+      ? sql`true`
+      : categoryFilter === "filtered_out"
+        ? sql`u.category IN ('not_relevant', 'filtered_noise', 'no_content_change', 'unreadable_content', 'baseline')`
+        : sql`u.category = ${categoryFilter}`;
+
+  const qPattern = q ? `%${q}%` : null;
+  const searchCondLedgerSql = qPattern
+    ? sql`(
+        COALESCE(s.name, 'Page #' || cl.page_id) ILIKE ${qPattern}
+        OR COALESCE(s.page_url, '') ILIKE ${qPattern}
+        OR COALESCE(mt.rfp_title, '') ILIKE ${qPattern}
+        OR COALESCE(mt.rfp_id, '') ILIKE ${qPattern}
+        OR cl.outcome_detail ILIKE ${qPattern}
+        OR cl.outcome ILIKE ${qPattern}
+        OR COALESCE(pl_lat.details, '') ILIKE ${qPattern}
+        OR ('Duplicate of "' || COALESCE(NULLIF(mt.rfp_title, ''), NULLIF(mt.rfp_id, ''), '') || '"') ILIKE ${qPattern}
+        OR (CASE WHEN cl.outcome_detail = 'user_marked_not_relevant' THEN 'User marked Not New RFP (saved for AI learning)' ELSE '' END) ILIKE ${qPattern}
+        OR COALESCE(we.parsed_body->>'markdown_difference', we.parsed_body->>'human_difference', '') ILIKE ${qPattern}
+      )`
+    : sql`true`;
+  const searchCondRcSql = qPattern
+    ? sql`(
+        COALESCE(s.name, NULLIF(rc.agency_name, ''), 'Direct Source') ILIKE ${qPattern}
+        OR COALESCE(s.page_url, '') ILIKE ${qPattern}
+        OR rc.rfp_title ILIKE ${qPattern}
+        OR rc.rfp_id ILIKE ${qPattern}
+        OR rc.summary ILIKE ${qPattern}
+        OR rc.change_type ILIKE ${qPattern}
+        OR ('Hidden by Past Due filter (due ' || COALESCE(NULLIF(rc.due_date, ''), rc.due_date_parsed) || ')') ILIKE ${qPattern}
+        OR ('Hidden from default view (change type: ' || rc.change_type || ')') ILIKE ${qPattern}
+        OR rc.old_value ILIKE ${qPattern}
+        OR rc.new_value ILIKE ${qPattern}
+        OR rc.raw_diff::text ILIKE ${qPattern}
+      )`
+    : sql`true`;
+  const searchCondAttemptSql = qPattern
+    ? sql`(
+        'PageCrawl Webhook Request' ILIKE ${qPattern}
+        OR ('HTTP ' || wa.http_status || ' (' || wa.result || '): ' || wa.reason) ILIKE ${qPattern}
+        OR wa.reason ILIKE ${qPattern}
+        OR wa.result ILIKE ${qPattern}
+        OR '(Payload not stored because webhook signature/validation failed)' ILIKE ${qPattern}
+      )`
+    : sql`true`;
+  const searchCondPlSql = qPattern
+    ? sql`(
+        COALESCE(s.name, 'Unknown School') ILIKE ${qPattern}
+        OR COALESCE(s.page_url, '') ILIKE ${qPattern}
+        OR pl.details ILIKE ${qPattern}
+        OR pl.outcome ILIKE ${qPattern}
+        OR COALESCE(we.parsed_body->>'markdown_difference', we.parsed_body->>'human_difference', '') ILIKE ${qPattern}
+      )`
+    : sql`true`;
+  const searchCondDupSql = qPattern
+    ? sql`(
+        COALESCE(sb.name, rb.agency, sa.name, ra.agency, '') ILIKE ${qPattern}
+        OR COALESCE(sb.page_url, rb.source_page_url, rb.detail_url, '') ILIKE ${qPattern}
+        OR COALESCE(ra.title, '') ILIKE ${qPattern}
+        OR COALESCE(ra.rfp_number, '') ILIKE ${qPattern}
+        OR COALESCE(rb.title, '') ILIKE ${qPattern}
+        OR COALESCE(rb.rfp_number, '') ILIKE ${qPattern}
+        OR COALESCE(rb.description, '') ILIKE ${qPattern}
+        OR pd.reason ILIKE ${qPattern}
+      )`
+    : sql`true`;
+
+  const summaryQuery = sql`
+    WITH ${buildBaseCtesSql({
+      includeLedger: true,
+      includeRc: true,
+      includeAttempts: true,
+      includePl: true,
+      includeDup: true,
+    })},
+    combined_cats AS (
+      SELECT category FROM ledger_visible
+      UNION ALL
+      SELECT category FROM rc_base
+      UNION ALL
+      SELECT category FROM pl_fallback
+      UNION ALL
+      SELECT category FROM dup_pairs_visible
+    )
+    SELECT
+      ((SELECT COUNT(*)::int FROM ledger_all) + COALESCE((SELECT rejected_webhooks FROM attempt_stats), 0))::int AS total_checked,
+      COALESCE((SELECT accepted_webhooks FROM attempt_stats), 0)::int AS accepted_webhooks,
+      COALESCE((SELECT rejected_webhooks FROM attempt_stats), 0)::int AS rejected_webhooks,
+      COALESCE((SELECT COUNT(*) FILTER (WHERE outcome = 'analysed' AND outcome_detail = 'rfp_changes_saved' AND jsonb_typeof(linked_change_ids) = 'array' AND jsonb_array_length(linked_change_ids) > 0)::int FROM ledger_all), 0)::int AS saved_checks,
+      COALESCE((SELECT COUNT(*) FILTER (WHERE category IN ('not_relevant', 'filtered_noise', 'no_content_change', 'unreadable_content', 'baseline'))::int FROM combined_cats), 0)::int AS filtered_out_count,
+      COALESCE((SELECT COUNT(*) FILTER (WHERE category = 'past_due')::int FROM rc_base), 0)::int AS past_due_hidden_count,
+      COALESCE((SELECT COUNT(*) FILTER (WHERE category = 'non_new_rfp')::int FROM rc_base), 0)::int AS non_new_rfp_count,
+      COALESCE((SELECT COUNT(*) FILTER (WHERE category = 'duplicate')::int FROM combined_cats), 0)::int AS duplicate_count,
+      COALESCE((
+        SELECT COUNT(*)::int
+        FROM rfp_changes rc
+        LEFT JOIN schools s ON s.id = rc.school_id
+        WHERE (rc.school_id IS NULL OR s.is_test = false)
+          AND rc.change_type = 'not_relevant'
+          AND rc.raw_diff ? '_undoSnapshot'
+          AND ${changeScopeSql}
+      ), 0)::int AS undoable_dismiss_count
+  `;
+
+  const pagedQuery = sql`
+    WITH ${buildBaseCtesSql({
+      includeLedger,
+      includeRc,
+      includeAttempts,
+      includePl,
+      includeDup,
+    })},
+    unified AS (
+      ${includeLedger ? sql`
+        SELECT 'check_ledger'::text AS ref_kind, lv.id AS ref_id, lv.sort_ts, lv.category
+        FROM ledger_visible lv
+        ${qPattern ? sql`
+          INNER JOIN check_ledger cl ON cl.id = lv.id
+          LEFT JOIN schools s ON s.id = cl.school_id
+          LEFT JOIN pl_latest pl_lat ON pl_lat.webhook_event_id = cl.webhook_event_id
+          LEFT JOIN webhook_events we ON we.id = cl.webhook_event_id
+          LEFT JOIN rfp_changes mt ON (jsonb_typeof(cl.linked_change_ids) = 'array' AND jsonb_array_length(cl.linked_change_ids) > 0 AND (cl.linked_change_ids->>0) ~ '^[0-9]+$' AND mt.id = (cl.linked_change_ids->>0)::int)
+          WHERE ${searchCondLedgerSql}
+        ` : sql``}
+      ` : sql`SELECT NULL::text AS ref_kind, NULL::int AS ref_id, NULL::timestamptz AS sort_ts, NULL::text AS category WHERE false`}
+      UNION ALL
+      ${includeRc ? sql`
+        SELECT 'rfp_change'::text AS ref_kind, rb.id AS ref_id, rb.sort_ts, rb.category
+        FROM rc_base rb
+        ${qPattern ? sql`
+          INNER JOIN rfp_changes rc ON rc.id = rb.id
+          LEFT JOIN schools s ON s.id = rc.school_id
+          WHERE ${searchCondRcSql}
+        ` : sql``}
+      ` : sql`SELECT NULL::text AS ref_kind, NULL::int AS ref_id, NULL::timestamptz AS sort_ts, NULL::text AS category WHERE false`}
+      UNION ALL
+      ${includeAttempts ? sql`
+        SELECT 'webhook_attempt'::text AS ref_kind, wa.id AS ref_id, wa.attempted_at AS sort_ts, 'rejected_webhook'::text AS category
+        FROM webhook_attempts wa
+        WHERE wa.result <> 'accepted'
+          AND ${attemptScopeSql}
+          AND ${attemptWindowSql}
+          AND ${searchCondAttemptSql}
+      ` : sql`SELECT NULL::text AS ref_kind, NULL::int AS ref_id, NULL::timestamptz AS sort_ts, NULL::text AS category WHERE false`}
+      UNION ALL
+      ${includePl ? sql`
+        SELECT 'processing_log'::text AS ref_kind, pf.id AS ref_id, pf.sort_ts, pf.category
+        FROM pl_fallback pf
+        ${qPattern ? sql`
+          INNER JOIN processing_log pl ON pl.id = pf.id
+          INNER JOIN schools s ON s.id = pl.school_id
+          LEFT JOIN webhook_events we ON we.id = pl.webhook_event_id
+          WHERE ${searchCondPlSql}
+        ` : sql``}
+      ` : sql`SELECT NULL::text AS ref_kind, NULL::int AS ref_id, NULL::timestamptz AS sort_ts, NULL::text AS category WHERE false`}
+      UNION ALL
+      ${includeDup ? sql`
+        SELECT 'possible_duplicate'::text AS ref_kind, dp.id AS ref_id, dp.sort_ts, dp.category
+        FROM dup_pairs_visible dp
+        ${qPattern ? sql`
+          INNER JOIN possible_duplicates pd ON pd.id = dp.id
+          INNER JOIN rfps ra ON ra.id = pd.rfp_id_a
+          INNER JOIN rfps rb ON rb.id = pd.rfp_id_b
+          LEFT JOIN schools sa ON sa.id = ra.school_id
+          LEFT JOIN schools sb ON sb.id = rb.school_id
+          WHERE ${searchCondDupSql}
+        ` : sql``}
+      ` : sql`SELECT NULL::text AS ref_kind, NULL::int AS ref_id, NULL::timestamptz AS sort_ts, NULL::text AS category WHERE false`}
+    ),
+    filtered_items AS (
+      SELECT u.ref_kind, u.ref_id, u.sort_ts, u.category
+      FROM unified u
+      WHERE ${categoryCondSql}
+    ),
+    counts AS (
+      SELECT COUNT(*)::int AS total FROM filtered_items
+    ),
+    bounds AS (
+      SELECT
+        total,
+        GREATEST(1, CEIL(total::numeric / ${limit})::int)::int AS total_pages,
+        LEAST(${pageNum}, GREATEST(1, CEIL(total::numeric / ${limit})::int))::int AS safe_page
+      FROM counts
+    )
+    SELECT
+      f.ref_kind,
+      f.ref_id,
+      f.sort_ts,
+      f.category,
+      b.total,
+      b.total_pages,
+      b.safe_page
+    FROM filtered_items f
+    CROSS JOIN bounds b
+    ORDER BY f.sort_ts DESC, f.ref_id DESC
+    LIMIT ${limit}
+    OFFSET (SELECT (safe_page - 1) * ${limit} FROM bounds)
+  `;
+
+  const [summaryRes, pagedRes] = await Promise.all([
+    db.execute(summaryQuery),
+    db.execute(pagedQuery),
+  ]);
+
+  const sRow = ((summaryRes as { rows?: PgRow[] }).rows?.[0] ?? {}) as PgRow;
+  const summary = {
+    totalChecked: Number(sRow.total_checked ?? 0),
+    acceptedWebhooks: Number(sRow.accepted_webhooks ?? 0),
+    rejectedWebhooks: Number(sRow.rejected_webhooks ?? 0),
+    savedChecks: Number(sRow.saved_checks ?? 0),
+    filteredOutCount: Number(sRow.filtered_out_count ?? 0),
+    pastDueHiddenCount: Number(sRow.past_due_hidden_count ?? 0),
+    nonNewRfpCount: Number(sRow.non_new_rfp_count ?? 0),
+    duplicateCount: Number(sRow.duplicate_count ?? 0),
+  };
+  const undoableDismissCount = Number(sRow.undoable_dismiss_count ?? 0);
+
+  const keyRows = ((pagedRes as { rows?: PgRow[] }).rows ?? []) as Array<{
+    ref_kind: FilteredReportItem["refKind"];
+    ref_id: number;
+    sort_ts: Date | string;
+    category: FilteredCategory;
+    total: number;
+    total_pages: number;
+    safe_page: number;
+  }>;
+
+  const total = keyRows.length > 0 ? Number(keyRows[0]!.total ?? 0) : 0;
+  const totalPages = keyRows.length > 0 ? Math.max(1, Number(keyRows[0]!.total_pages ?? 1)) : 1;
+  const safePage = keyRows.length > 0 ? Math.min(pageNum, totalPages) : 1;
+
+  if (keyRows.length === 0) {
+    onQueryDone?.();
+    return { items: [], summary, undoableDismissCount, total, page: safePage, limit, totalPages };
+  }
+
+  const pageLedgerIds = keyRows.filter((k) => k.ref_kind === "check_ledger").map((k) => Number(k.ref_id));
+  const pageRcIds = keyRows.filter((k) => k.ref_kind === "rfp_change").map((k) => Number(k.ref_id));
+  const pageAttemptIds = keyRows.filter((k) => k.ref_kind === "webhook_attempt").map((k) => Number(k.ref_id));
+  const pagePlIds = keyRows.filter((k) => k.ref_kind === "processing_log").map((k) => Number(k.ref_id));
+  const pageDupIds = keyRows.filter((k) => k.ref_kind === "possible_duplicate").map((k) => Number(k.ref_id));
+
+  // Hydrate full row payloads and diffs ONLY for the <= 25 returned keys on this page
+  const [ledgerRows, rcRows, attemptRows, plRows, dupRows, ledgerStatusRows, plReviewRows] = await Promise.all([
+    pageLedgerIds.length > 0
+      ? db
+          .select({
+            id: schema.checkLedger.id,
+            schoolId: schema.checkLedger.schoolId,
+            schoolName: sql<string>`COALESCE(${schema.schools.name}, 'Page #' || ${schema.checkLedger.pageId})`,
+            schoolUrl: sql<string>`COALESCE(${schema.schools.pageUrl}, '')`,
+            pagecrawlLink: sql<string>`COALESCE(${schema.schools.pagecrawlLink}, '')`,
+            sourcePath: schema.checkLedger.sourcePath,
+            pageId: schema.checkLedger.pageId,
+            checkId: schema.checkLedger.checkId,
+            receivedAt: schema.checkLedger.receivedAt,
+            updatedAt: schema.checkLedger.updatedAt,
+            outcome: schema.checkLedger.outcome,
+            outcomeDetail: schema.checkLedger.outcomeDetail,
+            linkedChangeIds: schema.checkLedger.linkedChangeIds,
+            adminPreserved: schema.checkLedger.adminPreserved,
+            webhookEventId: schema.checkLedger.webhookEventId,
+          })
+          .from(schema.checkLedger)
+          .leftJoin(schema.schools, eq(schema.checkLedger.schoolId, schema.schools.id))
+          .where(inArray(schema.checkLedger.id, pageLedgerIds))
+      : Promise.resolve([]),
+    pageRcIds.length > 0
+      ? db
+          .select({
+            id: schema.rfpChanges.id,
+            schoolId: schema.rfpChanges.schoolId,
+            schoolName: sql<string>`COALESCE(${schema.schools.name}, ${schema.rfpChanges.agencyName}, 'Direct Source')`,
+            schoolUrl: sql<string>`COALESCE(${schema.schools.pageUrl}, '')`,
+            pagecrawlLink: sql<string>`COALESCE(${schema.schools.pagecrawlLink}, '')`,
+            sourceKey: schema.rfpChanges.sourceKey,
+            changeType: schema.rfpChanges.changeType,
+            rfpId: schema.rfpChanges.rfpId,
+            rfpTitle: schema.rfpChanges.rfpTitle,
+            dueDate: schema.rfpChanges.dueDate,
+            dueDateParsed: schema.rfpChanges.dueDateParsed,
+            oldValue: schema.rfpChanges.oldValue,
+            newValue: schema.rfpChanges.newValue,
+            summary: schema.rfpChanges.summary,
+            reviewStatus: schema.rfpChanges.reviewStatus,
+            adminCorrected: schema.rfpChanges.adminCorrected,
+            createdAt: schema.rfpChanges.createdAt,
+            detectedAt: schema.rfpChanges.detectedAt,
+            rawAdded: sql<unknown>`${schema.rfpChanges.rawDiff}->'added_lines'`,
+            rawEdited: sql<unknown>`${schema.rfpChanges.rawDiff}->'edited_lines'`,
+            rawRemoved: sql<unknown>`${schema.rfpChanges.rawDiff}->'removed_lines'`,
+          })
+          .from(schema.rfpChanges)
+          .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
+          .where(inArray(schema.rfpChanges.id, pageRcIds))
+      : Promise.resolve([]),
+    pageAttemptIds.length > 0
+      ? db
+          .select({
+            id: schema.webhookAttempts.id,
+            attemptedAt: schema.webhookAttempts.attemptedAt,
+            route: schema.webhookAttempts.route,
+            result: schema.webhookAttempts.result,
+            httpStatus: schema.webhookAttempts.httpStatus,
+            reason: schema.webhookAttempts.reason,
+          })
+          .from(schema.webhookAttempts)
+          .where(inArray(schema.webhookAttempts.id, pageAttemptIds))
+      : Promise.resolve([]),
+    pagePlIds.length > 0
+      ? db
+          .select({
+            id: schema.processingLog.id,
+            schoolId: schema.processingLog.schoolId,
+            schoolName: schema.schools.name,
+            schoolUrl: schema.schools.pageUrl,
+            pagecrawlLink: schema.schools.pagecrawlLink,
+            webhookEventId: schema.processingLog.webhookEventId,
+            processedAt: schema.processingLog.processedAt,
+            outcome: schema.processingLog.outcome,
+            details: schema.processingLog.details,
+          })
+          .from(schema.processingLog)
+          .innerJoin(schema.schools, eq(schema.processingLog.schoolId, schema.schools.id))
+          .where(inArray(schema.processingLog.id, pagePlIds))
+      : Promise.resolve([]),
+    pageDupIds.length > 0
+      ? db
+          .select()
+          .from(schema.possibleDuplicates)
+          .where(inArray(schema.possibleDuplicates.id, pageDupIds))
+      : Promise.resolve([]),
+    pageLedgerIds.length > 0 && schema.hiddenSampleReviews
+      ? db
+          .select({
+            refId: schema.hiddenSampleReviews.refId,
+            verdict: schema.hiddenSampleReviews.verdict,
+          })
+          .from(schema.hiddenSampleReviews)
+          .where(
+            and(
+              eq(schema.hiddenSampleReviews.refKind, "check_ledger_status"),
+              inArray(schema.hiddenSampleReviews.refId, pageLedgerIds)
+            )
+          )
+          .catch(() => [])
+      : Promise.resolve([]),
+    pagePlIds.length > 0 && schema.hiddenSampleReviews
+      ? db
+          .select()
+          .from(schema.hiddenSampleReviews)
+          .where(inArray(schema.hiddenSampleReviews.refId, pagePlIds))
+          .catch(() => [])
+      : Promise.resolve([]),
+  ]);
+
+  const pageWebhookEventIds = Array.from(
+    new Set(
+      [...ledgerRows.map((r) => r.webhookEventId), ...plRows.map((p) => p.webhookEventId)].filter(
+        (id): id is number => id != null
+      )
+    )
+  );
+  const dupTargetIds = Array.from(
+    new Set(
+      ledgerRows
+        .flatMap((lr) => (Array.isArray(lr.linkedChangeIds) ? lr.linkedChangeIds : []))
+        .filter((cid): cid is number => Number.isInteger(cid) && cid > 0)
+    )
+  );
+  const dupRfpIds = Array.from(new Set(dupRows.flatMap((p) => [p.rfpIdA, p.rfpIdB])));
+
+  const [ledgerLogs, hydratedEvents, targetRows, dupRfpRows, dupLatestChanges] = await Promise.all([
+    pageWebhookEventIds.length > 0
+      ? db
+          .select({
+            webhookEventId: schema.processingLog.webhookEventId,
+            details: schema.processingLog.details,
+          })
+          .from(schema.processingLog)
+          .where(inArray(schema.processingLog.webhookEventId, pageWebhookEventIds))
+          .orderBy(desc(schema.processingLog.id))
+      : Promise.resolve([]),
+    pageWebhookEventIds.length > 0
+      ? db
+          .select({
+            id: schema.webhookEvents.id,
+            pageName: sql<string>`COALESCE(${schema.webhookEvents.parsedBody}->'page'->>'name', '')`,
+            pageUrl: sql<string>`COALESCE(${schema.webhookEvents.parsedBody}->'page'->>'url', '')`,
+            pageLink: sql<string>`COALESCE(${schema.webhookEvents.parsedBody}->'page'->>'link', '')`,
+            markdownDiff: sql<string>`LEFT(COALESCE(${schema.webhookEvents.parsedBody}->>'markdown_difference', ${schema.webhookEvents.parsedBody}->>'human_difference', ''), 2500)`,
+          })
+          .from(schema.webhookEvents)
+          .where(inArray(schema.webhookEvents.id, pageWebhookEventIds))
+      : Promise.resolve([]),
+    dupTargetIds.length > 0
+      ? db
+          .select({
+            id: schema.rfpChanges.id,
+            rfpTitle: schema.rfpChanges.rfpTitle,
+            rfpId: schema.rfpChanges.rfpId,
+            agencyName: schema.rfpChanges.agencyName,
+            changeType: schema.rfpChanges.changeType,
+            needsReview: schema.rfpChanges.needsReview,
+            dueDateParsed: schema.rfpChanges.dueDateParsed,
+            detectedAt: schema.rfpChanges.detectedAt,
+          })
+          .from(schema.rfpChanges)
+          .where(inArray(schema.rfpChanges.id, dupTargetIds))
+      : Promise.resolve([]),
+    dupRfpIds.length > 0
+      ? db.select().from(schema.rfps).where(inArray(schema.rfps.id, dupRfpIds))
+      : Promise.resolve([]),
+    dupRfpIds.length > 0
+      ? db
+          .select({
+            id: schema.rfpChanges.id,
+            rfpRowId: schema.rfpChanges.rfpRowId,
+            reviewStatus: schema.rfpChanges.reviewStatus,
+            changeType: schema.rfpChanges.changeType,
+            needsReview: schema.rfpChanges.needsReview,
+            dueDateParsed: schema.rfpChanges.dueDateParsed,
+            detectedAt: schema.rfpChanges.detectedAt,
+          })
+          .from(schema.rfpChanges)
+          .where(inArray(schema.rfpChanges.rfpRowId, dupRfpIds))
+          .orderBy(desc(schema.rfpChanges.detectedAt), desc(schema.rfpChanges.id))
+      : Promise.resolve([]),
+  ]);
+
+  const dupSchoolIds = Array.from(
+    new Set(dupRfpRows.map((r) => r.schoolId).filter((id): id is number => id != null))
+  );
+  const dupSchoolRows =
+    dupSchoolIds.length > 0
+      ? await db
+          .select({
+            id: schema.schools.id,
+            name: schema.schools.name,
+            pageUrl: schema.schools.pageUrl,
+            pagecrawlLink: schema.schools.pagecrawlLink,
+          })
+          .from(schema.schools)
+          .where(inArray(schema.schools.id, dupSchoolIds))
+      : [];
+  onQueryDone?.();
+
+  const ledgerById = new Map(ledgerRows.map((r) => [r.id, r]));
+  const rcById = new Map(rcRows.map((r) => [r.id, r]));
+  const attemptById = new Map(attemptRows.map((a) => [a.id, a]));
+  const plById = new Map(plRows.map((p) => [p.id, p]));
+  const dupById = new Map(dupRows.map((d) => [d.id, d]));
+
+  const logDetailsByEventId = new Map<number, string>();
+  for (const lr of ledgerLogs) {
+    if (lr.webhookEventId && lr.details && !logDetailsByEventId.has(lr.webhookEventId)) {
+      logDetailsByEventId.set(lr.webhookEventId, lr.details);
+    }
+  }
+  const eventById = new Map(hydratedEvents.map((e) => [e.id, e]));
+  const dupTargetByChangeId = new Map(targetRows.map((t) => [t.id, t]));
+  const ledgerStatusMap = new Map<number, "new" | "reviewed" | "flagged">();
+  for (const s of ledgerStatusRows) {
+    if (s.verdict === "new" || s.verdict === "reviewed" || s.verdict === "flagged") {
+      ledgerStatusMap.set(s.refId, s.verdict);
+    }
+  }
+  const plVerdicts = new Map<number, string>();
+  const plStatusMap = new Map<number, "new" | "reviewed" | "flagged">();
+  for (const v of plReviewRows) {
+    if (v.refKind === "processing_log_status") {
+      if (v.verdict === "new" || v.verdict === "reviewed" || v.verdict === "flagged") {
+        plStatusMap.set(v.refId, v.verdict);
+      }
+    } else if (v.refKind === "processing_log") {
+      plVerdicts.set(v.refId, v.verdict);
+    }
+  }
+
+  const rfpMap = new Map(dupRfpRows.map((r) => [r.id, r]));
+  const dupSchoolMap = new Map(dupSchoolRows.map((s) => [s.id, s]));
+  const latestByRfp = new Map<
+    number,
+    {
+      id: number;
+      reviewStatus: string;
+      changeType: string;
+      needsReview: boolean;
+      dueDateParsed: string;
+      detectedAt: string;
+    }
+  >();
+  for (const ch of dupLatestChanges) {
+    if (ch.rfpRowId && !latestByRfp.has(ch.rfpRowId)) {
+      latestByRfp.set(ch.rfpRowId, {
+        id: ch.id,
+        reviewStatus: ch.reviewStatus,
+        changeType: ch.changeType,
+        needsReview: ch.needsReview,
+        dueDateParsed: ch.dueDateParsed,
+        detectedAt: ch.detectedAt instanceof Date ? ch.detectedAt.toISOString() : String(ch.detectedAt),
+      });
+    }
+  }
+
+  const items: FilteredReportItem[] = [];
+  for (const key of keyRows) {
+    const refId = Number(key.ref_id);
+    if (key.ref_kind === "check_ledger") {
+      const lr = ledgerById.get(refId);
+      if (!lr) continue;
+      const linked = Array.isArray(lr.linkedChangeIds) ? lr.linkedChangeIds : [];
+      const rawLogDetail = lr.webhookEventId ? logDetailsByEventId.get(lr.webhookEventId) ?? "" : "";
+      const category = classifyLedgerCategory(lr.outcome, lr.outcomeDetail, rawLogDetail);
+      const cleanLogDetail =
+        rawLogDetail && /^saved\s+\d+/i.test(rawLogDetail.trim()) ? "" : rawLogDetail;
+      const matchedTarget = linked.length > 0 ? dupTargetByChangeId.get(linked[0]) : undefined;
+      const matchedLocation = matchedTarget
+        ? describeMatchedChangeLocation(matchedTarget, todayIst, DEFAULT_VISIBLE_CHANGE_TYPES)
+        : undefined;
+      const matchedDetectedAt =
+        matchedTarget?.detectedAt instanceof Date
+          ? matchedTarget.detectedAt.toISOString()
+          : matchedTarget?.detectedAt
+            ? String(matchedTarget.detectedAt)
+            : undefined;
+      const duplicateOfInfo: DuplicateMatchInfo | undefined =
+        category === "duplicate" && matchedTarget && (matchedTarget.rfpTitle || matchedTarget.rfpId)
+          ? {
+              pairId: lr.id,
+              rfpTitle: matchedTarget.rfpTitle ?? "",
+              rfpNumber: matchedTarget.rfpId ?? "",
+              schoolName: matchedTarget.agencyName || lr.schoolName || "",
+              sourceKey: "pagecrawl",
+              similarity: 1,
+              matchedChangeId: matchedTarget.id,
+              matchedLocation,
+              matchedDetectedAt,
+            }
+          : undefined;
+      const isUserTrainedNotRel =
+        lr.outcomeDetail === "user_marked_not_relevant" || Boolean(lr.adminPreserved && category === "not_relevant");
+      const reason =
+        category === "duplicate"
+          ? matchedTarget?.rfpTitle || matchedTarget?.rfpId
+            ? `Duplicate of "${matchedTarget.rfpTitle || matchedTarget.rfpId}"${matchedTarget.rfpId && matchedTarget.rfpId !== matchedTarget.rfpTitle ? ` (${matchedTarget.rfpId})` : ""}${matchedLocation ? ` — currently in ${matchedLocation}` : " — already tracked"}`
+            : cleanLogDetail && !cleanLogDetail.toLowerCase().startsWith("deduplicated against")
+              ? cleanLogDetail
+              : "Duplicate check — matching RFP listing already tracked"
+          : lr.outcomeDetail === "user_marked_not_relevant"
+            ? "User marked Not New RFP (saved for AI learning)"
+            : cleanLogDetail || lr.outcomeDetail || lr.outcome;
+      const ev = lr.webhookEventId ? eventById.get(lr.webhookEventId) : undefined;
+      const parsedDiff = ev?.markdownDiff ? buildDiffSummaryFromMarkdown(ev.markdownDiff) : { diffSummary: undefined, diffLines: "" };
+      const finalSchoolName = !lr.schoolId && ev?.pageName ? ev.pageName : lr.schoolName;
+      const finalSchoolUrl = !lr.schoolUrl && ev?.pageUrl ? ev.pageUrl : lr.schoolUrl;
+      const finalPcLink = !lr.pagecrawlLink && ev?.pageLink ? ev.pageLink : lr.pagecrawlLink;
+      const diffLines = parsedDiff.diffLines || "(no diff text stored)";
+
+      items.push({
+        uid: `ledger:${lr.id}`,
+        refKind: "check_ledger",
+        refId: lr.id,
+        schoolId: lr.schoolId,
+        schoolName: finalSchoolName,
+        schoolUrl: finalSchoolUrl,
+        pagecrawlLink: finalPcLink,
+        sourceKey: "pagecrawl",
+        sourcePath: lr.sourcePath,
+        captureLabel: formatCaptureLabel(lr.sourcePath),
+        pageId: lr.pageId,
+        checkId: lr.checkId,
+        timestamp: (lr.updatedAt || lr.receivedAt).toISOString(),
+        category,
+        reason,
+        ...(duplicateOfInfo ? { duplicateOf: duplicateOfInfo } : {}),
+        diffLines,
+        diffSummary: parsedDiff.diffSummary,
+        rfpId: matchedTarget?.rfpId ?? "",
+        rfpTitle: matchedTarget?.rfpTitle ?? "",
+        dueDate: "",
+        hasProcurementSignal: QUICK_SIGNAL_RE.test(diffLines),
+        canRestore: Boolean(lr.webhookEventId && category !== "no_content_change"),
+        userTrainedNotRelevant: isUserTrainedNotRel,
+        reviewStatus: ledgerStatusMap.get(lr.id) ?? "new",
+      });
+    } else if (key.ref_kind === "rfp_change") {
+      const r = rcById.get(refId);
+      if (!r) continue;
+      const isNoiseOrNotRel = r.changeType === "not_relevant" || r.changeType === "filtered_noise";
+      const isPastDueOnly = !isNoiseOrNotRel && Boolean(r.dueDateParsed && r.dueDateParsed < todayIst);
+      const category: FilteredCategory =
+        r.changeType === "not_relevant"
+          ? "not_relevant"
+          : r.changeType === "filtered_noise"
+            ? "filtered_noise"
+            : isPastDueOnly
+              ? "past_due"
+              : "non_new_rfp";
+      const reason =
+        category === "past_due"
+          ? `Hidden by Past Due filter (due ${r.dueDate || r.dueDateParsed})`
+          : category === "non_new_rfp"
+            ? `Hidden from default view (change type: ${r.changeType})`
+            : r.summary || r.changeType;
+      const parsedDiff = buildDiffSummaryFromRaw(
+        { added_lines: r.rawAdded, edited_lines: r.rawEdited, removed_lines: r.rawRemoved },
+        r.oldValue,
+        r.newValue
+      );
+      const diffLines = parsedDiff.diffLines || "(no changed lines stored)";
+      items.push({
+        uid: `change:${r.id}`,
+        refKind: "rfp_change",
+        refId: r.id,
+        schoolId: r.schoolId,
+        schoolName: r.schoolName,
+        schoolUrl: r.schoolUrl,
+        pagecrawlLink: r.pagecrawlLink,
+        sourceKey: r.sourceKey || "pagecrawl",
+        sourcePath: r.sourceKey || "pagecrawl",
+        captureLabel: r.sourceKey && r.sourceKey !== "pagecrawl" ? r.sourceKey.toUpperCase() : "PageCrawl",
+        pageId: "",
+        checkId: "",
+        timestamp: (r.createdAt || r.detectedAt).toISOString(),
+        category,
+        reason,
+        diffLines,
+        diffSummary: parsedDiff.diffSummary,
+        rfpId: r.rfpId,
+        rfpTitle: r.rfpTitle,
+        dueDate: r.dueDate,
+        hasProcurementSignal: QUICK_SIGNAL_RE.test(`${r.rfpTitle} ${r.rfpId} ${diffLines}`),
+        canRestore: true,
+        userTrainedNotRelevant: Boolean(r.adminCorrected && r.changeType === "not_relevant"),
+        reviewStatus: r.reviewStatus === "reviewed" || r.reviewStatus === "flagged" ? r.reviewStatus : "new",
+      });
+    } else if (key.ref_kind === "webhook_attempt") {
+      const a = attemptById.get(refId);
+      if (!a) continue;
+      items.push({
+        uid: `attempt:${a.id}`,
+        refKind: "webhook_attempt",
+        refId: a.id,
+        schoolId: null,
+        schoolName: "PageCrawl Webhook Request",
+        schoolUrl: "",
+        pagecrawlLink: "",
+        sourceKey: "pagecrawl",
+        sourcePath: a.route,
+        captureLabel: formatCaptureLabel(a.route),
+        pageId: "",
+        checkId: "",
+        timestamp: a.attemptedAt.toISOString(),
+        category: "rejected_webhook",
+        reason: `HTTP ${a.httpStatus} (${a.result}): ${a.reason || "Rejected before payload storage"}`,
+        diffLines: "(Payload not stored because webhook signature/validation failed)",
+        rfpId: "",
+        rfpTitle: "",
+        dueDate: "",
+        hasProcurementSignal: false,
+        canRestore: false,
+      });
+    } else if (key.ref_kind === "processing_log") {
+      const p = plById.get(refId);
+      if (!p) continue;
+      const ev = p.webhookEventId ? eventById.get(p.webhookEventId) : undefined;
+      const parsedDiff = ev?.markdownDiff
+        ? buildDiffSummaryFromMarkdown(ev.markdownDiff)
+        : { diffSummary: undefined, diffLines: "" };
+      const diffLines = parsedDiff.diffLines || "(no diff text stored)";
+      const cat: FilteredCategory = p.outcome === "baseline" ? "baseline" : "filtered_noise";
+      const verdict = plVerdicts.get(p.id) ?? null;
+      items.push({
+        uid: `log:${p.id}`,
+        refKind: "processing_log",
+        refId: p.id,
+        schoolId: p.schoolId,
+        schoolName: p.schoolName || "Unknown School",
+        schoolUrl: p.schoolUrl || "",
+        pagecrawlLink: p.pagecrawlLink || "",
+        sourceKey: "pagecrawl",
+        sourcePath: "processing_log",
+        captureLabel: "Filtered Log",
+        pageId: "",
+        checkId: "",
+        timestamp: (p.processedAt instanceof Date ? p.processedAt : new Date(p.processedAt)).toISOString(),
+        category: cat,
+        reason: p.details || p.outcome,
+        diffLines,
+        diffSummary: parsedDiff.diffSummary,
+        rfpId: "",
+        rfpTitle: "",
+        dueDate: "",
+        hasProcurementSignal: QUICK_SIGNAL_RE.test(diffLines),
+        canRestore: true,
+        userTrainedNotRelevant: verdict === "correct_hide",
+        reviewStatus: plStatusMap.get(p.id) ?? "new",
+      });
+    } else if (key.ref_kind === "possible_duplicate") {
+      const p = dupById.get(refId);
+      if (!p) continue;
+      const a = rfpMap.get(p.rfpIdA);
+      const b = rfpMap.get(p.rfpIdB);
+      if (!a || !b) continue;
+      const schoolA = a.schoolId ? dupSchoolMap.get(a.schoolId) : undefined;
+      const schoolB = b.schoolId ? dupSchoolMap.get(b.schoolId) : undefined;
+      const changeB = latestByRfp.get(b.id);
+      const changeA = latestByRfp.get(a.id);
+      const matchedLocA = changeA
+        ? describeMatchedChangeLocation(changeA, todayIst, DEFAULT_VISIBLE_CHANGE_TYPES)
+        : "Tracked RFPs Archive";
+      const primaryTitle = a.title || a.rfpNumber || "Existing RFP";
+      const pct = Math.round(p.similarity * 100);
+      const reasonText = `Duplicate of "${primaryTitle}"${a.rfpNumber ? ` (${a.rfpNumber})` : ""} — ${pct}% match (${p.reason}) · currently in ${matchedLocA}`;
+      items.push({
+        uid: `duplicate:${p.id}`,
+        refKind: "possible_duplicate",
+        refId: p.id,
+        inspectChangeId: changeB?.id ?? changeA?.id ?? null,
+        schoolId: b.schoolId,
+        schoolName: schoolB?.name ?? b.agency ?? schoolA?.name ?? a.agency ?? "Unknown School",
+        schoolUrl: schoolB?.pageUrl || b.sourcePageUrl || b.detailUrl || "",
+        pagecrawlLink: schoolB?.pagecrawlLink ?? "",
+        sourceKey: b.sourceKey || "pagecrawl",
+        sourcePath: b.sourceKey || "pagecrawl",
+        captureLabel: "Duplicate Check",
+        pageId: "",
+        checkId: "",
+        timestamp: (p.createdAt instanceof Date ? p.createdAt : new Date(p.createdAt)).toISOString(),
+        category: "duplicate",
+        reason: reasonText,
+        duplicateOf: {
+          pairId: p.id,
+          rfpTitle: a.title,
+          rfpNumber: a.rfpNumber,
+          schoolName: schoolA?.name ?? a.agency ?? "",
+          sourceKey: a.sourceKey,
+          similarity: p.similarity,
+          matchedChangeId: changeA?.id ?? null,
+          matchedLocation: matchedLocA,
+          matchedDetectedAt: changeA?.detectedAt,
+        },
+        diffLines: b.description || b.title || "(duplicate RFP record)",
+        rfpId: b.rfpNumber,
+        rfpTitle: b.title,
+        dueDate: b.dueDate,
+        hasProcurementSignal: QUICK_SIGNAL_RE.test(`${b.title} ${b.rfpNumber}`),
+        canRestore: true,
+        reviewStatus:
+          changeB?.reviewStatus === "reviewed" || changeB?.reviewStatus === "flagged"
+            ? changeB.reviewStatus
+            : "new",
+      });
+    }
+  }
+
+  return {
+    items,
+    summary,
+    undoableDismissCount,
+    total,
+    page: safePage,
+    limit,
+    totalPages,
+  };
+}
+
+async function executeFilteredReportsFallback(
+  db: AppDb,
+  params: {
+    allowedIds: number[] | null;
+    windowStart: Date | null;
+    todayIst: string;
+    categoryFilter: string;
+    q: string;
+    pageNum: number;
+    limit: number;
+    windowKey: string;
+  }
+) {
+  const { allowedIds, windowStart, todayIst, categoryFilter, q, pageNum, limit, windowKey } = params;
   const schoolScope = connectionScopeCondition(schema.schools.connectionId, allowedIds);
   const changeScope = connectionOrSharedScopeCondition(schema.rfpChanges.connectionId, allowedIds);
-  const db = getDb();
-  const todayIst = getTodayIstDateString();
 
   // 1. Check Ledger items (all checks evaluated in window)
   const ledgerConds = [
@@ -1255,7 +2322,7 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({
+  return {
     items: paged,
     summary,
     undoableDismissCount,
@@ -1264,7 +2331,7 @@ export async function GET(req: NextRequest) {
     limit,
     totalPages,
     window: windowKey,
-  });
+  };
 }
 
 const postSchema = z.object({
