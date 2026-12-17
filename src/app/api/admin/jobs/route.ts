@@ -1,5 +1,5 @@
 import { after, NextRequest, NextResponse } from "next/server";
-import { desc, eq, inArray, sql } from "drizzle-orm";
+import { desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { withDbRetry } from "@/db/retry";
@@ -53,6 +53,7 @@ export async function GET(req: NextRequest) {
       watchdogStates,
       watchdogLogs,
       unreadableSchools,
+      liveUnaccountedRows,
     ] = await withDbRetry(() =>
       Promise.all([
         db
@@ -188,6 +189,17 @@ export async function GET(req: NextRequest) {
             .orderBy(schema.schools.name)
             .limit(50)
         ).catch(() => []),
+        Promise.resolve(
+          db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(schema.webhookEvents)
+            .where(
+              sql`${schema.webhookEvents.receivedAt} >= NOW() - INTERVAL '48 hours' AND ${notInArray(
+                schema.webhookEvents.processStatus,
+                ["pending", "processing", "paused_quota", "processed"]
+              )}`
+            )
+        ).catch(() => []),
       ])
     );
 
@@ -207,11 +219,27 @@ export async function GET(req: NextRequest) {
     }
 
     const reconSummary = (lastReconciliation?.summary ?? {}) as Record<string, unknown>;
-    const coverageAlert =
-      Number(reconSummary.coverageUnaccounted ?? 0) > 0 ||
-      Number(reconSummary.hiddenWithSignalCount ?? 0) > 0 ||
-      Boolean(ledgerInvariant && !ledgerInvariant.ok) ||
-      reconSummary.ledgerInvariantOk === false;
+    const liveUnaccountedCount = Array.isArray(liveUnaccountedRows)
+      ? Number((liveUnaccountedRows[0] as { count?: number } | undefined)?.count ?? 0)
+      : Number(reconSummary.coverageUnaccounted ?? 0);
+    const hiddenWithSignalCount = Number(reconSummary.hiddenWithSignalCount ?? 0);
+    const coverageReasons: string[] = [];
+    if (liveUnaccountedCount > 0) {
+      coverageReasons.push(
+        `${liveUnaccountedCount} failed or unaccounted webhook event(s) in the last 48 hours`
+      );
+    }
+    if (hiddenWithSignalCount > 0) {
+      coverageReasons.push(
+        `${hiddenWithSignalCount} hidden/not-relevant record(s) matched procurement signals in last reconciliation (check Filtered-Out Records)`
+      );
+    }
+    if (ledgerInvariant && !ledgerInvariant.ok) {
+      coverageReasons.push(`Ledger invariant: ${ledgerInvariant.violations.join("; ")}`);
+    } else if (reconSummary.ledgerInvariantOk === false) {
+      coverageReasons.push("Last reconciliation reported a check ledger invariant mismatch");
+    }
+    const coverageAlert = coverageReasons.length > 0;
 
     const newestOurCheckAt = newestLedger?.receivedAt ? newestLedger.receivedAt.toISOString() : null;
     const syncRunsForPc = [lastPoll, lastCatchup, lastSuccessfulSync].filter(Boolean);
@@ -292,6 +320,7 @@ export async function GET(req: NextRequest) {
         (recentHourStats?.rejected1h ?? 0) > 0 && (recentHourStats?.accepted1h ?? 0) === 0,
       datasetStats,
       coverageAlert,
+      coverageReasons,
       ledgerInvariant,
       limiterStatus,
       watchdog: {

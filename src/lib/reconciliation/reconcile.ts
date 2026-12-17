@@ -201,6 +201,7 @@ export async function runDailyReconciliation(
         .where(
           and(
             inArray(schema.rfpChanges.changeType, ["not_relevant", "filtered_noise"]),
+            eq(schema.rfpChanges.adminCorrected, false),
             sql`${schema.rfpChanges.detectedAt} >= NOW() - INTERVAL '48 hours'`
           )
         );

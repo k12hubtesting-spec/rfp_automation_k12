@@ -108,8 +108,89 @@ export function sanitizeSheetError(err: unknown): string {
 }
 
 const DATE_HEADER_RE = /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s+\d{2}\/\d{2}\/\d{4}$/;
+const FLEXIBLE_DATE_HEADER_RE =
+  /^(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Mon|Tue|Tues|Wed|Thu|Thur|Fri|Sat|Sun)\s*,?\s+)?(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/i;
+const ISO_DATE_HEADER_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const MONTH_NAME_DATE_RE =
+  /^(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Mon|Tue|Tues|Wed|Thu|Thur|Fri|Sat|Sun)\s*,?\s+)?(?:(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*[,\s]+(\d{4})|(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\s+(\d{1,2}),?\s+(\d{4}))$/i;
 const TEST_HEADER_RE = /^TEST\b/i;
 const COLUMN_HEADER_RE = /^(sr\.?\s*no\.?|s\.?\s*no\.?|serial\s*(no\.?|number)?|no\.?|#|index)$/i;
+const MONTH_NAME_MAP: Record<string, number> = {
+  jan: 1,
+  feb: 2,
+  mar: 3,
+  apr: 4,
+  may: 5,
+  jun: 6,
+  jul: 7,
+  aug: 8,
+  sep: 9,
+  sept: 9,
+  oct: 10,
+  nov: 11,
+  dec: 12,
+};
+
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+function parseSheetDateKey(text: string): string | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+
+  const isoMatch = trimmed.match(ISO_DATE_HEADER_RE);
+  if (isoMatch) {
+    const year = Number(isoMatch[1]);
+    const month = Number(isoMatch[2]);
+    const day = Number(isoMatch[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${pad2(month)}/${pad2(day)}/${year}`;
+    }
+    return null;
+  }
+
+  const flexMatch = trimmed.match(FLEXIBLE_DATE_HEADER_RE);
+  if (flexMatch) {
+    const p1 = Number(flexMatch[1]);
+    const p2 = Number(flexMatch[2]);
+    const rawYear = Number(flexMatch[3]);
+    const year = flexMatch[3]!.length === 2 ? 2000 + rawYear : rawYear;
+    if (p1 >= 1 && p1 <= 12 && p2 >= 1 && p2 <= 31) {
+      return `${pad2(p1)}/${pad2(p2)}/${year}`;
+    }
+    if (p1 > 12 && p1 <= 31 && p2 >= 1 && p2 <= 12) {
+      return `${pad2(p2)}/${pad2(p1)}/${year}`;
+    }
+    return null;
+  }
+
+  const monthMatch = trimmed.match(MONTH_NAME_DATE_RE);
+  if (monthMatch) {
+    const day = Number(monthMatch[1] ?? monthMatch[5]);
+    const monRaw = String(monthMatch[2] ?? monthMatch[4] ?? "").toLowerCase();
+    const year = Number(monthMatch[3] ?? monthMatch[6]);
+    const month = MONTH_NAME_MAP[monRaw];
+    if (month && day >= 1 && day <= 31) {
+      return `${pad2(month)}/${pad2(day)}/${year}`;
+    }
+  }
+
+  return null;
+}
+
+function headersRepresentSameBlock(a: string, b: string): boolean {
+  if (a.trim() === b.trim()) return true;
+  const keyA = parseSheetDateKey(a);
+  const keyB = parseSheetDateKey(b);
+  return Boolean(keyA && keyB && keyA === keyB);
+}
+
+function parseRowIndexNumber(cellA: string): number | null {
+  const m = cellA.trim().match(/^(?:#\s*)?(\d+)(?:[.)])?$/);
+  if (!m) return null;
+  return parseInt(m[1]!, 10);
+}
 
 export interface ParsedColumnAState {
   lastUsedRow: number; // 1-based; 0 if empty
@@ -117,68 +198,103 @@ export interface ParsedColumnAState {
   lastIndexInCurrentBlock: number;
 }
 
-/**
- * Parses Column A of an assignment tab to find the last used row, current date header,
- * and last sequential index. Throws SheetLayoutError if human edits broke the structure.
- */
-export function parseTabColumnA(tabName: string, colAValues: string[][]): ParsedColumnAState {
+function parseTabSheetRowsInternal(rowValues: string[][]): {
+  state: ParsedColumnAState;
+  hasDataWithoutHeader: boolean;
+} {
+  // Scan occupancy across all fetched columns (A:F) so manual rows without a Column A
+  // index are still detected and never overwritten by subsequent auto-writes.
   let lastUsedRow = 0;
-  for (let i = colAValues.length - 1; i >= 0; i--) {
-    if (String(colAValues[i]?.[0] ?? "").trim() !== "") {
+  for (let i = rowValues.length - 1; i >= 0; i--) {
+    const row = rowValues[i] ?? [];
+    if (row.some((c) => String(c ?? "").trim() !== "")) {
       lastUsedRow = i + 1;
       break;
     }
   }
   if (lastUsedRow === 0) {
-    return { lastUsedRow: 0, currentHeader: null, lastIndexInCurrentBlock: 0 };
+    return {
+      state: { lastUsedRow: 0, currentHeader: null, lastIndexInCurrentBlock: 0 },
+      hasDataWithoutHeader: false,
+    };
   }
 
   let currentHeader: { row: number; text: string } | null = null;
   let lastIndexInCurrentBlock = 0;
-  let sawBlankSinceLastRow = false;
+  let hasDataWithoutHeader = false;
 
   for (let i = 0; i < lastUsedRow; i++) {
     const rowNum = i + 1;
-    const cell = String(colAValues[i]?.[0] ?? "").trim();
+    const row = rowValues[i] ?? [];
+    const cell = String(row[0] ?? "").trim();
+    const colB = String(row[1] ?? "").trim();
+    const hasOtherCols = row.slice(1).some((c) => String(c ?? "").trim() !== "");
+
     if (!cell) {
-      if (currentHeader) {
-        sawBlankSinceLastRow = true;
+      if (hasOtherCols) {
+        const looksLikeColumnHeader = !currentHeader && rowNum <= 2 && /^(school\s*name|school|district|agency)/i.test(colB);
+        if (!looksLikeColumnHeader) {
+          if (!currentHeader) {
+            hasDataWithoutHeader = true;
+          } else {
+            lastIndexInCurrentBlock += 1;
+          }
+        }
       }
       continue;
     }
 
-    if (!currentHeader && COLUMN_HEADER_RE.test(cell)) {
+    if (COLUMN_HEADER_RE.test(cell) && (!currentHeader || /^(school|district|agency)/i.test(colB))) {
       continue;
     }
 
-    if (DATE_HEADER_RE.test(cell) || TEST_HEADER_RE.test(cell)) {
+    if (!hasOtherCols && (DATE_HEADER_RE.test(cell) || TEST_HEADER_RE.test(cell) || parseSheetDateKey(cell) !== null)) {
       currentHeader = { row: rowNum, text: cell };
       lastIndexInCurrentBlock = 0;
-      sawBlankSinceLastRow = false;
       continue;
     }
 
-    if (/^\d+$/.test(cell)) {
+    const parsedNum = parseRowIndexNumber(cell);
+    if (parsedNum !== null) {
       if (!currentHeader) {
-        throw new SheetLayoutError(
-          `Sheet layout error in "${tabName}" at A${rowNum}: found index "${cell}" with no date header above it.`
-        );
+        hasDataWithoutHeader = true;
+      } else {
+        lastIndexInCurrentBlock = Math.max(lastIndexInCurrentBlock, parsedNum);
       }
-      if (sawBlankSinceLastRow) {
-        throw new SheetLayoutError(
-          `Sheet layout error in "${tabName}" at A${rowNum}: unexpected blank row inside block "${currentHeader.text}".`
-        );
-      }
-      lastIndexInCurrentBlock = parseInt(cell, 10);
       continue;
     }
 
-    throw new SheetLayoutError(
-      `Sheet layout error in "${tabName}" at A${rowNum}: unexpected value "${cell.slice(0, 40)}". Expected a date header or row index.`
-    );
+    // Manual entry row (data present in B..F) vs standalone manual section banner (B..F empty)
+    if (!hasOtherCols) {
+      currentHeader = { row: rowNum, text: cell };
+      lastIndexInCurrentBlock = 0;
+    } else if (!currentHeader) {
+      hasDataWithoutHeader = true;
+    } else {
+      lastIndexInCurrentBlock += 1;
+    }
   }
 
-  return { lastUsedRow, currentHeader, lastIndexInCurrentBlock };
+  return {
+    state: { lastUsedRow, currentHeader, lastIndexInCurrentBlock },
+    hasDataWithoutHeader,
+  };
+}
+
+/**
+ * Parses rows (A:F or A:A) of an assignment tab to find the last occupied row,
+ * active section/date header, and highest index so manual edits never conflict with auto-writes.
+ */
+export function parseTabSheetRows(_tabName: string, rowValues: string[][]): ParsedColumnAState {
+  return parseTabSheetRowsInternal(rowValues).state;
+}
+
+/**
+ * Parses Column A of an assignment tab to find the last used row, current date header,
+ * and highest sequential index while tolerating manual edits and custom entries.
+ */
+export function parseTabColumnA(tabName: string, colAValues: string[][]): ParsedColumnAState {
+  return parseTabSheetRows(tabName, colAValues);
 }
 
 export function computeAssignmentCanonicalIdentity(params: {
@@ -762,8 +878,8 @@ async function flushPendingAssignmentsToSheetInner(options: {
 
   for (const [tabName, rows] of byTab.entries()) {
     try {
-      const colA = await adapter.getRangeValues(formatTabRange(tabName, "A:A"));
-      const state = parseTabColumnA(tabName, colA);
+      const existingRows = await adapter.getRangeValues(formatTabRange(tabName, "A:Z"));
+      const { state, hasDataWithoutHeader } = parseTabSheetRowsInternal(existingRows);
       let lastUsedRow = state.lastUsedRow;
       let currentHeader = state.currentHeader;
       let lastIndex = state.lastIndexInCurrentBlock;
@@ -794,13 +910,17 @@ async function flushPendingAssignmentsToSheetInner(options: {
       };
 
       for (const row of rows) {
-        if (!currentHeader || currentHeader.text !== row.dateHeader) {
+        if (!currentHeader || !headersRepresentSameBlock(currentHeader.text, row.dateHeader)) {
           // If we need a blank separator row before the new header, flush previous batch first
           if (lastUsedRow > 0) {
             flushBatchBuffer();
           }
           const headerRow1 =
-            lastUsedRow === 0 ? 1 : !currentHeader ? lastUsedRow + 1 : lastUsedRow + 2;
+            lastUsedRow === 0
+              ? 1
+              : !currentHeader && !hasDataWithoutHeader
+                ? lastUsedRow + 1
+                : lastUsedRow + 2;
           if (batchStartRow === 0) batchStartRow = headerRow1;
           batchRows.push(
             useStatusColumn

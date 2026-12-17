@@ -49,6 +49,7 @@ export interface AdminJobsData {
   rejectionsWithoutAcceptLastHour?: boolean;
   datasetStats?: { total: number; recallPct: number; precisionPct: number };
   coverageAlert?: boolean;
+  coverageReasons?: string[];
   ledgerInvariant?: {
     ok: boolean;
     invalidOutcomeCount: number;

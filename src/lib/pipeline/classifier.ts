@@ -281,7 +281,7 @@ const BOILERPLATE_RFP_PHRASES: RegExp[] = [
 ];
 
 const CONSTRUCTION_TRADE_OR_BID_PKG_RE =
-  /\b(?:0?\d{1,2}[A-Z]?\s*[-–—:]\s*[A-Z][A-Za-z0-9 &/,().]{3,}|\d{2}\s+\d{2}\s+\d{2}\s+[A-Za-z]{3,}|core\s*(?:&|and)\s*shell|bid\s*package(?:\s*#?\s*\d+)?|pre[-\s]?qualification|scope\s+of\s+work|general\s+(?:contracting|trades)|construction\s+management|trade\s+(?:package|bid|division)|csi\s+division)\b/i;
+  /\b(?:0?\d{1,2}(?!\s*[-–—]\s*(?:years?|months?|weeks?|days?|hours?|minutes?|seconds?|grades?|steps?|foots?|feet|inch(?:es)?|acres?|pounds?|miles?|percent)\b)[A-Z]?\s*[-–—:]\s*[A-Z][A-Za-z0-9 &/,().]{3,}|\d{2}\s+\d{2}\s+\d{2}\s+[A-Za-z]{3,}|core\s*(?:&|and)\s*shell|bid\s*package(?:\s*#?\s*\d+)?|pre[-\s]?qualification|scope\s+of\s+work|general\s+(?:contracting|trades)|construction\s+management|trade\s+(?:package|bid|division)|csi\s+division)\b/i;
 const PROCUREMENT_PAGE_LISTING_RE =
   /\b(?:renovation|replacement|construction|roofing|hvac|masonry|flatwork|plumbing|electrical|flooring|paving|demolition|abatement|surfacing|turf|security|intercom|access\s+control|transportation|services|equipment|supplies|audit|consulting|furnishings|landscaping)\b/i;
 

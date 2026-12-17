@@ -552,6 +552,13 @@ export function JobsTab({
             <div>
               ALERT: Coverage or Ingest Ledger Invariant Violation detected. Review immediately.
             </div>
+            {Array.isArray(jobs.coverageReasons) && jobs.coverageReasons.length > 0 && (
+              <ul className="text-[11px] font-normal list-disc pl-4 space-y-0.5">
+                {jobs.coverageReasons.map((reason, idx) => (
+                  <li key={idx}>{reason}</li>
+                ))}
+              </ul>
+            )}
             {jobs.ledgerInvariant && !jobs.ledgerInvariant.ok && (
               <div className="text-[11px] font-mono">
                 Ledger violations: {jobs.ledgerInvariant.violations.join(" | ")}

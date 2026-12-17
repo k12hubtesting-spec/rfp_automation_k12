@@ -6,7 +6,7 @@ import { loadGoogleServiceAccountCredentials } from "@/lib/sheets/credentials";
 import {
   formatIstSheetDateHeader,
   parseTabColumnA,
-  SheetLayoutError,
+  parseTabSheetRows,
   assignRfpChangeIfEligible,
   flushPendingAssignmentsToSheet,
   rewriteWrittenAssignmentLinksInSheet,
@@ -861,7 +861,7 @@ describe("Assignment Sheet Engine & Rules", () => {
     expect(mock.formattedHeaders).toEqual([{ sheetId: 1, rowIndex0: 1 }]);
   });
 
-  it("handles human-edited extra rows cleanly and rejects broken layout", () => {
+  it("handles human-edited manual entries, flexible dates, blank rows, and custom notes without error", () => {
     const validWithHumanRow = parseTabColumnA("daksh", [
       ["Friday 12/11/2026"],
       ["1"],
@@ -883,17 +883,251 @@ describe("Assignment Sheet Engine & Rules", () => {
       [""],
       ["Tuesday 12/15/2026"],
       ["1"],
-      ["2"],
+      [""], // blank row inserted manually inside block
+      ["2."],
     ]);
     expect(headerWithBlock).toEqual({
-      lastUsedRow: 5,
+      lastUsedRow: 6,
       currentHeader: { row: 3, text: "Tuesday 12/15/2026" },
       lastIndexInCurrentBlock: 2,
     });
 
-    expect(() =>
-      parseTabColumnA("daksh", [["Friday 12/11/2026"], ["1"], ["HUMAN_NOTE"]])
-    ).toThrow(SheetLayoutError);
+    // Standalone manual section note never throws SheetLayoutError
+    const withManualBanner = parseTabColumnA("daksh", [["Friday 12/11/2026"], ["1"], ["HUMAN_NOTE"]]);
+    expect(withManualBanner).toEqual({
+      lastUsedRow: 3,
+      currentHeader: { row: 3, text: "HUMAN_NOTE" },
+      lastIndexInCurrentBlock: 0,
+    });
+
+    // Manual rows filled in Columns B..F with Column A blank or labeled "Manual" advance lastUsedRow
+    const withBlankColAManualRows = parseTabSheetRows("daksh", [
+      ["SR. NO.", "SCHOOL NAME", "RFP ID", "RFP MONITOR LINK", "RFP TITLE", "RFP STATUS"],
+      ["12/17/2026"],
+      ["1", "Auto SD", "R-1", "https://portal.example/rfp/1", "Auto Bid", "New"],
+      ["", "Manual Blank A SD", "M-1", "https://manual.example/1", "Manual Bid", "Manual"],
+      ["Manual", "Manual Tagged SD", "M-2", "https://manual.example/2", "Manual Bid 2", "Manual"],
+    ]);
+    expect(withBlankColAManualRows).toEqual({
+      lastUsedRow: 5,
+      currentHeader: { row: 2, text: "12/17/2026" },
+      lastIndexInCurrentBlock: 3,
+    });
+  });
+
+  it("assigns index 6 automatically after 4 auto rows plus a 5th manual entry (numbered or unnumbered)", async () => {
+    const mock = createMockSheetAdapter({
+      daksh: [
+        ["Thursday 12/17/2026"],
+        ["1", "County of Mecklenburg", "487", "https://rfpautomationk12.vercel.app/rfp/1920", "Phase 1", "New"],
+        ["2", "Isothermal CC", "102", "https://rfpautomationk12.vercel.app/rfp/1923", "Lighting", "New"],
+        ["3", "Jordan District", "27CA13", "https://rfpautomationk12.vercel.app/rfp/1956", "Locks", "New"],
+        ["4", "Richland 01", "RFP 2027-008", "https://rfpautomationk12.vercel.app/rfp/2124", "Amendment 1", "Updated: addendum"],
+        ["5", "Manual Fifth District", "M-5", "https://manual.example/5", "Manual Entry 5", "Manual"],
+      ],
+      vansh: [
+        ["Thursday 12/17/2026"],
+        ["1", "District 1", "R-1", "https://rfpautomationk12.vercel.app/rfp/1", "Bid 1", "New"],
+        ["2", "District 2", "R-2", "https://rfpautomationk12.vercel.app/rfp/2", "Bid 2", "New"],
+        ["3", "District 3", "R-3", "https://rfpautomationk12.vercel.app/rfp/3", "Bid 3", "New"],
+        ["4", "District 4", "R-4", "https://rfpautomationk12.vercel.app/rfp/4", "Bid 4", "New"],
+        ["", "Manual Fifth Without Number", "M-5B", "https://manual.example/5b", "Manual Entry 5b", "Manual"],
+      ],
+    });
+
+    mem.assignments.push(
+      {
+        id: 10,
+        canonicalIdentity: "c-six-1",
+        rfpChangeId: 401,
+        rfpRowId: null,
+        schoolId: 10,
+        connectionId: 1,
+        assigneeId: 1,
+        assigneeName: "daksh",
+        tabName: "daksh",
+        assignedDateIst: "2026-12-17",
+        dateHeader: "Thursday 12/17/2026",
+        schoolName: "Sixth Auto SD",
+        rfpNumber: "R-401",
+        rfpTitle: "Auto Sixth Bid",
+        portalUrl: "https://rfpautomationk12.vercel.app/rfp/401",
+        assignmentKind: "initial",
+        sheetStatusText: "New",
+        status: "pending_write",
+        sheetRowNumber: null,
+        sheetIndex: null,
+        writeAttempts: 0,
+        lastError: "",
+        assignedAt: new Date("2026-12-17T07:00:00Z"),
+        writtenAt: null,
+        reassignedFromId: null,
+        isTest: false,
+      },
+      {
+        id: 11,
+        canonicalIdentity: "c-six-2",
+        rfpChangeId: 402,
+        rfpRowId: null,
+        schoolId: 11,
+        connectionId: 1,
+        assigneeId: 2,
+        assigneeName: "vansh",
+        tabName: "vansh",
+        assignedDateIst: "2026-12-17",
+        dateHeader: "Thursday 12/17/2026",
+        schoolName: "Sixth Auto SD (After Unnumbered Manual 5th)",
+        rfpNumber: "R-402",
+        rfpTitle: "Auto Sixth Bid B",
+        portalUrl: "https://rfpautomationk12.vercel.app/rfp/402",
+        assignmentKind: "initial",
+        sheetStatusText: "New",
+        status: "pending_write",
+        sheetRowNumber: null,
+        sheetIndex: null,
+        writeAttempts: 0,
+        lastError: "",
+        assignedAt: new Date("2026-12-17T07:01:00Z"),
+        writtenAt: null,
+        reassignedFromId: null,
+        isTest: false,
+      }
+    );
+
+    const res = await flushPendingAssignmentsToSheet({ adapter: mock.adapter });
+    expect(res.written).toBe(2);
+    expect(res.failed).toBe(0);
+    expect(res.errors).toEqual([]);
+    expect(mock.tabs.daksh[5]![1]).toBe("Manual Fifth District");
+    expect(mock.tabs.daksh[6]).toEqual(["6", "Sixth Auto SD", "R-401", "https://rfpautomationk12.vercel.app/rfp/401", "Auto Sixth Bid", "New"]);
+    expect(mock.tabs.vansh[5]![1]).toBe("Manual Fifth Without Number");
+    expect(mock.tabs.vansh[6]).toEqual(["6", "Sixth Auto SD (After Unnumbered Manual 5th)", "R-402", "https://rfpautomationk12.vercel.app/rfp/402", "Auto Sixth Bid B", "New"]);
+  });
+
+  it("flushes auto-assignments cleanly below manual sheet entries without overwriting or throwing layout errors", async () => {
+    const mock = createMockSheetAdapter({
+      daksh: [
+        ["SR. NO.", "SCHOOL NAME", "RFP ID", "RFP MONITOR LINK", "RFP TITLE", "RFP STATUS"],
+        ["Thursday 12/17/2026"],
+        ["1", "Auto First SD", "R-1", "https://portal.example/rfp/1", "First Bid", "New"],
+        [], // blank separator added manually
+        ["", "Manual Unnumbered SD", "M-10", "https://manual.example/10", "Manual Bid 10", "Manual"],
+        ["Manual", "Manual Label SD", "M-11", "https://manual.example/11", "Manual Bid 11", "Manual"],
+      ],
+      vansh: [
+        ["Manual Top SD", "Manual Without Header SD", "M-20", "https://manual.example/20", "Manual Pre-Header", "Manual"],
+      ],
+      priyansh: [
+        ["12/17/2026"],
+        ["1", "Priyansh Manual SD", "M-30", "https://manual.example/30", "Manual Today Block", "Manual"],
+      ],
+    });
+
+    mem.assignments.push(
+      {
+        id: 1,
+        canonicalIdentity: "c-man-1",
+        rfpChangeId: 301,
+        rfpRowId: null,
+        schoolId: 10,
+        connectionId: 1,
+        assigneeId: 1,
+        assigneeName: "daksh",
+        tabName: "daksh",
+        assignedDateIst: "2026-12-17",
+        dateHeader: "Thursday 12/17/2026",
+        schoolName: "Auto Second SD",
+        rfpNumber: "R-301",
+        rfpTitle: "Auto Bid 301",
+        portalUrl: "https://portal.example/rfp/301",
+        assignmentKind: "initial",
+        sheetStatusText: "New",
+        status: "pending_write",
+        sheetRowNumber: null,
+        sheetIndex: null,
+        writeAttempts: 0,
+        lastError: "",
+        assignedAt: new Date("2026-12-17T06:00:00Z"),
+        writtenAt: null,
+        reassignedFromId: null,
+        isTest: false,
+      },
+      {
+        id: 2,
+        canonicalIdentity: "c-man-2",
+        rfpChangeId: 302,
+        rfpRowId: null,
+        schoolId: 11,
+        connectionId: 1,
+        assigneeId: 2,
+        assigneeName: "vansh",
+        tabName: "vansh",
+        assignedDateIst: "2026-12-17",
+        dateHeader: "Thursday 12/17/2026",
+        schoolName: "Auto After PreHeader Manual SD",
+        rfpNumber: "R-302",
+        rfpTitle: "Auto Bid 302",
+        portalUrl: "https://portal.example/rfp/302",
+        assignmentKind: "initial",
+        sheetStatusText: "New",
+        status: "pending_write",
+        sheetRowNumber: null,
+        sheetIndex: null,
+        writeAttempts: 0,
+        lastError: "",
+        assignedAt: new Date("2026-12-17T06:01:00Z"),
+        writtenAt: null,
+        reassignedFromId: null,
+        isTest: false,
+      },
+      {
+        id: 3,
+        canonicalIdentity: "c-man-3",
+        rfpChangeId: 303,
+        rfpRowId: null,
+        schoolId: 12,
+        connectionId: 1,
+        assigneeId: 3,
+        assigneeName: "priyansh",
+        tabName: "priyansh",
+        assignedDateIst: "2026-12-17",
+        dateHeader: "Thursday 12/17/2026",
+        schoolName: "Auto Under Flexible Today Date SD",
+        rfpNumber: "R-303",
+        rfpTitle: "Auto Bid 303",
+        portalUrl: "https://portal.example/rfp/303",
+        assignmentKind: "initial",
+        sheetStatusText: "New",
+        status: "pending_write",
+        sheetRowNumber: null,
+        sheetIndex: null,
+        writeAttempts: 0,
+        lastError: "",
+        assignedAt: new Date("2026-12-17T06:02:00Z"),
+        writtenAt: null,
+        reassignedFromId: null,
+        isTest: false,
+      }
+    );
+
+    const res = await flushPendingAssignmentsToSheet({ adapter: mock.adapter });
+    expect(res.written).toBe(3);
+    expect(res.failed).toBe(0);
+    expect(res.errors).toEqual([]);
+
+    // daksh: manual rows at index 4 & 5 preserved; auto row placed at row 7 with Sr. No. 4 (1 auto + 2 unnumbered manual + new 4th)
+    expect(mock.tabs.daksh[4]).toEqual(["", "Manual Unnumbered SD", "M-10", "https://manual.example/10", "Manual Bid 10", "Manual"]);
+    expect(mock.tabs.daksh[5]).toEqual(["Manual", "Manual Label SD", "M-11", "https://manual.example/11", "Manual Bid 11", "Manual"]);
+    expect(mock.tabs.daksh[6]).toEqual(["4", "Auto Second SD", "R-301", "https://portal.example/rfp/301", "Auto Bid 301", "New"]);
+
+    // vansh: unheaded manual row preserved at row 1, blank row 2, auto header at row 3, auto data at row 4
+    expect(mock.tabs.vansh[0]![1]).toBe("Manual Without Header SD");
+    expect(mock.tabs.vansh[2]![0]).toBe("Thursday 12/17/2026");
+    expect(mock.tabs.vansh[3]).toEqual(["1", "Auto After PreHeader Manual SD", "R-302", "https://portal.example/rfp/302", "Auto Bid 302", "New"]);
+
+    // priyansh: manual "12/17/2026" recognized as Thursday 12/17/2026 so auto row continues as Sr. No. 2
+    expect(mock.tabs.priyansh[1]![1]).toBe("Priyansh Manual SD");
+    expect(mock.tabs.priyansh[2]).toEqual(["2", "Auto Under Flexible Today Date SD", "R-303", "https://portal.example/rfp/303", "Auto Bid 303", "New"]);
   });
 
   it("loads credentials from file path and inline JSON, and throws clear error on missing file without leaking path", () => {

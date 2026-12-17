@@ -1156,4 +1156,13 @@ describe("LLM Classifier (Gemini default + Anthropic optional)", () => {
       else process.env.GEMINI_FALLBACK_MODELS = prevFallbacks;
     }
   });
+
+  it("does not misclassify hyphenated durations like '10-year' as CSI trade codes in hasRfpSignals", () => {
+    expect(
+      hasRfpSignals(
+        "Estill County Schools is proud to announce a 10-year, $145,000 partnership with PBT Bancorp."
+      )
+    ).toBe(false);
+    expect(hasRfpSignals("03B - FLATWORK")).toBe(true);
+  });
 });

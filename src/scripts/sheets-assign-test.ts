@@ -4,7 +4,7 @@ import { getDb, schema } from "@/db";
 import {
   buildRfpPortalUrl,
   ensureAssignmentDefaults,
-  parseTabColumnA,
+  parseTabSheetRows,
 } from "@/lib/sheets/assign";
 import {
   checkAssignSheetStartup,
@@ -77,8 +77,8 @@ async function main() {
   }
 
   for (const tabName of tabNames) {
-    const colA = await adapter.getRangeValues(formatTabRange(tabName, "A:A"));
-    const state = parseTabColumnA(tabName, colA);
+    const rows = await adapter.getRangeValues(formatTabRange(tabName, "A:Z"));
+    const state = parseTabSheetRows(tabName, rows);
     const headerRow1 =
       state.lastUsedRow === 0 ? 1 : !state.currentHeader ? state.lastUsedRow + 1 : state.lastUsedRow + 2;
     const dataRow1 = headerRow1 + 1;
