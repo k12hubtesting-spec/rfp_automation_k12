@@ -1,18 +1,61 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import crypto from "crypto";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import {
   ClassifierDailyQuotaError,
   ClassifierRateLimitError,
   getActiveClassifierModel,
   getQuotaBucketKey,
+  reconcileModelChainQuotas,
 } from "@/lib/pipeline/classifier";
 import { processWebhookEvent } from "@/lib/pipeline/processWebhook";
-import { runWebhookWatchdog } from "@/lib/pagecrawl/webhookWatchdog";
+import {
+  getExplicitEnvPublicBaseUrl,
+  runWebhookWatchdog,
+} from "@/lib/pagecrawl/webhookWatchdog";
 import { recoverStuckProcessingEvents } from "@/lib/queue/recovery";
 import { runPollSync } from "@/lib/reconciliation/reconcile";
 import { flushPendingAssignmentsToSheet } from "@/lib/sheets/assign";
 import { runSheetSync } from "@/lib/sheets/sync";
 import { runSourceSync } from "@/lib/sources/ingest";
+
+const DRAIN_LOCK_KEY = 918273648;
+const MAX_DRAIN_HOPS = 60;
+const STUCK_PROCESSING_AGE_MINUTES = 2;
+
+function getWorkerChainSecret(): string {
+  return (process.env.CRON_SECRET || process.env.AUTH_SECRET || "").trim();
+}
+
+export function createWorkerChainHeaders(hop: number, nowMs = Date.now()): Record<string, string> | null {
+  const secret = getWorkerChainSecret();
+  if (!secret) return null;
+  const ts = String(nowMs);
+  const payload = `${ts}:${hop}`;
+  const sig = crypto.createHmac("sha256", secret).update(payload).digest("hex");
+  return {
+    "x-worker-chain-ts": ts,
+    "x-worker-chain-hop": String(hop),
+    "x-worker-chain-sig": sig,
+  };
+}
+
+export function verifyWorkerChainHeaders(headers: Headers, nowMs = Date.now()): boolean {
+  const secret = getWorkerChainSecret();
+  if (!secret) return false;
+  const ts = headers.get("x-worker-chain-ts") ?? "";
+  const hop = headers.get("x-worker-chain-hop") ?? "";
+  const sig = headers.get("x-worker-chain-sig") ?? "";
+  if (!ts || !hop || !sig) return false;
+  const tsNum = Number(ts);
+  if (!Number.isFinite(tsNum) || Math.abs(nowMs - tsNum) > 5 * 60_000) {
+    return false;
+  }
+  const expected = crypto.createHmac("sha256", secret).update(`${ts}:${hop}`).digest("hex");
+  const a = Buffer.from(sig, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 /**
  * Returns true on serverless deployments (e.g. Vercel) where no persistent
@@ -40,17 +83,21 @@ export async function processPendingWebhookSafe(
     .limit(1);
 
   const now = new Date();
-  const quotas = { ...(ctrl?.modelQuotas ?? {}) };
-  const modelQuota = quotas[quotaBucketKey];
-  const modelPausedUntil = modelQuota?.pausedUntil ? new Date(modelQuota.pausedUntil) : null;
+  const { quotas, dirty: quotasDirty, anyUnpaused: anyUnpausedModel } = reconcileModelChainQuotas(
+    ctrl?.modelQuotas,
+    activeModel,
+    Boolean(ctrl?.isPaused),
+    now
+  );
 
-  if (modelPausedUntil && modelPausedUntil <= now && !ctrl?.isPaused) {
-    quotas[quotaBucketKey] = { ...modelQuota, pausedUntil: null, pauseReason: "" };
+  if (quotasDirty) {
     await db
       .update(schema.workerControl)
       .set({ pausedUntil: null, pauseReason: "", modelQuotas: quotas, updatedAt: now })
       .where(eq(schema.workerControl.id, 1));
-  } else if (ctrl?.isPaused || (modelPausedUntil && modelPausedUntil > now)) {
+  }
+
+  if (ctrl?.isPaused || !anyUnpausedModel) {
     await db
       .update(schema.webhookEvents)
       .set({ processStatus: "paused_quota" })
@@ -131,13 +178,20 @@ export async function processPendingWebhookSafe(
         .where(eq(schema.webhookEvents.id, webhookEventId))
         .limit(1);
       const nextAttempts = (ev?.classificationAttempts ?? 0) + 1;
+      const isRpmWindowWait = /RPM\s+limit|rate\s+window/i.test(err.message);
       await db
         .update(schema.webhookEvents)
         .set({
-          processStatus: nextAttempts >= 8 ? "classification_pending" : "pending",
+          processStatus: isRpmWindowWait
+            ? "pending"
+            : nextAttempts >= 8
+              ? "classification_pending"
+              : "pending",
           processingStartedAt: null,
-          classificationAttempts: nextAttempts,
-          error: `Attempt ${nextAttempts}/8: ${err.message}`,
+          classificationAttempts: isRpmWindowWait ? ev?.classificationAttempts ?? 0 : nextAttempts,
+          error: isRpmWindowWait
+            ? `Waiting for Gemini RPM window: ${err.message}`
+            : `Attempt ${nextAttempts}/8: ${err.message}`,
         })
         .where(eq(schema.webhookEvents.id, webhookEventId));
       return { status: "rate_limited" };
@@ -147,41 +201,227 @@ export async function processPendingWebhookSafe(
   }
 }
 
-export async function drainPendingWebhooks(maxEvents = 10): Promise<{
+export interface DrainPendingOptions {
+  maxEvents?: number;
+  timeBudgetMs?: number;
+  chainOrigin?: string;
+  hop?: number;
+  triggerNextHop?: boolean;
+}
+
+export interface DrainPendingResult {
   checked: number;
   processed: number;
   pausedQuota: number;
   rateLimited: number;
   failed: number;
-}> {
-  const db = getDb();
-  const rows = await db
-    .select({ id: schema.webhookEvents.id })
-    .from(schema.webhookEvents)
-    .where(inArray(schema.webhookEvents.processStatus, ["pending", "paused_quota"]))
-    .orderBy(asc(schema.webhookEvents.receivedAt), asc(schema.webhookEvents.id))
-    .limit(maxEvents);
+  remainingPending: number;
+  chainedNextHop: boolean;
+  skippedLocked?: boolean;
+}
 
+function resolveSelfChainOrigin(explicitOrigin?: string): string {
+  const fromExplicit = (explicitOrigin || "").trim().replace(/\/+$/, "");
+  if (fromExplicit && /^https?:\/\//i.test(fromExplicit)) {
+    return fromExplicit;
+  }
+  const fromEnv = getExplicitEnvPublicBaseUrl();
+  if (fromEnv && /^https?:\/\//i.test(fromEnv)) {
+    return fromEnv;
+  }
+  const vercelUrl = (process.env.VERCEL_URL || "").trim();
+  if (vercelUrl) {
+    return vercelUrl.startsWith("http") ? vercelUrl : `https://${vercelUrl}`;
+  }
+  return "";
+}
+
+async function triggerNextDrainHop(options: {
+  origin: string;
+  hop: number;
+  maxEvents: number;
+}): Promise<boolean> {
+  const headers = createWorkerChainHeaders(options.hop);
+  if (!headers) return false;
+  const targetUrl = `${options.origin}/api/cron/worker?task=webhooks&maxEvents=${options.maxEvents}&hop=${options.hop}&async=1`;
+  const bypassSecret = (process.env.VERCEL_AUTOMATION_BYPASS_SECRET || "").trim();
+  const reqHeaders: Record<string, string> = bypassSecret
+    ? { ...headers, "x-vercel-protection-bypass": bypassSecret }
+    : headers;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5_000);
+  try {
+    const res = await fetch(targetUrl, {
+      method: "POST",
+      headers: reqHeaders,
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      console.warn(`[serverless-worker] Hop #${options.hop} returned HTTP ${res.status}`);
+    }
+    return res.ok;
+  } catch (err) {
+    console.warn(
+      `[serverless-worker] Failed to dispatch hop #${options.hop}:`,
+      err instanceof Error ? err.message : err
+    );
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function drainPendingWebhooks(
+  maxEventsOrOptions: number | DrainPendingOptions = 25
+): Promise<DrainPendingResult> {
+  const opts: DrainPendingOptions =
+    typeof maxEventsOrOptions === "number"
+      ? { maxEvents: maxEventsOrOptions }
+      : maxEventsOrOptions;
+  const maxEvents = opts.maxEvents ?? 25;
+  const timeBudgetMs = opts.timeBudgetMs ?? 38_000;
+  const hop = opts.hop ?? 0;
+  const triggerNextHop = opts.triggerNextHop ?? shouldProcessWebhookInline();
+  const startedAt = Date.now();
+
+  let lockClient: import("pg").PoolClient | null = null;
+  try {
+    const dbMod = (await import("@/db")) as { getPool?: () => import("pg").Pool };
+    if (typeof dbMod.getPool === "function") {
+      lockClient = await dbMod.getPool().connect();
+      const lockRes = await lockClient.query<{ acquired: boolean }>(
+        `SELECT pg_try_advisory_lock(${DRAIN_LOCK_KEY}) AS acquired`
+      );
+      if (!lockRes.rows[0]?.acquired) {
+        lockClient.release();
+        lockClient = null;
+        return {
+          checked: 0,
+          processed: 0,
+          pausedQuota: 0,
+          rateLimited: 0,
+          failed: 0,
+          remainingPending: 0,
+          chainedNextHop: false,
+          skippedLocked: true,
+        };
+      }
+    }
+  } catch {
+    if (lockClient) {
+      lockClient.release();
+      lockClient = null;
+    }
+  }
+
+  let checked = 0;
   let processed = 0;
   let pausedQuota = 0;
   let rateLimited = 0;
   let failed = 0;
+  let remainingPending = 0;
+  let hitBudget = false;
 
-  for (const row of rows) {
-    const res = await processPendingWebhookSafe(row.id);
-    if (res.status === "processed") processed++;
-    else if (res.status === "paused_quota") {
-      pausedQuota++;
-      break;
-    } else if (res.status === "rate_limited") {
-      rateLimited++;
-      break;
-    } else if (res.status === "failed") {
-      failed++;
+  try {
+    await recoverStuckProcessingEvents(STUCK_PROCESSING_AGE_MINUTES, false).catch(() => null);
+
+    const db = getDb();
+    const rows = await db
+      .select({ id: schema.webhookEvents.id })
+      .from(schema.webhookEvents)
+      .where(inArray(schema.webhookEvents.processStatus, ["pending", "paused_quota"]))
+      .orderBy(asc(schema.webhookEvents.receivedAt), asc(schema.webhookEvents.id))
+      .limit(maxEvents);
+
+    checked = rows.length;
+
+    for (const row of rows) {
+      if (Date.now() - startedAt >= timeBudgetMs) {
+        hitBudget = true;
+        break;
+      }
+      const res = await processPendingWebhookSafe(row.id);
+      if (res.status === "processed") processed++;
+      else if (res.status === "paused_quota") {
+        pausedQuota++;
+        break;
+      } else if (res.status === "rate_limited") {
+        rateLimited++;
+        break;
+      } else if (res.status === "failed") {
+        failed++;
+      }
+    }
+
+    if (checked > 0 && pausedQuota === 0) {
+      try {
+        const [remRow] = await db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(schema.webhookEvents)
+          .where(inArray(schema.webhookEvents.processStatus, ["pending", "paused_quota"]));
+        remainingPending = Number(remRow?.count ?? 0);
+
+        if (remainingPending === 0) {
+          const [procRow] = await db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(schema.webhookEvents)
+            .where(eq(schema.webhookEvents.processStatus, "processing"));
+          const inFlightCount = Number(procRow?.count ?? 0);
+          if (inFlightCount > 0 && Date.now() - startedAt + 6_000 < timeBudgetMs) {
+            await new Promise<void>((r) => setTimeout(r, 5_000));
+            const [recheckRow] = await db
+              .select({ count: sql<number>`count(*)::int` })
+              .from(schema.webhookEvents)
+              .where(inArray(schema.webhookEvents.processStatus, ["pending", "paused_quota"]));
+            remainingPending = Number(recheckRow?.count ?? 0);
+          }
+        }
+      } catch {
+        remainingPending = Math.max(0, checked - processed - failed);
+      }
+    }
+  } finally {
+    if (lockClient) {
+      await lockClient.query(`SELECT pg_advisory_unlock(${DRAIN_LOCK_KEY})`).catch(() => {});
+      lockClient.release();
     }
   }
 
-  return { checked: rows.length, processed, pausedQuota, rateLimited, failed };
+  let chainedNextHop = false;
+  const shouldContinue =
+    triggerNextHop &&
+    remainingPending > 0 &&
+    pausedQuota === 0 &&
+    hop < MAX_DRAIN_HOPS &&
+    (processed > 0 || hitBudget || rateLimited > 0 || failed > 0);
+
+  if (shouldContinue) {
+    const origin = resolveSelfChainOrigin(opts.chainOrigin);
+    if (origin) {
+      if (rateLimited > 0) {
+        const remainingBudget = Math.max(0, timeBudgetMs - (Date.now() - startedAt));
+        const cooldownMs = Math.min(20_000, remainingBudget);
+        if (cooldownMs >= 1_000) {
+          await new Promise<void>((r) => setTimeout(r, cooldownMs));
+        }
+      }
+      chainedNextHop = await triggerNextDrainHop({
+        origin,
+        hop: hop + 1,
+        maxEvents,
+      });
+    }
+  }
+
+  return {
+    checked,
+    processed,
+    pausedQuota,
+    rateLimited,
+    failed,
+    remainingPending,
+    chainedNextHop,
+  };
 }
 
 const SOURCE_SYNC_LOCK_KEY = 918273647;
@@ -334,9 +574,11 @@ export async function runServerlessWorkerSweep(options: {
   maxEvents?: number;
   includeSync?: boolean;
   task?: "all" | "webhooks" | "sources";
+  hop?: number;
+  chainOrigin?: string;
 } = {}): Promise<{
   recoveredStuckIds: number[];
-  drain: Awaited<ReturnType<typeof drainPendingWebhooks>>;
+  drain: DrainPendingResult;
   sheetFlush: { written: number; failed: number; skipped?: boolean; reason?: string };
   syncErrors: string[];
 }> {
@@ -353,18 +595,31 @@ export async function runServerlessWorkerSweep(options: {
     });
     return {
       recoveredStuckIds: [],
-      drain: { checked: 0, processed: 0, pausedQuota: 0, rateLimited: 0, failed: 0 },
+      drain: {
+        checked: 0,
+        processed: 0,
+        pausedQuota: 0,
+        rateLimited: 0,
+        failed: 0,
+        remainingPending: 0,
+        chainedNextHop: false,
+      },
       sheetFlush,
       syncErrors,
     };
   }
 
-  const recovered = await recoverStuckProcessingEvents(10, false).catch((err) => {
+  const recovered = await recoverStuckProcessingEvents(STUCK_PROCESSING_AGE_MINUTES, false).catch((err) => {
     syncErrors.push(`recover: ${err instanceof Error ? err.message : String(err)}`);
     return { recoveredIds: [] as number[] };
   });
 
-  const drain = await drainPendingWebhooks(options.maxEvents ?? 10);
+  const drain = await drainPendingWebhooks({
+    maxEvents: options.maxEvents ?? 25,
+    timeBudgetMs: 38_000,
+    hop: options.hop ?? 0,
+    chainOrigin: options.chainOrigin,
+  });
 
   if (taskMode === "all") {
     await Promise.all([

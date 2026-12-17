@@ -60,6 +60,14 @@ export interface ClassifyResult {
   safetyNetTriggered?: boolean;
 }
 
+export const DEFAULT_GEMINI_FALLBACK_MODELS = [
+  "gemini-3.1-flash-lite",
+  "gemini-2.5-flash-lite",
+  "gemini-2.5-flash",
+  "gemini-3.5-flash",
+  "gemini-flash-lite-latest",
+] as const;
+
 export function getActiveClassifierModel(): string {
   const provider =
     process.env.CLASSIFIER_PROVIDER === "anthropic" ? "anthropic" : CLASSIFIER_CONFIG.defaultProvider;
@@ -67,6 +75,19 @@ export function getActiveClassifierModel(): string {
   return provider === "anthropic"
     ? CLASSIFIER_CONFIG.defaultAnthropicModel
     : CLASSIFIER_CONFIG.defaultModel;
+}
+
+export function getGeminiModelChain(primaryModel?: string): string[] {
+  const primary = (primaryModel || getActiveClassifierModel()).trim();
+  const envFallbacks = (process.env.GEMINI_FALLBACK_MODELS ?? "")
+    .split(",")
+    .map((m) => m.trim())
+    .filter(Boolean);
+  const candidates = [
+    primary,
+    ...(envFallbacks.length > 0 ? envFallbacks : DEFAULT_GEMINI_FALLBACK_MODELS),
+  ];
+  return Array.from(new Set(candidates.filter(Boolean)));
 }
 
 export function getGeminiKeyFingerprint(): string {
@@ -77,6 +98,52 @@ export function getGeminiKeyFingerprint(): string {
 
 export function getQuotaBucketKey(model?: string): string {
   return `${model || getActiveClassifierModel()}:${getGeminiKeyFingerprint()}`;
+}
+
+export interface ModelQuotaEntry {
+  pausedUntil: string | null;
+  pauseReason: string;
+  callsToday: number;
+  callsDate: string;
+}
+
+/**
+ * Checks every model in the fallback chain against persisted `workerControl.modelQuotas`,
+ * clearing expired pauses and computing whether at least one unpaused model remains.
+ */
+export function reconcileModelChainQuotas(
+  rawQuotas: Record<string, ModelQuotaEntry> | null | undefined,
+  primaryModel: string,
+  isAdminPaused: boolean,
+  now = new Date()
+): {
+  quotas: Record<string, ModelQuotaEntry>;
+  dirty: boolean;
+  anyUnpaused: boolean;
+  earliestResumeAt: Date | null;
+} {
+  const modelChain = getGeminiModelChain(primaryModel);
+  const quotas: Record<string, ModelQuotaEntry> = { ...(rawQuotas ?? {}) };
+  let dirty = false;
+  let anyUnpaused = false;
+  let earliestResumeAt: Date | null = null;
+
+  for (const m of modelChain) {
+    const bKey = getQuotaBucketKey(m);
+    const mq = quotas[bKey];
+    const mPausedUntil = mq?.pausedUntil ? new Date(mq.pausedUntil) : null;
+    if (mPausedUntil && mPausedUntil <= now && !isAdminPaused) {
+      quotas[bKey] = { ...mq, pausedUntil: null, pauseReason: "" };
+      dirty = true;
+      anyUnpaused = true;
+    } else if (!mPausedUntil || mPausedUntil <= now) {
+      anyUnpaused = true;
+    } else if (!earliestResumeAt || mPausedUntil < earliestResumeAt) {
+      earliestResumeAt = mPausedUntil;
+    }
+  }
+
+  return { quotas, dirty, anyUnpaused, earliestResumeAt };
 }
 
 export const GEMINI_CIRCUIT_BREAKER = {
@@ -1394,128 +1461,178 @@ function createGeminiClient(
 ): ClassifierClient {
   return {
     async createMessage(params) {
-      const maxRetries = 2;
-      for (let attempt = 0; attempt <= maxRetries; attempt++) {
-        if (Date.now() < GEMINI_CIRCUIT_BREAKER.openUntilMs) {
-          const waitSec = Math.max(
-            30,
-            Math.ceil((GEMINI_CIRCUIT_BREAKER.openUntilMs - Date.now()) / 1000)
-          );
-          throw new ClassifierRateLimitError(
-            `Gemini circuit breaker open after ${GEMINI_CIRCUIT_BREAKER.threshold} consecutive 503s; retrying in ${waitSec}s`,
-            waitSec
-          );
-        }
+      const modelChain = getGeminiModelChain(params.model);
+      let earliestDailyRetryAt: Date | null = null;
+      let lastDailyErrorMsg = "";
 
-        let slotInfo: { callsToday: number; rpdLimit: number };
-        try {
-          slotInfo = await acquireGeminiSlot({
-            model: params.model,
-            callerType,
-          });
-        } catch (err) {
-          if (err instanceof GeminiDailyBudgetError) {
-            throw new ClassifierDailyQuotaError(err.message, err.retryAt);
-          }
-          if (err instanceof GeminiRateWindowError) {
-            throw new ClassifierRateLimitError(err.message, err.retryAfterSeconds);
-          }
-          throw err;
-        }
+      for (let mIdx = 0; mIdx < modelChain.length; mIdx++) {
+        const activeModel = modelChain[mIdx];
+        const hasFallbackLeft = mIdx < modelChain.length - 1;
+        const maxRetries = 2;
+        let moveToNextModel = false;
 
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-          params.model
-        )}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-        const res = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: params.system }] },
-            contents: [{ role: "user", parts: [{ text: params.messages[0]?.content ?? "" }] }],
-            generationConfig: {
-              temperature: params.temperature,
-              maxOutputTokens: params.max_tokens,
-              responseMimeType: "application/json",
-            },
-          }),
-        });
-
-        if (res.status === 429) {
-          const errText = await res.text().catch(() => "");
-          const parsed429 = parseGemini429(
-            errText,
-            res.headers.get("Retry-After"),
-            slotInfo.callsToday,
-            slotInfo.rpdLimit
-          );
-          await recordGemini429({ model: params.model, parsed: parsed429 }).catch(() => {});
-
-          if (parsed429.kind === "per_day") {
-            const nextMidnight = getNextPacificMidnightReset();
-            throw new ClassifierDailyQuotaError(
-              `Gemini daily quota exceeded (${parsed429.metric}); pausing until ${nextMidnight.toISOString()}`,
-              nextMidnight
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+          if (Date.now() < GEMINI_CIRCUIT_BREAKER.openUntilMs) {
+            const waitSec = Math.max(
+              30,
+              Math.ceil((GEMINI_CIRCUIT_BREAKER.openUntilMs - Date.now()) / 1000)
             );
-          }
-          if (parsed429.kind === "per_minute" && attempt < maxRetries && parsed429.retryDelaySec <= 20) {
-            const waitSec = Math.max(5, parsed429.retryDelaySec);
-            console.warn(
-              `[classifier:gemini] HTTP 429 per-minute (${parsed429.metric}). Waiting ${waitSec}s and continuing...`
-            );
-            await new Promise((r) => setTimeout(r, waitSec * 1000));
-            continue;
-          }
-          if (parsed429.kind === "ambiguous" && attempt === 0 && parsed429.retryDelaySec <= 20) {
-            const waitSec = Math.max(5, parsed429.retryDelaySec);
-            console.warn(
-              `[classifier:gemini] Ambiguous HTTP 429. Retrying once in ${waitSec}s...`
-            );
-            await new Promise((r) => setTimeout(r, waitSec * 1000));
-            continue;
-          }
-          const briefPause = Math.max(60, Math.min(120, parsed429.retryDelaySec));
-          throw new ClassifierRateLimitError(
-            `Gemini HTTP 429 ${parsed429.kind} (${parsed429.metric}); pausing briefly (${briefPause}s)`,
-            briefPause
-          );
-        }
-
-        if (res.status === 503 || res.status === 502 || res.status === 504) {
-          const errText = await res.text().catch(() => "");
-          const cb = recordGemini503();
-          if (cb.tripped) {
-            const waitSec = Math.ceil(GEMINI_CIRCUIT_BREAKER.cooldownMs / 1000);
             throw new ClassifierRateLimitError(
-              `Gemini circuit breaker tripped after ${GEMINI_CIRCUIT_BREAKER.threshold} consecutive ${res.status} errors; pausing for ${waitSec}s`,
+              `Gemini circuit breaker open after ${GEMINI_CIRCUIT_BREAKER.threshold} consecutive 503s; retrying in ${waitSec}s`,
               waitSec
             );
           }
-          const backoffMs = Math.round((5 * Math.pow(2, attempt) + Math.random() * 3) * 1000);
-          if (attempt < maxRetries) {
-            console.warn(
-              `[classifier:gemini] HTTP ${res.status} temporary error. Retrying in ${(backoffMs / 1000).toFixed(1)}s...`
-            );
-            await new Promise((r) => setTimeout(r, backoffMs));
-            continue;
+
+          let slotInfo: { callsToday: number; rpdLimit: number };
+          try {
+            const isInlineServerless =
+              Boolean(process.env.VERCEL) || process.env.WEBHOOK_INLINE_PROCESS === "true";
+            slotInfo = await acquireGeminiSlot({
+              model: activeModel,
+              callerType,
+              ...(isInlineServerless ? { maxWaitMs: 15_000 } : {}),
+            });
+          } catch (err) {
+            if (err instanceof GeminiDailyBudgetError) {
+              if (!earliestDailyRetryAt || err.retryAt < earliestDailyRetryAt) {
+                earliestDailyRetryAt = err.retryAt;
+              }
+              lastDailyErrorMsg = err.message;
+              if (hasFallbackLeft) {
+                console.warn(
+                  `[classifier:gemini] Model ${activeModel} daily quota paused; trying fallback ${modelChain[mIdx + 1]}`
+                );
+                moveToNextModel = true;
+                break;
+              }
+              throw new ClassifierDailyQuotaError(err.message, err.retryAt);
+            }
+            if (err instanceof GeminiRateWindowError) {
+              throw new ClassifierRateLimitError(err.message, err.retryAfterSeconds);
+            }
+            throw err;
           }
-          throw new ClassifierRateLimitError(
-            `Gemini HTTP ${res.status} temporary unavailable: ${errText.slice(0, 180)}`,
-            120
-          );
+
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+            activeModel
+          )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+          const res = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: params.system }] },
+              contents: [{ role: "user", parts: [{ text: params.messages[0]?.content ?? "" }] }],
+              generationConfig: {
+                temperature: params.temperature,
+                maxOutputTokens: params.max_tokens,
+                responseMimeType: "application/json",
+              },
+            }),
+          });
+
+          if (res.status === 429) {
+            const errText = await res.text().catch(() => "");
+            const parsed429 = parseGemini429(
+              errText,
+              res.headers.get("Retry-After"),
+              slotInfo.callsToday,
+              slotInfo.rpdLimit
+            );
+            await recordGemini429({ model: activeModel, parsed: parsed429 }).catch(() => {});
+
+            if (parsed429.kind === "per_day") {
+              const nextMidnight = getNextPacificMidnightReset();
+              const quotaMsg = `Gemini daily quota exceeded (${parsed429.metric}); pausing until ${nextMidnight.toISOString()}`;
+              if (!earliestDailyRetryAt || nextMidnight < earliestDailyRetryAt) {
+                earliestDailyRetryAt = nextMidnight;
+              }
+              lastDailyErrorMsg = quotaMsg;
+              if (hasFallbackLeft) {
+                console.warn(
+                  `[classifier:gemini] Model ${activeModel} hit daily RPD cap; rolling over to ${modelChain[mIdx + 1]}`
+                );
+                moveToNextModel = true;
+                break;
+              }
+              throw new ClassifierDailyQuotaError(quotaMsg, nextMidnight);
+            }
+            if (parsed429.kind === "per_minute" && attempt < maxRetries && parsed429.retryDelaySec <= 20) {
+              const waitSec = Math.max(5, parsed429.retryDelaySec);
+              console.warn(
+                `[classifier:gemini] HTTP 429 per-minute (${parsed429.metric}). Waiting ${waitSec}s and continuing...`
+              );
+              await new Promise((r) => setTimeout(r, waitSec * 1000));
+              continue;
+            }
+            if (parsed429.kind === "ambiguous" && attempt === 0 && parsed429.retryDelaySec <= 20) {
+              const waitSec = Math.max(5, parsed429.retryDelaySec);
+              console.warn(
+                `[classifier:gemini] Ambiguous HTTP 429. Retrying once in ${waitSec}s...`
+              );
+              await new Promise((r) => setTimeout(r, waitSec * 1000));
+              continue;
+            }
+            const briefPause = Math.max(60, Math.min(120, parsed429.retryDelaySec));
+            throw new ClassifierRateLimitError(
+              `Gemini HTTP 429 ${parsed429.kind} (${parsed429.metric}); pausing briefly (${briefPause}s)`,
+              briefPause
+            );
+          }
+
+          if (res.status === 404 && hasFallbackLeft) {
+            console.warn(
+              `[classifier:gemini] Model ${activeModel} returned HTTP 404; trying fallback ${modelChain[mIdx + 1]}`
+            );
+            moveToNextModel = true;
+            break;
+          }
+
+          if (res.status === 503 || res.status === 502 || res.status === 504) {
+            const errText = await res.text().catch(() => "");
+            const cb = recordGemini503();
+            if (cb.tripped) {
+              const waitSec = Math.ceil(GEMINI_CIRCUIT_BREAKER.cooldownMs / 1000);
+              throw new ClassifierRateLimitError(
+                `Gemini circuit breaker tripped after ${GEMINI_CIRCUIT_BREAKER.threshold} consecutive ${res.status} errors; pausing for ${waitSec}s`,
+                waitSec
+              );
+            }
+            const backoffMs = Math.round((5 * Math.pow(2, attempt) + Math.random() * 3) * 1000);
+            if (attempt < maxRetries) {
+              console.warn(
+                `[classifier:gemini] HTTP ${res.status} temporary error. Retrying in ${(backoffMs / 1000).toFixed(1)}s...`
+              );
+              await new Promise((r) => setTimeout(r, backoffMs));
+              continue;
+            }
+            throw new ClassifierRateLimitError(
+              `Gemini HTTP ${res.status} temporary unavailable: ${errText.slice(0, 180)}`,
+              120
+            );
+          }
+
+          if (!res.ok) {
+            const errText = await res.text().catch(() => "");
+            throw new Error(`Gemini API ${res.status}: ${errText.slice(0, 300)}`);
+          }
+
+          recordGeminiSuccess();
+          const data = (await res.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const text = data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+          return text;
         }
 
-        if (!res.ok) {
-          const errText = await res.text().catch(() => "");
-          throw new Error(`Gemini API ${res.status}: ${errText.slice(0, 300)}`);
-        }
+        if (!moveToNextModel) break;
+      }
 
-        recordGeminiSuccess();
-        const data = (await res.json()) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-        };
-        const text = data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-        return text;
+      if (earliestDailyRetryAt) {
+        throw new ClassifierDailyQuotaError(
+          lastDailyErrorMsg || `All Gemini fallback models exhausted until ${earliestDailyRetryAt.toISOString()}`,
+          earliestDailyRetryAt
+        );
       }
 
       throw new ClassifierRateLimitError("Gemini rate limit retries exhausted", 60);

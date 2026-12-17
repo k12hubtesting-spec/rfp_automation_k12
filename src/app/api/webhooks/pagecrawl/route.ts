@@ -161,12 +161,19 @@ export async function POST(req: NextRequest) {
   }
 
   if (shouldProcessWebhookInline()) {
+    const origin = req.nextUrl.origin;
     try {
       after(async () => {
         try {
           await processPendingWebhookSafe(webhookEventId);
-          await drainPendingWebhooks(5);
-          await syncStaleActiveSourcesIfDue({ staleAfterMinutes: 10, maxRequests: 12 });
+          const drainRes = await drainPendingWebhooks({
+            maxEvents: 25,
+            timeBudgetMs: 36_000,
+            chainOrigin: origin,
+          });
+          if (drainRes.remainingPending === 0 && !drainRes.skippedLocked) {
+            await syncStaleActiveSourcesIfDue({ staleAfterMinutes: 10, maxRequests: 12 });
+          }
         } catch (err) {
           console.error(`[webhook] Inline after() failed for event #${webhookEventId}:`, err);
         }

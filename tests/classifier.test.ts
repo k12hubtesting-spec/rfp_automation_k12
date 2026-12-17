@@ -1078,4 +1078,82 @@ describe("LLM Classifier (Gemini default + Anthropic optional)", () => {
     expect(collapsed).toHaveLength(1);
     expect(collapsed[0].due_date).toBe("January 6, 2027");
   });
+
+  it("rolls over to fallback Gemini model automatically when primary model hits daily RPD quota", async () => {
+    const prevModel = process.env.CLASSIFIER_MODEL;
+    const prevFallbacks = process.env.GEMINI_FALLBACK_MODELS;
+    process.env.CLASSIFIER_MODEL = "gemini-3.5-flash-lite";
+    process.env.GEMINI_FALLBACK_MODELS = "gemini-2.5-flash-lite";
+
+    try {
+      let callCount = 0;
+      global.fetch = vi.fn().mockImplementation(async (url: string | URL) => {
+        callCount++;
+        const u = String(url);
+        if (u.includes("gemini-3.5-flash-lite")) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: 429,
+                message: "Quota exceeded for RequestsPerDay",
+                details: [{ violations: [{ quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" }] }],
+              },
+            }),
+            { status: 429 }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify([
+                        {
+                          is_rfp_change: true,
+                          change_type: "new_rfp",
+                          rfp_title: "HVAC Maintenance RFP",
+                          rfp_id: "RFP-2027-88",
+                          due_date: "Jan 30, 2027",
+                          old_value: "",
+                          new_value: "RFP-2027-88 HVAC Maintenance RFP",
+                          summary: "New HVAC Maintenance RFP",
+                          confidence: 0.94,
+                        },
+                      ]),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }) as typeof fetch;
+
+      const res = await classifyDiff(
+        {
+          ...sampleDiff,
+          added_lines: [
+            "RFP-2027-88 District HVAC Maintenance solicitation posted for upcoming term.",
+            "Contact facilities office for mandatory walk-through schedule details.",
+          ],
+          removed_lines: [],
+        },
+        [
+          "RFP-2027-88 District HVAC Maintenance solicitation posted for upcoming term.",
+          "Contact facilities office for mandatory walk-through schedule details.",
+        ]
+      );
+      expect(callCount).toBe(2);
+      expect(res.items[0].change_type).toBe("new_rfp");
+      expect(res.items[0].rfp_id).toBe("RFP-2027-88");
+    } finally {
+      if (prevModel === undefined) delete process.env.CLASSIFIER_MODEL;
+      else process.env.CLASSIFIER_MODEL = prevModel;
+      if (prevFallbacks === undefined) delete process.env.GEMINI_FALLBACK_MODELS;
+      else process.env.GEMINI_FALLBACK_MODELS = prevFallbacks;
+    }
+  });
 });

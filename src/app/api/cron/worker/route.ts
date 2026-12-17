@@ -1,17 +1,26 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { requireAdminApi } from "@/lib/api-auth";
-import { runServerlessWorkerSweep } from "@/lib/queue/serverlessWorker";
+import {
+  runServerlessWorkerSweep,
+  verifyWorkerChainHeaders,
+} from "@/lib/queue/serverlessWorker";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-async function isAuthorizedCronOrAdmin(req: NextRequest): Promise<{ ok: true } | { ok: false; response: NextResponse }> {
+async function isAuthorizedCronOrAdmin(
+  req: NextRequest
+): Promise<{ ok: true } | { ok: false; response: NextResponse }> {
   const secret = (process.env.CRON_SECRET ?? "").trim();
   const authHeader = req.headers.get("authorization") ?? "";
   const querySecret = req.nextUrl.searchParams.get("secret") ?? "";
 
   if (secret && (authHeader === `Bearer ${secret}` || querySecret === secret)) {
+    return { ok: true };
+  }
+
+  if (verifyWorkerChainHeaders(req.headers)) {
     return { ok: true };
   }
 
@@ -35,13 +44,48 @@ async function handleCron(req: NextRequest) {
       : includeSync
         ? "all"
         : "webhooks";
-  const maxEventsParam = Number(req.nextUrl.searchParams.get("maxEvents") || "10");
-  const maxEvents = Number.isInteger(maxEventsParam) && maxEventsParam > 0
-    ? Math.min(50, maxEventsParam)
-    : 10;
+  const maxEventsParam = Number(req.nextUrl.searchParams.get("maxEvents") || "25");
+  const maxEvents =
+    Number.isInteger(maxEventsParam) && maxEventsParam > 0
+      ? Math.min(50, maxEventsParam)
+      : 25;
+  const hopParam = Number(req.nextUrl.searchParams.get("hop") || "0");
+  const hop = Number.isInteger(hopParam) && hopParam >= 0 ? hopParam : 0;
+  const isAsyncDispatch = req.nextUrl.searchParams.get("async") === "1";
+  const chainOrigin = req.nextUrl.origin;
+
+  if (isAsyncDispatch) {
+    try {
+      after(async () => {
+        try {
+          await runServerlessWorkerSweep({
+            maxEvents,
+            includeSync,
+            task,
+            hop,
+            chainOrigin,
+          });
+        } catch (err) {
+          console.error(`[cron/worker] Async hop #${hop} failed:`, err);
+        }
+      });
+      return NextResponse.json(
+        { ok: true, accepted: true, hop, task, maxEvents },
+        { status: 202 }
+      );
+    } catch {
+      // Fallback to synchronous execution outside Next.js request scope (e.g. unit tests)
+    }
+  }
 
   try {
-    const result = await runServerlessWorkerSweep({ maxEvents, includeSync, task });
+    const result = await runServerlessWorkerSweep({
+      maxEvents,
+      includeSync,
+      task,
+      hop,
+      chainOrigin,
+    });
     return NextResponse.json({ ok: true, result });
   } catch (err) {
     return NextResponse.json(

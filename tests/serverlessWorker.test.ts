@@ -96,12 +96,16 @@ vi.mock("@/db", async () => {
 });
 
 import {
+  createWorkerChainHeaders,
+  drainPendingWebhooks,
   processPendingWebhookSafe,
   shouldProcessWebhookInline,
   syncStaleActiveSourcesIfDue,
+  verifyWorkerChainHeaders,
 } from "@/lib/queue/serverlessWorker";
 import { ClassifierRateLimitError } from "@/lib/pipeline/classifier";
-import { GET as getCronWorker } from "@/app/api/cron/worker/route";
+import { GET as getCronWorker, POST as postCronWorker } from "@/app/api/cron/worker/route";
+import { recoverStuckProcessingEvents } from "@/lib/queue/recovery";
 
 describe("Serverless Worker & Inline Webhook Processing", () => {
   const prevVercel = process.env.VERCEL;
@@ -209,5 +213,27 @@ describe("Serverless Worker & Inline Webhook Processing", () => {
     expect(freshRes.skipped).toBe(true);
     expect(freshRes.reason).toBe("fresh");
     expect(mockRunSourceSync).not.toHaveBeenCalled();
+  });
+
+  it("signs and verifies internal self-chain worker headers and honors 2m stuck recovery", async () => {
+    const chainHeaders = createWorkerChainHeaders(2, 1_700_000_000_000);
+    expect(chainHeaders).not.toBeNull();
+    expect(verifyWorkerChainHeaders(new Headers(chainHeaders!), 1_700_000_010_000)).toBe(true);
+    expect(verifyWorkerChainHeaders(new Headers(chainHeaders!), 1_700_000_400_000)).toBe(false);
+
+    const liveHeaders = createWorkerChainHeaders(1)!;
+    const postRes = await postCronWorker(
+      new NextRequest("https://rfpautomationk12.vercel.app/api/cron/worker?task=webhooks&hop=1", {
+        method: "POST",
+        headers: liveHeaders,
+      })
+    );
+    expect(postRes.status).toBe(200);
+    expect(vi.mocked(recoverStuckProcessingEvents)).toHaveBeenCalledWith(2, false);
+
+    mockState.pendingRows = [{ id: 42 }];
+    const drainRes = await drainPendingWebhooks({ maxEvents: 10, timeBudgetMs: 10_000, triggerNextHop: false });
+    expect(drainRes.processed).toBe(1);
+    expect(drainRes.chainedNextHop).toBe(false);
   });
 });

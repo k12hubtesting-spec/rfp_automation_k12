@@ -73,4 +73,24 @@ export const NOISE_RULES: NoiseRule[] = [
       "^(upcoming\\s+events|school\\s+calendar|latest\\s+news|follow\\s+us|twitter|facebook|instagram|youtube\\s+feed).*$",
     flags: "i",
   },
+  {
+    id: "translate_language_picker",
+    description: "Website translation dropdowns and language name lists",
+    pattern:
+      "^(?:select\\s+language|choose\\s+language|translate\\s+page|arabic|bulgarian|chinese(?:\\s*\\([^)]+\\))?|croatian|czech|danish|dutch|english|estonian|finnish|french|german|greek|haitian\\s+creole|hebrew|hindi|hungarian|indonesian|italian|japanese|korean|latvian|lithuanian|malay|norwegian|persian|polish|portuguese|romanian|russian|serbian|slovak|slovenian|spanish|swahili|swedish|tagalog|thai|turkish|ukrainian|urdu|vietnamese|cantonese|mandarin|valitse\\s+kieli|suomi|arabia|bulgaria|englanti|espanja|filipino|haitinkreoli)$",
+    flags: "i",
+  },
+  {
+    id: "ui_navigation_chrome",
+    description: "Generic website chrome, accessibility skip links, and unavailable banners",
+    pattern:
+      "^(?:skip\\s+to\\s+(?:main\\s+)?content|close|back\\s+to\\s+top|print(?:\\s+page)?|share|menu|search|log\\s*in|sign\\s*in|home|our\\s+district|business\\s+services|this\\s+page\\s+is\\s+currently\\s+unavailable\\.?|page\\s+not\\s+found|404\\s+not\\s+found)$",
+    flags: "i",
+  },
+  {
+    id: "file_meta_count_only",
+    description: "Standalone folder item counts or raw file size lines without titles",
+    pattern: "^(?:\\d[\\d\\s,]*\\s*items?(?:\\(s\\))?|\\d+(?:\\.\\d+)?\\s*(?:kb|mb|gb|bytes?))$",
+    flags: "i",
+  },
 ];

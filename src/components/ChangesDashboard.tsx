@@ -155,6 +155,7 @@ export function ChangesDashboard({
   const [pendingEvents, setPendingEvents] = useState<
     Array<{ id: number; schoolName: string; receivedAt: string; processStatus: string; statusLabel: string }>
   >([]);
+  const [pendingTotalCount, setPendingTotalCount] = useState(0);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [sort, setSort] = useState<"detected_at" | "due_date">("detected_at");
@@ -226,6 +227,11 @@ export function ChangesDashboard({
           setItems(nextItems);
           if (page === 1 && Array.isArray(data.pendingEvents)) {
             setPendingEvents(data.pendingEvents);
+            setPendingTotalCount(
+              typeof data.pendingTotalCount === "number"
+                ? data.pendingTotalCount
+                : data.pendingEvents.length
+            );
           }
           setTotal(data.total ?? 0);
           setTotalPages(data.totalPages ?? 1);
@@ -588,7 +594,8 @@ export function ChangesDashboard({
       {pendingEvents.length > 0 && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-2">
           <div className="text-xs font-semibold text-amber-900">
-            Pending classification ({pendingEvents.length} newly received event{pendingEvents.length === 1 ? "" : "s"})
+            Pending classification ({pendingTotalCount || pendingEvents.length} newly received event{(pendingTotalCount || pendingEvents.length) === 1 ? "" : "s"}
+            {pendingTotalCount > pendingEvents.length ? ` — showing latest ${pendingEvents.length}` : ""})
           </div>
           <div className="flex flex-wrap gap-2">
             {pendingEvents.map((pe) => (

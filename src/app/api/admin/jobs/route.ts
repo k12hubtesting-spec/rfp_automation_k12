@@ -390,12 +390,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, result });
     }
     if (parsed.data.action === "process_pending") {
+      const origin = req.nextUrl.origin;
       if (runAsync) {
         try {
           after(async () => {
             try {
-              await recoverStuckProcessingEvents(10, false);
-              await drainPendingWebhooks(20);
+              await drainPendingWebhooks({
+                maxEvents: 25,
+                timeBudgetMs: 38_000,
+                chainOrigin: origin,
+              });
               await flushPendingAssignmentsToSheet({ includeFailed: false });
             } catch (err) {
               console.error("[jobs] process_pending failed:", err);
@@ -410,8 +414,12 @@ export async function POST(req: NextRequest) {
           // fallback if outside request scope
         }
       }
-      const recovered = await recoverStuckProcessingEvents(10, false);
-      const drain = await drainPendingWebhooks(20);
+      const recovered = await recoverStuckProcessingEvents(2, false);
+      const drain = await drainPendingWebhooks({
+        maxEvents: 25,
+        timeBudgetMs: 38_000,
+        chainOrigin: origin,
+      });
       const sheetFlush = await flushPendingAssignmentsToSheet({ includeFailed: false }).catch(
         (err) => ({
           written: 0,

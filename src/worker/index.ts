@@ -8,6 +8,7 @@ import {
   ClassifierRateLimitError,
   getActiveClassifierModel,
   getQuotaBucketKey,
+  reconcileModelChainQuotas,
 } from "@/lib/pipeline/classifier";
 import {
   clearStaleGlobalWorkerPause,
@@ -75,21 +76,27 @@ async function startWorker() {
       for (const job of jobs) {
         const [ctrl] = await db.select().from(schema.workerControl).where(eq(schema.workerControl.id, 1)).limit(1);
         const now = new Date();
-        const quotas = { ...(ctrl?.modelQuotas ?? {}) };
-        const modelQuota = quotas[quotaBucketKey];
-        const modelPausedUntil = modelQuota?.pausedUntil ? new Date(modelQuota.pausedUntil) : null;
+        const {
+          quotas,
+          dirty: quotasDirty,
+          anyUnpaused: anyUnpausedModel,
+          earliestResumeAt,
+        } = reconcileModelChainQuotas(
+          ctrl?.modelQuotas,
+          activeModel,
+          Boolean(ctrl?.isPaused),
+          now
+        );
 
-        if (modelPausedUntil && modelPausedUntil <= now && !ctrl?.isPaused) {
-          quotas[quotaBucketKey] = { ...modelQuota, pausedUntil: null, pauseReason: "" };
+        if (quotasDirty) {
           await db
             .update(schema.workerControl)
             .set({ pausedUntil: null, pauseReason: "", modelQuotas: quotas, updatedAt: now })
             .where(eq(schema.workerControl.id, 1));
-        } else if (ctrl?.isPaused || (modelPausedUntil && modelPausedUntil > now)) {
-          const resumeAt =
-            modelPausedUntil && modelPausedUntil > now
-              ? modelPausedUntil
-              : new Date(Date.now() + 60_000);
+        }
+
+        if (ctrl?.isPaused || !anyUnpausedModel) {
+          const resumeAt = earliestResumeAt ?? new Date(Date.now() + 60_000);
           await db
             .update(schema.webhookEvents)
             .set({ processStatus: "paused_quota" })

@@ -17,7 +17,6 @@ import {
   shouldProcessWebhookInline,
   syncStaleActiveSourcesIfDue,
 } from "@/lib/queue/serverlessWorker";
-import { recoverStuckProcessingEvents } from "@/lib/queue/recovery";
 import { flushPendingAssignmentsToSheet } from "@/lib/sheets/assign";
 
 export const maxDuration = 60;
@@ -245,16 +244,17 @@ export async function GET(req: NextRequest) {
       : sql`MAX(${schema.rfpChanges.detectedAt})`;
   const groupOrderExpr = order === "asc" ? asc(groupSortCol) : desc(groupSortCol);
 
-  const fetchPending = async (): Promise<
-    Array<{
+  const fetchPending = async (): Promise<{
+    rows: Array<{
       id: number;
       receivedAt: Date;
       processStatus: string;
       schoolName?: string;
       parsedBody?: unknown;
-    }>
-  > => {
-    if (!schema.webhookEvents) return [];
+    }>;
+    totalCount: number;
+  }> => {
+    if (!schema.webhookEvents) return { rows: [], totalCount: 0 };
     try {
       const pendingConds: SQL[] = [
         inArray(schema.webhookEvents.processStatus, ["pending", "processing", "paused_quota"]),
@@ -268,24 +268,34 @@ export async function GET(req: NextRequest) {
           pendingConds.push(sql`false`);
         }
       }
-      return await db
-        .select({
-          id: schema.webhookEvents.id,
-          receivedAt: schema.webhookEvents.receivedAt,
-          processStatus: schema.webhookEvents.processStatus,
-          schoolName: sql<string>`COALESCE(${schema.webhookEvents.parsedBody}->'page'->>'name', ${schema.webhookEvents.parsedBody}->>'title', '')`,
-        })
-        .from(schema.webhookEvents)
-        .where(and(...pendingConds))
-        .orderBy(desc(schema.webhookEvents.receivedAt))
-        .limit(20);
+      const [rows, countRows] = await Promise.all([
+        db
+          .select({
+            id: schema.webhookEvents.id,
+            receivedAt: schema.webhookEvents.receivedAt,
+            processStatus: schema.webhookEvents.processStatus,
+            schoolName: sql<string>`COALESCE(${schema.webhookEvents.parsedBody}->'page'->>'name', ${schema.webhookEvents.parsedBody}->>'title', '')`,
+          })
+          .from(schema.webhookEvents)
+          .where(and(...pendingConds))
+          .orderBy(desc(schema.webhookEvents.receivedAt))
+          .limit(20),
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(schema.webhookEvents)
+          .where(and(...pendingConds)),
+      ]);
+      return {
+        rows,
+        totalCount: Number(countRows[0]?.count ?? rows.length),
+      };
     } catch {
-      return [];
+      return { rows: [], totalCount: 0 };
     }
   };
 
   try {
-    const [[countRow], pagedGroups, owners, pendingRaw, [hiddenByEduRow]] = await withDbRetry(() =>
+    const [[countRow], pagedGroups, owners, pendingResult, [hiddenByEduRow]] = await withDbRetry(() =>
       Promise.all([
         db
           .select({ count: sql<number>`COUNT(DISTINCT ${groupKeySql})::int` })
@@ -309,7 +319,9 @@ export async function GET(req: NextRequest) {
             .from(schema.users)
             .orderBy(asc(schema.users.email))
           : Promise.resolve([] as Array<{ id: number; email: string }>),
-        page === 1 ? fetchPending() : Promise.resolve([]),
+        page === 1
+          ? fetchPending()
+          : Promise.resolve({ rows: [], totalCount: 0 }),
         page === 1 && educationOnly
           ? db
             .select({ count: sql<number>`count(*)::int` })
@@ -562,6 +574,8 @@ export async function GET(req: NextRequest) {
         .filter((e): e is NonNullable<typeof e> => e !== null);
     }
 
+    const pendingRaw = pendingResult.rows;
+    const pendingTotalCount = pendingResult.totalCount;
     const pendingEvents = pendingRaw.map((p) => {
       const body = (p.parsedBody ?? {}) as { title?: string; page?: { name?: string } };
       return {
@@ -686,18 +700,23 @@ export async function GET(req: NextRequest) {
 
     if (shouldProcessWebhookInline()) {
       const shouldDrainPending =
-        pendingEvents.length > 0 && Date.now() - lastChangesAutoDrainAt > 30_000;
-      const shouldCheckSources = Date.now() - lastChangesSourceCheckAt > 120_000;
+        pendingTotalCount > 0 && Date.now() - lastChangesAutoDrainAt > 15_000;
+      const shouldCheckSources =
+        pendingTotalCount === 0 && Date.now() - lastChangesSourceCheckAt > 120_000;
 
       if (shouldDrainPending || shouldCheckSources) {
         if (shouldDrainPending) lastChangesAutoDrainAt = Date.now();
         if (shouldCheckSources) lastChangesSourceCheckAt = Date.now();
+        const origin = req.nextUrl.origin;
         try {
           after(async () => {
             try {
               if (shouldDrainPending) {
-                await recoverStuckProcessingEvents(10, false).catch(() => null);
-                await drainPendingWebhooks(5);
+                await drainPendingWebhooks({
+                  maxEvents: 25,
+                  timeBudgetMs: 38_000,
+                  chainOrigin: origin,
+                });
                 await flushPendingAssignmentsToSheet({ includeFailed: false }).catch(() => null);
               }
               if (shouldCheckSources) {
@@ -718,6 +737,7 @@ export async function GET(req: NextRequest) {
       {
         items: stripBlockedFields(entries, policy, effectiveRole),
         pendingEvents,
+        pendingTotalCount,
         hiddenByFilterCount: hiddenByEduRow?.count ?? 0,
         total: countRow?.count ?? 0,
         page,

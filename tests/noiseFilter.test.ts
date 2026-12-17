@@ -180,6 +180,21 @@ describe("Noise Filter", () => {
         noise: "Upcoming Events",
         counterExample: "Upcoming Events: RFP 2027-12 Pre-Bid Conference",
       },
+      {
+        ruleId: "translate_language_picker",
+        noise: "Select Language",
+        counterExample: "Select Language: Request for Proposals #2027-04",
+      },
+      {
+        ruleId: "ui_navigation_chrome",
+        noise: "Skip to Main Content",
+        counterExample: "Skip to Main Content - ITB #2027-06 Bus Garage",
+      },
+      {
+        ruleId: "file_meta_count_only",
+        noise: "150 KB",
+        counterExample: "RFP 2027-07 Roof Repair Packet (150 KB)",
+      },
     ];
 
     for (const c of cases) {
