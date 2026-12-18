@@ -82,6 +82,7 @@ export interface ChangeDetail {
 
 export function ChangeDetailView({
   changeId,
+  detailUrl,
   initialDetail,
   entryItems,
   onSelectItemId,
@@ -96,6 +97,7 @@ export function ChangeDetailView({
   onUpdated,
 }: {
   changeId: number | null;
+  detailUrl?: string;
   initialDetail?: ChangeDetail | null;
   entryItems?: Array<{
     id: number;
@@ -137,20 +139,30 @@ export function ChangeDetailView({
       setDetail(initialDetail);
       setReviewStatus(initialDetail.reviewStatus);
       setChangeType(initialDetail.changeType);
+      setLoading(false);
       setError("");
       return;
     }
     if (!changeId) {
       setDetail(null);
+      setLoading(false);
       return;
     }
     const controller = new AbortController();
+    setDetail(null);
     setLoading(true);
     setError("");
-    fetch(`/api/changes/${changeId}`, { signal: controller.signal })
+    const endpoint = detailUrl || `/api/changes/${changeId}`;
+    fetch(endpoint, {
+      cache: detailUrl ? "no-store" : "default",
+      signal: controller.signal,
+    })
       .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return (await res.json()) as ChangeDetail;
+        const json = (await res.json()) as ChangeDetail | { detail?: ChangeDetail };
+        return json && typeof json === "object" && "detail" in json && json.detail
+          ? json.detail
+          : (json as ChangeDetail);
       })
       .then((data) => {
         setDetail(data);
@@ -165,7 +177,7 @@ export function ChangeDetailView({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [changeId, initialDetail]);
+  }, [changeId, initialDetail, detailUrl]);
 
   if (!changeId) return null;
 
@@ -1127,6 +1139,7 @@ export function ChangeDetailView({
 
 export function ChangeDetailDrawer({
   changeId,
+  detailUrl,
   initialDetail,
   entryItems,
   onSelectItemId,
@@ -1141,6 +1154,7 @@ export function ChangeDetailDrawer({
   onUpdated,
 }: {
   changeId: number | null;
+  detailUrl?: string;
   initialDetail?: ChangeDetail | null;
   entryItems?: Array<{
     id: number;
@@ -1207,6 +1221,7 @@ export function ChangeDetailDrawer({
         </div>
         <ChangeDetailView
           changeId={changeId}
+          detailUrl={detailUrl}
           initialDetail={initialDetail}
           entryItems={entryItems}
           onSelectItemId={onSelectItemId}

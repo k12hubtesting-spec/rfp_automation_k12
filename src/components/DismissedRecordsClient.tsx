@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import {
   ArchiveRestore,
   CheckCircle2,
@@ -12,8 +11,7 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react";
-import { ChangeDetail, ChangeDetailDrawer } from "./ChangeDetailDrawer";
-import { LoadingSpinner } from "./LoadingSpinner";
+import { ChangeDetailDrawer } from "./ChangeDetailDrawer";
 import { PageHeader } from "./PageHeader";
 import { Pagination } from "./Pagination";
 import { SearchInput } from "./SearchInput";
@@ -102,8 +100,6 @@ export function DismissedRecordsClient() {
   const [error, setError] = useState("");
 
   const [drawerItem, setDrawerItem] = useState<DismissedItem | null>(null);
-  const [drawerDetail, setDrawerDetail] = useState<ChangeDetail | null>(null);
-  const [drawerOpening, setDrawerOpening] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
 
@@ -203,27 +199,12 @@ export function DismissedRecordsClient() {
     }
   }
 
-  async function handleOpenDrawer(item: DismissedItem) {
-    setDrawerOpening(true);
-    try {
-      const res = await fetch(`/api/dismissed-records?detailId=${item.id}`, {
-        cache: "no-store",
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = (await res.json()) as { detail: ChangeDetail };
-      setDrawerItem(item);
-      setDrawerDetail(json.detail);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to load details");
-    } finally {
-      setDrawerOpening(false);
-    }
+  function handleOpenDrawer(item: DismissedItem) {
+    setDrawerItem(item);
   }
 
   return (
     <div className="space-y-5">
-      {drawerOpening && <LoadingSpinner fullScreen label="Loading dismissed record details..." />}
-
       <PageHeader
         icon={ArchiveRestore}
         title="Dismissed Records"
@@ -344,25 +325,15 @@ export function DismissedRecordsClient() {
                 return (
                   <div
                     key={item.id}
-                    onClick={() => void handleOpenDrawer(item)}
+                    onClick={() => handleOpenDrawer(item)}
                     className="p-4 hover:bg-sky-50/40 cursor-pointer border-l-4 border-l-transparent hover:border-l-sky-500 transition-colors space-y-2.5"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="space-y-1.5 min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          {item.schoolId ? (
-                            <Link
-                              href={`/schools/${item.schoolId}`}
-                              onClick={(e) => e.stopPropagation()}
-                              className="text-sm font-semibold text-slate-900 hover:text-sky-700 hover:underline"
-                            >
-                              {item.schoolName}
-                            </Link>
-                          ) : (
-                            <span className="text-sm font-semibold text-slate-900">
-                              {item.schoolName}
-                            </span>
-                          )}
+                          <span className="text-sm font-semibold text-slate-900">
+                            {item.schoolName}
+                          </span>
 
                           <span
                             className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${originBadge.cls}`}
@@ -468,13 +439,12 @@ export function DismissedRecordsClient() {
         />
       </div>
 
-      {drawerItem && drawerDetail && (
+      {drawerItem && (
         <ChangeDetailDrawer
-          changeId={drawerDetail.id}
-          initialDetail={drawerDetail}
+          changeId={drawerItem.id}
+          detailUrl={`/api/dismissed-records?detailId=${drawerItem.id}`}
           showRawIso={false}
           hideStatusTabs
-          filterReason={drawerDetail.filterReason}
           onDecisionOverride={async (nextType) => {
             await handleAction(
               drawerItem,
@@ -483,7 +453,6 @@ export function DismissedRecordsClient() {
           }}
           onClose={() => {
             setDrawerItem(null);
-            setDrawerDetail(null);
           }}
           onUpdated={() => loadDismissed({ silent: true })}
         />

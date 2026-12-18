@@ -15,12 +15,11 @@ import {
 } from "lucide-react";
 import { formatIstDate } from "@/lib/formatDate";
 import { SOURCE_DISPLAY_BADGES } from "@/lib/pipeline/updateLabels";
-import { ChangeDetail, ChangeDetailDrawer } from "./ChangeDetailDrawer";
+import { ChangeDetailDrawer } from "./ChangeDetailDrawer";
 import { DiffPreviewBox, type DiffPreviewSummary } from "./DiffPreviewBox";
 import { PageHeader } from "./PageHeader";
 import { SearchInput } from "./SearchInput";
 import { FilterBarSkeleton, FilteredCardsSkeleton, StatsRowSkeleton } from "./Skeletons";
-import { LoadingSpinner } from "./LoadingSpinner";
 import { Pagination } from "./Pagination";
 import { useToast } from "./Toaster";
 import { readApiJson } from "./admin/types";
@@ -136,8 +135,7 @@ export function FilteredReportsClient() {
 
   const [drawerItem, setDrawerItem] = useState<FilteredReportItem | null>(null);
   const [drawerChangeId, setDrawerChangeId] = useState<number | null>(null);
-  const [drawerInitialDetail, setDrawerInitialDetail] = useState<ChangeDetail | null>(null);
-  const [drawerOpening, setDrawerOpening] = useState(false);
+  const [drawerDetailUrl, setDrawerDetailUrl] = useState<string | undefined>(undefined);
 
   const toast = useToast();
 
@@ -191,12 +189,12 @@ export function FilteredReportsClient() {
     return () => reportsAbortRef.current?.abort();
   }, [loadReports]);
 
-  async function handleOpenDrawer(item: FilteredReportItem) {
+  function handleOpenDrawer(item: FilteredReportItem) {
     if (item.refKind === "webhook_attempt") return;
 
     if (item.refKind === "rfp_change") {
       setDrawerItem(item);
-      setDrawerInitialDetail(null);
+      setDrawerDetailUrl(undefined);
       setDrawerChangeId(item.refId);
       return;
     }
@@ -207,28 +205,18 @@ export function FilteredReportsClient() {
         return;
       }
       setDrawerItem(item);
-      setDrawerInitialDetail(null);
+      setDrawerDetailUrl(undefined);
       setDrawerChangeId(item.inspectChangeId);
       return;
     }
 
-    setDrawerOpening(true);
-    try {
-      const endpoint =
-        item.refKind === "processing_log"
-          ? `/api/admin/hidden?refKind=processing_log&id=${item.refId}`
-          : `/api/filtered-reports?refKind=check_ledger&id=${item.refId}`;
-      const res = await fetch(endpoint, { cache: "no-store" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = (await res.json()) as { detail: ChangeDetail };
-      setDrawerItem(item);
-      setDrawerInitialDetail(json.detail);
-      setDrawerChangeId(item.refId);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to load details");
-    } finally {
-      setDrawerOpening(false);
-    }
+    const endpoint =
+      item.refKind === "processing_log"
+        ? `/api/admin/hidden?refKind=processing_log&id=${item.refId}`
+        : `/api/filtered-reports?refKind=check_ledger&id=${item.refId}`;
+    setDrawerItem(item);
+    setDrawerDetailUrl(endpoint);
+    setDrawerChangeId(item.refId);
   }
 
   async function handleDecision(
@@ -314,8 +302,6 @@ export function FilteredReportsClient() {
 
   return (
     <div className="space-y-5">
-      {drawerOpening && <LoadingSpinner fullScreen label="Loading RFP diff details..." />}
-
       <PageHeader
         icon={FilterX}
         title="Filtered-Out Records"
@@ -475,7 +461,7 @@ export function FilteredReportsClient() {
                 return (
                   <div
                     key={item.uid}
-                    onClick={() => isInspectable && void handleOpenDrawer(item)}
+                    onClick={() => isInspectable && handleOpenDrawer(item)}
                     className={`p-4 transition-colors space-y-2.5 ${isInspectable
                       ? "hover:bg-sky-50/40 cursor-pointer border-l-4 border-l-transparent hover:border-l-sky-500"
                       : "hover:bg-slate-50/70"
@@ -484,19 +470,9 @@ export function FilteredReportsClient() {
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="space-y-1.5 min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          {item.schoolId ? (
-                            <Link
-                              href={`/schools/${item.schoolId}`}
-                              onClick={(e) => e.stopPropagation()}
-                              className="text-sm font-medium text-slate-900 hover:text-sky-700 hover:underline"
-                            >
-                              {item.schoolName}
-                            </Link>
-                          ) : (
-                            <span className="text-sm font-medium text-slate-900">
-                              {item.schoolName}
-                            </span>
-                          )}
+                          <span className="text-sm font-medium text-slate-900">
+                            {item.schoolName}
+                          </span>
                           <span
                             className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${sourceBadge.cls}`}
                           >
@@ -700,7 +676,7 @@ export function FilteredReportsClient() {
 
       <ChangeDetailDrawer
         changeId={drawerChangeId}
-        initialDetail={drawerInitialDetail}
+        detailUrl={drawerDetailUrl}
         showRawIso={showRawIso}
         showOtherChanges={true}
         filterReason={drawerItem?.reason}
@@ -765,7 +741,7 @@ export function FilteredReportsClient() {
         }
         onClose={() => {
           setDrawerChangeId(null);
-          setDrawerInitialDetail(null);
+          setDrawerDetailUrl(undefined);
           setDrawerItem(null);
         }}
         onUpdated={() => loadReports({ silent: true })}
