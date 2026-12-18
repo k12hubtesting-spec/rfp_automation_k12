@@ -21,6 +21,7 @@ import {
   recordDismissedItem,
   resolveDismissedItemByRef,
 } from "@/lib/dismissed/service";
+import { isSchoolAccessibleToMember } from "@/lib/workspace/urlScope";
 
 const patchSchema = z.object({
   reviewStatus: z.enum(["new", "reviewed", "flagged"]).optional(),
@@ -119,6 +120,21 @@ export async function GET(
         !assigneeName ||
         assigneeName.toLowerCase() !== memberAssignee.toLowerCase()
       ) {
+        return NextResponse.json({ error: "Not found" }, { status: 404 });
+      }
+    }
+  }
+  if (isMemberRestricted && isFilteredOrPastDue) {
+    const ownAssigned =
+      Boolean(memberAssigneeInfo?.assigneeName && assigneeName) &&
+      assigneeName.toLowerCase() === memberAssigneeInfo!.assigneeName!.toLowerCase();
+    if (!ownAssigned) {
+      const canAccessUrl = await isSchoolAccessibleToMember(
+        db,
+        authCheck.user.userId,
+        row.change.schoolId
+      );
+      if (!canAccessUrl) {
         return NextResponse.json({ error: "Not found" }, { status: 404 });
       }
     }

@@ -1,4 +1,4 @@
-import { and, eq, sql, SQL } from "drizzle-orm";
+import { AnyColumn, and, eq, sql, SQL } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import {
   WORKSPACE_USER_MAPPINGS,
@@ -125,6 +125,92 @@ export function memberUserSchoolCondition(schoolIdColumn: unknown, userId: numbe
     WHERE us.school_id = ${schoolIdColumn}
       AND us.user_id = ${userId}
   )`;
+}
+
+/**
+ * Filtered-Out Records / school-URL scope for restricted members:
+ * matches schools explicitly linked to the member in `user_schools` OR schools
+ * sharing a `normalized_url` with any school associated with the member.
+ */
+export function memberAssociatedSchoolUrlSql(
+  schoolIdCol: SQL | AnyColumn,
+  normalizedUrlCol: SQL | AnyColumn,
+  userId: number
+): SQL {
+  return sql`(
+    ${schoolIdCol} IS NOT NULL
+    AND (
+      ${schoolIdCol} IN (
+        SELECT us.school_id
+        FROM user_schools us
+        WHERE us.user_id = ${userId}
+      )
+      OR (
+        NULLIF(${normalizedUrlCol}, '') IS NOT NULL
+        AND ${normalizedUrlCol} IN (
+          SELECT DISTINCT s_own.normalized_url
+          FROM user_schools us_own
+          INNER JOIN schools s_own ON s_own.id = us_own.school_id
+          WHERE us_own.user_id = ${userId}
+            AND s_own.is_test = false
+            AND NULLIF(s_own.normalized_url, '') IS NOT NULL
+        )
+      )
+    )
+  )`;
+}
+
+/**
+ * Scopes `webhook_attempts` (connection-level rows without `school_id`) to connections
+ * owned by the member or containing schools associated with the member.
+ */
+export function memberAssociatedConnectionsSql(
+  connIdCol: SQL | AnyColumn,
+  userId: number
+): SQL {
+  return sql`(
+    ${connIdCol} IS NOT NULL
+    AND (
+      ${connIdCol} IN (
+        SELECT pc.id
+        FROM pagecrawl_connections pc
+        WHERE pc.owner_user_id = ${userId}
+      )
+      OR ${connIdCol} IN (
+        SELECT DISTINCT s_conn.connection_id
+        FROM user_schools us_c
+        INNER JOIN schools s_conn ON s_conn.id = us_c.school_id
+        WHERE us_c.user_id = ${userId}
+          AND s_conn.is_test = false
+          AND s_conn.connection_id IS NOT NULL
+      )
+    )
+  )`;
+}
+
+/**
+ * Checks whether a given `schoolId` (directly or via its `normalized_url`) is associated
+ * with the member's `user_schools`. Returns `true` when `user_schools` is not deployed yet.
+ */
+export async function isSchoolAccessibleToMember(
+  db: DbInstance,
+  userId: number,
+  schoolId: number | null | undefined
+): Promise<boolean> {
+  const hasTable = await detectUserSchoolsTable(db);
+  if (!hasTable) return true;
+  if (schoolId == null || !Number.isInteger(schoolId) || schoolId <= 0) return false;
+  if (typeof (db as { execute?: unknown }).execute !== "function") return true;
+  const res = await db.execute(sql`
+    SELECT 1 AS ok
+    FROM schools s
+    WHERE s.id = ${schoolId}
+      AND s.is_test = false
+      AND ${memberAssociatedSchoolUrlSql(sql`s.id`, sql`s.normalized_url`, userId)}
+    LIMIT 1
+  `);
+  const rows = Array.isArray(res) ? res : ((res as { rows?: unknown[] }).rows ?? []);
+  return rows.length > 0;
 }
 
 /**

@@ -15,13 +15,25 @@ export interface AssignSheetAdapter {
   ensureTabs(tabNames: string[]): Promise<Map<string, number>>;
   ensureTabWithHeader?(
     tabName: string,
-    templateTabs?: string[]
-  ): Promise<{ sheetId: number; created: boolean; copiedFromTemplate: boolean }>;
+    templateTabs?: string[],
+    options?: { insertIfMissingHeader?: boolean }
+  ): Promise<{ sheetId: number; created: boolean; copiedFromTemplate: boolean; insertedHeaderRow?: boolean }>;
   getRangeValues(range: string): Promise<string[][]>;
   appendRange(range: string, rows: Array<Array<string | number>>): Promise<void>;
   batchUpdateValues(data: Array<{ range: string; values: Array<Array<string | number>> }>): Promise<void>;
   formatDateHeaderRow(sheetId: number, rowIndex0: number): Promise<void>;
   deleteRows(sheetId: number, startRowIndex0: number, endRowIndex0: number): Promise<void>;
+}
+
+const DEFAULT_HEADER_COLUMN_WIDTHS = [100, 325, 226, 349, 533, 171];
+
+export function isAssignHeaderRow(row1: string[]): boolean {
+  const a1 = String(row1[0] ?? "").trim();
+  const b1 = String(row1[1] ?? "").trim();
+  return (
+    /^(sr\.?\s*no\.?|s\.?\s*no\.?|serial\s*(no\.?|number)?|no\.?|#|index)$/i.test(a1) ||
+    /school/i.test(b1)
+  );
 }
 
 function quoteSheetName(tabName: string): string {
@@ -55,93 +67,11 @@ export function createGoogleAssignSheetAdapter(
     return map;
   }
 
-  async function copyOrInitTabHeader(
+  async function applyFallbackHeader(
     targetSheetId: number,
     targetTabName: string,
-    map: Map<string, number>,
-    templateTabs: string[] = ["daksh", "vansh", "priyansh"]
-  ): Promise<boolean> {
-    const existingRow1 = await sheets.spreadsheets.values
-      .get({ spreadsheetId: sheetId, range: formatTabRange(targetTabName, "A1:F1") })
-      .then((r) => (r.data.values?.[0] as string[] | undefined) ?? [])
-      .catch(() => []);
-
-    if (existingRow1.some((cell) => String(cell ?? "").trim() !== "")) {
-      return false;
-    }
-
-    const candidateNames = [
-      ...templateTabs,
-      ...Array.from(map.keys()).filter((t) => t !== targetTabName && !templateTabs.includes(t)),
-    ];
-
-    let templateSheetId: number | null = null;
-    let templateHasHeader = false;
-    for (const tplName of candidateNames) {
-      if (tplName === targetTabName) continue;
-      const sid = map.get(tplName);
-      if (typeof sid !== "number") continue;
-      const row1 = await sheets.spreadsheets.values
-        .get({ spreadsheetId: sheetId, range: formatTabRange(tplName, "A1:F1") })
-        .then((r) => (r.data.values?.[0] as string[] | undefined) ?? [])
-        .catch(() => []);
-      const a1 = String(row1[0] ?? "").trim();
-      const b1 = String(row1[1] ?? "").trim();
-      if (/^(sr\.?\s*no\.?|s\.?\s*no\.?|no\.?|#)/i.test(a1) || /school/i.test(b1)) {
-        templateSheetId = sid;
-        templateHasHeader = true;
-        break;
-      }
-      if (templateSheetId == null) {
-        templateSheetId = sid;
-      }
-    }
-
-    if (templateSheetId != null && templateHasHeader) {
-      await sheets.spreadsheets.batchUpdate({
-        spreadsheetId: sheetId,
-        requestBody: {
-          requests: [
-            {
-              copyPaste: {
-                source: {
-                  sheetId: templateSheetId,
-                  startRowIndex: 0,
-                  endRowIndex: 1,
-                  startColumnIndex: 0,
-                  endColumnIndex: 6,
-                },
-                destination: {
-                  sheetId: targetSheetId,
-                  startRowIndex: 0,
-                  endRowIndex: 1,
-                  startColumnIndex: 0,
-                  endColumnIndex: 6,
-                },
-                pasteType: "PASTE_NORMAL",
-              },
-            },
-            {
-              copyPaste: {
-                source: {
-                  sheetId: templateSheetId,
-                  startColumnIndex: 0,
-                  endColumnIndex: 6,
-                },
-                destination: {
-                  sheetId: targetSheetId,
-                  startColumnIndex: 0,
-                  endColumnIndex: 6,
-                },
-                pasteType: "PASTE_COLUMN_WIDTHS",
-              },
-            },
-          ],
-        },
-      });
-      return true;
-    }
-
+    templateSheetId: number | null
+  ): Promise<void> {
     await sheets.spreadsheets.values.batchUpdate({
       spreadsheetId: sheetId,
       requestBody: {
@@ -173,38 +103,214 @@ export function createGoogleAssignSheetAdapter(
           fields: "userEnteredFormat(backgroundColor,textFormat.bold)",
         },
       },
-    ];
-    if (templateSheetId != null) {
-      styleRequests.push({
-        copyPaste: {
-          source: {
-            sheetId: templateSheetId,
-            startColumnIndex: 0,
-            endColumnIndex: 6,
-          },
-          destination: {
+      {
+        updateSheetProperties: {
+          properties: {
             sheetId: targetSheetId,
-            startColumnIndex: 0,
-            endColumnIndex: 6,
+            gridProperties: { frozenRowCount: 1 },
           },
-          pasteType: "PASTE_COLUMN_WIDTHS",
+          fields: "gridProperties.frozenRowCount",
         },
-      });
-    }
+      },
+      ...DEFAULT_HEADER_COLUMN_WIDTHS.map((pixelSize, colIdx) => ({
+        updateDimensionProperties: {
+          range: {
+            sheetId: targetSheetId,
+            dimension: "COLUMNS",
+            startIndex: colIdx,
+            endIndex: colIdx + 1,
+          },
+          properties: { pixelSize },
+          fields: "pixelSize",
+        },
+      })),
+    ];
     await sheets.spreadsheets.batchUpdate({
       spreadsheetId: sheetId,
       requestBody: { requests: styleRequests },
     });
-    return false;
+    if (templateSheetId != null) {
+      await sheets.spreadsheets
+        .batchUpdate({
+          spreadsheetId: sheetId,
+          requestBody: {
+            requests: [
+              {
+                copyPaste: {
+                  source: {
+                    sheetId: templateSheetId,
+                    startRowIndex: 0,
+                    endRowIndex: 1,
+                    startColumnIndex: 0,
+                    endColumnIndex: 6,
+                  },
+                  destination: {
+                    sheetId: targetSheetId,
+                    startRowIndex: 0,
+                    endRowIndex: 1,
+                    startColumnIndex: 0,
+                    endColumnIndex: 6,
+                  },
+                  pasteType: "PASTE_COLUMN_WIDTHS",
+                },
+              },
+            ],
+          },
+        })
+        .catch(() => null);
+    }
+  }
+
+  async function copyOrInitTabHeader(
+    targetSheetId: number,
+    targetTabName: string,
+    map: Map<string, number>,
+    templateTabs: string[] = ["daksh", "vansh", "priyansh"],
+    options: { insertIfMissingHeader?: boolean } = {}
+  ): Promise<{ copiedFromTemplate: boolean; insertedHeaderRow: boolean }> {
+    const existingRow1 = await sheets.spreadsheets.values
+      .get({ spreadsheetId: sheetId, range: formatTabRange(targetTabName, "A1:F1") })
+      .then((r) => (r.data.values?.[0] as string[] | undefined) ?? [])
+      .catch(() => []);
+
+    const row1HasContent = existingRow1.some((cell) => String(cell ?? "").trim() !== "");
+    if (row1HasContent && isAssignHeaderRow(existingRow1)) {
+      return { copiedFromTemplate: false, insertedHeaderRow: false };
+    }
+
+    let insertedHeaderRow = false;
+    if (row1HasContent) {
+      if (!options.insertIfMissingHeader) {
+        return { copiedFromTemplate: false, insertedHeaderRow: false };
+      }
+      await sheets.spreadsheets.batchUpdate({
+        spreadsheetId: sheetId,
+        requestBody: {
+          requests: [
+            {
+              insertDimension: {
+                range: {
+                  sheetId: targetSheetId,
+                  dimension: "ROWS",
+                  startIndex: 0,
+                  endIndex: 1,
+                },
+                inheritFromBefore: false,
+              },
+            },
+          ],
+        },
+      });
+      insertedHeaderRow = true;
+    }
+
+    const candidateNames = [
+      ...templateTabs,
+      ...Array.from(map.keys()).filter((t) => t !== targetTabName && !templateTabs.includes(t)),
+    ];
+
+    let templateSheetId: number | null = null;
+    let templateHasHeader = false;
+    for (const tplName of candidateNames) {
+      if (tplName === targetTabName) continue;
+      const sid = map.get(tplName);
+      if (typeof sid !== "number") continue;
+      const row1 = await sheets.spreadsheets.values
+        .get({ spreadsheetId: sheetId, range: formatTabRange(tplName, "A1:F1") })
+        .then((r) => (r.data.values?.[0] as string[] | undefined) ?? [])
+        .catch(() => []);
+      if (isAssignHeaderRow(row1)) {
+        templateSheetId = sid;
+        templateHasHeader = true;
+        break;
+      }
+      if (templateSheetId == null) {
+        templateSheetId = sid;
+      }
+    }
+
+    if (templateSheetId != null && templateHasHeader) {
+      try {
+        await sheets.spreadsheets.batchUpdate({
+          spreadsheetId: sheetId,
+          requestBody: {
+            requests: [
+              {
+                copyPaste: {
+                  source: {
+                    sheetId: templateSheetId,
+                    startRowIndex: 0,
+                    endRowIndex: 1,
+                    startColumnIndex: 0,
+                    endColumnIndex: 6,
+                  },
+                  destination: {
+                    sheetId: targetSheetId,
+                    startRowIndex: 0,
+                    endRowIndex: 1,
+                    startColumnIndex: 0,
+                    endColumnIndex: 6,
+                  },
+                  pasteType: "PASTE_NORMAL",
+                },
+              },
+              {
+                updateSheetProperties: {
+                  properties: {
+                    sheetId: targetSheetId,
+                    gridProperties: { frozenRowCount: 1 },
+                  },
+                  fields: "gridProperties.frozenRowCount",
+                },
+              },
+            ],
+          },
+        });
+        await sheets.spreadsheets
+          .batchUpdate({
+            spreadsheetId: sheetId,
+            requestBody: {
+              requests: [
+                {
+                  copyPaste: {
+                    source: {
+                      sheetId: templateSheetId,
+                      startRowIndex: 0,
+                      endRowIndex: 1,
+                      startColumnIndex: 0,
+                      endColumnIndex: 6,
+                    },
+                    destination: {
+                      sheetId: targetSheetId,
+                      startRowIndex: 0,
+                      endRowIndex: 1,
+                      startColumnIndex: 0,
+                      endColumnIndex: 6,
+                    },
+                    pasteType: "PASTE_COLUMN_WIDTHS",
+                  },
+                },
+              ],
+            },
+          })
+          .catch(() => null);
+        return { copiedFromTemplate: true, insertedHeaderRow };
+      } catch {
+        // Fall through to deterministic value + style header initialization
+      }
+    }
+
+    await applyFallbackHeader(targetSheetId, targetTabName, templateSheetId);
+    return { copiedFromTemplate: false, insertedHeaderRow };
   }
 
   return {
     getSheetMap,
     async ensureTabs(tabNames: string[]) {
       let map = await getSheetMap();
+      const prevMap = new Map(map);
       const missing = tabNames.filter((t) => !map.has(t));
       if (missing.length > 0) {
-        const prevMap = new Map(map);
         await sheets.spreadsheets.batchUpdate({
           spreadsheetId: sheetId,
           requestBody: {
@@ -212,16 +318,21 @@ export function createGoogleAssignSheetAdapter(
           },
         });
         map = await getSheetMap();
-        for (const title of missing) {
-          const sid = map.get(title);
-          if (typeof sid === "number") {
-            await copyOrInitTabHeader(sid, title, prevMap.size > 0 ? prevMap : map);
-          }
+      }
+      const templateMap = prevMap.size > 0 ? prevMap : map;
+      for (const title of tabNames) {
+        const sid = map.get(title);
+        if (typeof sid === "number") {
+          await copyOrInitTabHeader(sid, title, templateMap);
         }
       }
       return map;
     },
-    async ensureTabWithHeader(tabName: string, templateTabs?: string[]) {
+    async ensureTabWithHeader(
+      tabName: string,
+      templateTabs?: string[],
+      options?: { insertIfMissingHeader?: boolean }
+    ) {
       let map = await getSheetMap();
       let created = false;
       const prevMap = new Map(map);
@@ -239,13 +350,14 @@ export function createGoogleAssignSheetAdapter(
       if (typeof targetSheetId !== "number") {
         throw new Error(`Failed to resolve sheetId for newly created tab "${tabName}"`);
       }
-      const copiedFromTemplate = await copyOrInitTabHeader(
+      const { copiedFromTemplate, insertedHeaderRow } = await copyOrInitTabHeader(
         targetSheetId,
         tabName,
         prevMap.size > 0 ? prevMap : map,
-        templateTabs
+        templateTabs,
+        options
       );
-      return { sheetId: targetSheetId, created, copiedFromTemplate };
+      return { sheetId: targetSheetId, created, copiedFromTemplate, insertedHeaderRow };
     },
     async getRangeValues(range: string) {
       const res = await sheets.spreadsheets.values.get({

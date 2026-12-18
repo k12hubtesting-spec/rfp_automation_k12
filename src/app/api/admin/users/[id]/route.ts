@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, or, sql } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { requireAdminApi } from "@/lib/api-auth";
+import { deriveMemberAssigneeToken } from "@/lib/sheets/assign";
 import { invalidateAssigneesCache } from "@/lib/sheets/resolveAssignee";
 
 const patchUserSchema = z.object({
@@ -47,6 +48,7 @@ export async function PATCH(
     .returning({
       id: schema.users.id,
       email: schema.users.email,
+      firstName: schema.users.firstName,
       role: schema.users.role,
       isActive: schema.users.isActive,
       createdAt: schema.users.createdAt,
@@ -57,10 +59,22 @@ export async function PATCH(
   }
 
   if (parsed.data.isActive !== undefined && "assignmentAssignees" in schema && schema.assignmentAssignees) {
+    const token = deriveMemberAssigneeToken(updated.email, updated.firstName).toLowerCase();
     await db
       .update(schema.assignmentAssignees)
       .set({ isActive: parsed.data.isActive, updatedAt: new Date() })
-      .where(eq(schema.assignmentAssignees.userId, userId))
+      .where(
+        or(
+          eq(schema.assignmentAssignees.userId, userId),
+          and(
+            isNull(schema.assignmentAssignees.userId),
+            or(
+              sql`lower(trim(${schema.assignmentAssignees.name})) = ${token}`,
+              sql`lower(trim(${schema.assignmentAssignees.tabName})) = ${token}`
+            )
+          )
+        )
+      )
       .catch(() => {});
     invalidateAssigneesCache();
   }

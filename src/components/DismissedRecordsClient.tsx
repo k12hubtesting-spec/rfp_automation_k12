@@ -263,11 +263,10 @@ export function DismissedRecordsClient() {
                   setSourceFilter(opt.key);
                   setPage(1);
                 }}
-                className={`px-3 py-1 rounded-lg text-xs font-medium cursor-pointer transition-all ${
-                  sourceFilter === opt.key
-                    ? "bg-white text-slate-900 shadow-xs font-semibold"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
+                className={`px-3 py-1 rounded-lg text-xs font-medium cursor-pointer transition-all ${sourceFilter === opt.key
+                  ? "bg-white text-slate-900 shadow-xs font-semibold"
+                  : "text-slate-600 hover:text-slate-900"
+                  }`}
               >
                 {opt.label}
               </button>
@@ -306,7 +305,7 @@ export function DismissedRecordsClient() {
                 <option value="">All Team Members</option>
                 {userOptions.map((u) => (
                   <option key={u.userId} value={String(u.userId)}>
-                    {u.email} ({u.count})
+                    {u.email}
                   </option>
                 ))}
               </select>
@@ -338,123 +337,123 @@ export function DismissedRecordsClient() {
               </div>
             ) : (
               items.map((item) => {
-            const originBadge =
-              SOURCE_SECTION_BADGES[item.sourceSection] ?? SOURCE_SECTION_BADGES.new_rfps;
-            const isBusy = busyId === item.id;
+                const originBadge =
+                  SOURCE_SECTION_BADGES[item.sourceSection] ?? SOURCE_SECTION_BADGES.new_rfps;
+                const isBusy = busyId === item.id;
 
-            return (
-              <div
-                key={item.id}
-                onClick={() => void handleOpenDrawer(item)}
-                className="p-4 hover:bg-sky-50/40 cursor-pointer border-l-4 border-l-transparent hover:border-l-sky-500 transition-colors space-y-2.5"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="space-y-1.5 min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {item.schoolId ? (
-                        <Link
-                          href={`/schools/${item.schoolId}`}
-                          onClick={(e) => e.stopPropagation()}
-                          className="text-sm font-semibold text-slate-900 hover:text-sky-700 hover:underline"
-                        >
-                          {item.schoolName}
-                        </Link>
-                      ) : (
-                        <span className="text-sm font-semibold text-slate-900">
-                          {item.schoolName}
-                        </span>
-                      )}
-
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${originBadge.cls}`}
-                      >
-                        {originBadge.label}
-                      </span>
-
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
-                        <Clock className="w-3 h-3" />
-                        Auto-deletes in {item.daysRemaining}d
-                      </span>
-
-                      {isAdmin && item.dismissedByEmail && (
-                        <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-indigo-50 text-indigo-800 border border-indigo-200">
-                          By {item.dismissedByEmail}
-                        </span>
-                      )}
-                    </div>
-
-                    {(item.rfpId || item.rfpTitle) && (
-                      <div className="text-xs font-medium text-slate-800">
-                        {item.rfpId ? `${item.rfpId}: ` : ""}
-                        {item.rfpTitle || "—"}
-                        {item.dueDate ? ` (Due: ${item.dueDate})` : ""}
-                      </div>
-                    )}
-
-                    {item.diffLines && (
-                      <pre className="text-[11px] font-mono text-slate-600 bg-slate-50 border border-slate-200/80 rounded-lg px-2.5 py-1.5 whitespace-pre-wrap break-words max-h-24 overflow-hidden">
-                        {item.diffLines}
-                      </pre>
-                    )}
-
-                    <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
-                      <span>Dismissed: {formatIstDate(item.dismissedAt)}</span>
-                      {item.schoolUrl && (
-                        <a
-                          href={item.schoolUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          className="inline-flex items-center gap-1 text-sky-600 hover:underline max-w-md truncate"
-                        >
-                          School Page <ExternalLink className="w-3 h-3 shrink-0" />
-                        </a>
-                      )}
-                      {item.pagecrawlLink && (
-                        <a
-                          href={item.pagecrawlLink}
-                          target="_blank"
-                          rel="noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          className="inline-flex items-center gap-1 text-sky-600 hover:underline"
-                        >
-                          PageCrawl <ExternalLink className="w-3 h-3 shrink-0" />
-                        </a>
-                      )}
-                      <span className="inline-flex items-center gap-1 text-sky-700 font-medium">
-                        <PanelRightOpen className="w-3.5 h-3.5" />
-                        Click to inspect details
-                      </span>
-                    </div>
-                  </div>
-
+                return (
                   <div
-                    className="flex flex-wrap items-center gap-2 shrink-0"
-                    onClick={(e) => e.stopPropagation()}
+                    key={item.id}
+                    onClick={() => void handleOpenDrawer(item)}
+                    className="p-4 hover:bg-sky-50/40 cursor-pointer border-l-4 border-l-transparent hover:border-l-sky-500 transition-colors space-y-2.5"
                   >
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void handleAction(item, "mark_new_rfp")}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer shadow-xs"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      New RFP
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void handleAction(item, "soft_delete")}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer shadow-xs"
-                    >
-                      <XCircle className="w-3.5 h-3.5" />
-                      Not New RFP
-                    </button>
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1.5 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {item.schoolId ? (
+                            <Link
+                              href={`/schools/${item.schoolId}`}
+                              onClick={(e) => e.stopPropagation()}
+                              className="text-sm font-semibold text-slate-900 hover:text-sky-700 hover:underline"
+                            >
+                              {item.schoolName}
+                            </Link>
+                          ) : (
+                            <span className="text-sm font-semibold text-slate-900">
+                              {item.schoolName}
+                            </span>
+                          )}
+
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${originBadge.cls}`}
+                          >
+                            {originBadge.label}
+                          </span>
+
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                            <Clock className="w-3 h-3" />
+                            Auto-deletes in {item.daysRemaining}d
+                          </span>
+
+                          {isAdmin && item.dismissedByEmail && (
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-indigo-50 text-indigo-800 border border-indigo-200">
+                              By {item.dismissedByEmail}
+                            </span>
+                          )}
+                        </div>
+
+                        {(item.rfpId || item.rfpTitle) && (
+                          <div className="text-xs font-medium text-slate-800">
+                            {item.rfpId ? `${item.rfpId}: ` : ""}
+                            {item.rfpTitle || "—"}
+                            {item.dueDate ? ` (Due: ${item.dueDate})` : ""}
+                          </div>
+                        )}
+
+                        {item.diffLines && (
+                          <pre className="text-[11px] font-mono text-slate-600 bg-slate-50 border border-slate-200/80 rounded-lg px-2.5 py-1.5 whitespace-pre-wrap break-words max-h-24 overflow-hidden">
+                            {item.diffLines}
+                          </pre>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
+                          <span>Dismissed: {formatIstDate(item.dismissedAt)}</span>
+                          {item.schoolUrl && (
+                            <a
+                              href={item.schoolUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-1 text-sky-600 hover:underline max-w-md truncate"
+                            >
+                              School Page <ExternalLink className="w-3 h-3 shrink-0" />
+                            </a>
+                          )}
+                          {item.pagecrawlLink && (
+                            <a
+                              href={item.pagecrawlLink}
+                              target="_blank"
+                              rel="noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-1 text-sky-600 hover:underline"
+                            >
+                              PageCrawl <ExternalLink className="w-3 h-3 shrink-0" />
+                            </a>
+                          )}
+                          <span className="inline-flex items-center gap-1 text-sky-700 font-medium">
+                            <PanelRightOpen className="w-3.5 h-3.5" />
+                            Click to inspect details
+                          </span>
+                        </div>
+                      </div>
+
+                      <div
+                        className="flex flex-wrap items-center gap-2 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleAction(item, "mark_new_rfp")}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer shadow-xs"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          New RFP
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleAction(item, "soft_delete")}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer shadow-xs"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          Not New RFP
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
-              );
-            })
+                );
+              })
             )}
           </div>
         )}

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, notInArray, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, notInArray, or } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 
 export interface AssigneeCandidate {
@@ -28,7 +28,7 @@ export async function loadActiveAssigneesCached(): Promise<
   try {
     const db = getDb();
     if (!schema.assignmentAssignees) return [];
-    const rows = await db
+    const rawRows = await db
       .select({
         id: schema.assignmentAssignees.id,
         name: schema.assignmentAssignees.name,
@@ -38,6 +38,22 @@ export async function loadActiveAssigneesCached(): Promise<
       .from(schema.assignmentAssignees)
       .where(eq(schema.assignmentAssignees.isActive, true))
       .orderBy(asc(schema.assignmentAssignees.sortOrder), asc(schema.assignmentAssignees.id));
+    const userIds = rawRows.map((r) => r.userId).filter((uid): uid is number => uid != null && uid > 0);
+    const disabledUserIds = new Set<number>();
+    if (userIds.length > 0 && "users" in schema && schema.users) {
+      const userRows = await Promise.resolve(
+        db
+          .select({ id: schema.users.id, isActive: schema.users.isActive })
+          .from(schema.users)
+          .where(inArray(schema.users.id, userIds))
+      ).catch(() => []);
+      for (const u of userRows) {
+        if (u && u.isActive === false && u.id != null) {
+          disabledUserIds.add(u.id);
+        }
+      }
+    }
+    const rows = rawRows.filter((r) => r.userId == null || !disabledUserIds.has(r.userId));
     if (process.env.NODE_ENV !== "test") {
       cachedAssignees = { loadedAt: Date.now(), rows };
     }

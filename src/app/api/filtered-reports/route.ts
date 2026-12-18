@@ -21,6 +21,12 @@ import {
   recordDismissedItem,
   resolveDismissedItemByRef,
 } from "@/lib/dismissed/service";
+import {
+  detectUserSchoolsTable,
+  isSchoolAccessibleToMember,
+  memberAssociatedConnectionsSql,
+  memberAssociatedSchoolUrlSql,
+} from "@/lib/workspace/urlScope";
 
 const QUICK_SIGNAL_RE =
   /\b(rfp|rfq|rfqu|rfb|rfi|rfs|itb|ifb|itn|csp|noi|cmar|solicitation|addendum|bid\s*#|proposal|due\s*date|closing\s*date|form\s*470)\b/i;
@@ -246,6 +252,8 @@ export async function GET(req: NextRequest) {
   const detailId = Number(sp.get("id") || "0");
 
   if (detailKind === "check_ledger" && Number.isInteger(detailId) && detailId > 0) {
+    const isMemberRestricted =
+      authCheck.effectiveRole === "member" || authCheck.user.role === "member";
     const ledgerRow = await withDbRetry(async (db) => {
       const [row] = await db
         .select({
@@ -261,6 +269,15 @@ export async function GET(req: NextRequest) {
         .leftJoin(schema.webhookEvents, eq(schema.checkLedger.webhookEventId, schema.webhookEvents.id))
         .where(eq(schema.checkLedger.id, detailId))
         .limit(1);
+      if (!row) return null;
+      if (isMemberRestricted) {
+        const canAccess = await isSchoolAccessibleToMember(
+          db,
+          authCheck.user.userId,
+          row.cl.schoolId
+        );
+        if (!canAccess) return null;
+      }
       return row;
     });
 
@@ -507,8 +524,14 @@ export async function GET(req: NextRequest) {
 
   const windowStart = getWindowStart(windowKey);
   const allowedIds = await getAllowedConnectionIds(authCheck.user, null, authCheck.policy);
+  const isMemberRestricted =
+    authCheck.effectiveRole === "member" || authCheck.user.role === "member";
   const todayIst = getTodayIstDateString();
   const initialDb = getDb();
+  const hasUserSchools = isMemberRestricted
+    ? await detectUserSchoolsTable(initialDb)
+    : false;
+  const memberUserId = isMemberRestricted && hasUserSchools ? authCheck.user.userId : null;
   const canUseRawSql = typeof (initialDb as { execute?: unknown }).execute === "function";
 
   let tQueryEnd = Date.now();
@@ -536,6 +559,7 @@ export async function GET(req: NextRequest) {
     responsePayload = await withDbRetry(async (db) => {
       const result = await executeFilteredReportsSql(db, {
         allowedIds,
+        memberUserId,
         windowStart,
         todayIst,
         categoryFilter,
@@ -595,6 +619,7 @@ async function executeFilteredReportsSql(
   db: AppDb,
   params: {
     allowedIds: number[] | null;
+    memberUserId?: number | null;
     windowStart: Date | null;
     todayIst: string;
     categoryFilter: string;
@@ -604,7 +629,17 @@ async function executeFilteredReportsSql(
     onQueryDone?: () => void;
   }
 ) {
-  const { allowedIds, windowStart, todayIst, categoryFilter, q, pageNum, limit, onQueryDone } = params;
+  const {
+    allowedIds,
+    memberUserId = null,
+    windowStart,
+    todayIst,
+    categoryFilter,
+    q,
+    pageNum,
+    limit,
+    onQueryDone,
+  } = params;
   const hasDismissedTable = await detectDismissedRecordsTable(db);
   const rcNotDismissedSql = hasDismissedTable
     ? sql`AND NOT EXISTS (SELECT 1 FROM dismissed_records dr WHERE dr.ref_kind = 'rfp_change' AND dr.ref_id = rc.id AND dr.status IN ('pending', 'soft_deleted'))`
@@ -645,6 +680,19 @@ async function executeFilteredReportsSql(
         ? sql`(ra.connection_id IN ${allowedInSql} OR rb.connection_id IN ${allowedInSql} OR (ra.connection_id IS NULL AND rb.connection_id IS NULL))`
         : sql`(ra.connection_id IS NULL AND rb.connection_id IS NULL)`;
 
+  const memberSchoolUrlScopeSql =
+    memberUserId != null
+      ? memberAssociatedSchoolUrlSql(sql`s.id`, sql`s.normalized_url`, memberUserId)
+      : sql`true`;
+  const memberAttemptScopeSql =
+    memberUserId != null
+      ? memberAssociatedConnectionsSql(sql`wa.connection_id`, memberUserId)
+      : sql`true`;
+  const memberDupScopeSql =
+    memberUserId != null
+      ? sql`(${memberAssociatedSchoolUrlSql(sql`sa.id`, sql`sa.normalized_url`, memberUserId)} OR ${memberAssociatedSchoolUrlSql(sql`sb.id`, sql`sb.normalized_url`, memberUserId)})`
+      : sql`true`;
+
   const windowIso = windowStart ? windowStart.toISOString() : null;
   const ledgerWindowSql = windowIso ? sql`cl.updated_at >= ${windowIso}::timestamptz` : sql`true`;
   const rcWindowSql = windowIso ? sql`rc.created_at >= ${windowIso}::timestamptz` : sql`true`;
@@ -683,6 +731,7 @@ async function executeFilteredReportsSql(
           OR (rc.needs_review = false AND rc.change_type NOT IN ${defaultVisibleListSql})
         )
         AND ${changeScopeSql}
+        AND ${memberSchoolUrlScopeSql}
         AND ${rcWindowSql}
         ${rcNotDismissedSql}
     ),
@@ -715,6 +764,7 @@ async function executeFilteredReportsSql(
       LEFT JOIN pl_latest pl_lat ON pl_lat.webhook_event_id = cl.webhook_event_id
       WHERE (cl.school_id IS NULL OR s.is_test = false)
         AND ${schoolScopeSql}
+        AND ${memberSchoolUrlScopeSql}
         AND ${ledgerWindowSql}
     ),
     ledger_rc_overlap AS (
@@ -742,6 +792,7 @@ async function executeFilteredReportsSql(
         COUNT(*) FILTER (WHERE wa.result <> 'accepted')::int AS rejected_webhooks
       FROM webhook_attempts wa
       WHERE ${attemptScopeSql}
+        AND ${memberAttemptScopeSql}
         AND ${attemptWindowSql}
     ),
     pl_fallback AS (
@@ -756,6 +807,7 @@ async function executeFilteredReportsSql(
         AND s.is_test = false
         AND pl.outcome IN ('filtered_noise', 'baseline')
         AND ${schoolScopeSql}
+        AND ${memberSchoolUrlScopeSql}
         AND ${plWindowSql}
         AND la.webhook_event_id IS NULL
         ${plNotDismissedSql}
@@ -768,9 +820,12 @@ async function executeFilteredReportsSql(
       FROM possible_duplicates pd
       INNER JOIN rfps ra ON ra.id = pd.rfp_id_a
       INNER JOIN rfps rb ON rb.id = pd.rfp_id_b
+      LEFT JOIN schools sa ON sa.id = ra.school_id
+      LEFT JOIN schools sb ON sb.id = rb.school_id
       WHERE ${options.includeDup ? sql`true` : sql`false`}
         AND pd.status = 'pending'
         AND ${dupScopeSql}
+        AND ${memberDupScopeSql}
         AND ${dupWindowSql}
     )
   `;
@@ -889,6 +944,7 @@ async function executeFilteredReportsSql(
           AND rc.change_type = 'not_relevant'
           AND rc.raw_diff ? '_undoSnapshot'
           AND ${changeScopeSql}
+          AND ${memberSchoolUrlScopeSql}
       ), 0)::int AS undoable_dismiss_count
   `;
 
@@ -929,6 +985,7 @@ async function executeFilteredReportsSql(
         FROM webhook_attempts wa
         WHERE wa.result <> 'accepted'
           AND ${attemptScopeSql}
+          AND ${memberAttemptScopeSql}
           AND ${attemptWindowSql}
           AND ${searchCondAttemptSql}
       ` : sql`SELECT NULL::text AS ref_kind, NULL::int AS ref_id, NULL::timestamptz AS sort_ts, NULL::text AS category WHERE false`}
@@ -2382,6 +2439,8 @@ export async function POST(req: NextRequest) {
   if (!authCheck.ok) return authCheck.response;
 
   const db = getDb();
+  const isMemberRestricted =
+    authCheck.effectiveRole === "member" || authCheck.user.role === "member";
   const { action, refKind, id } = parsed.data;
   if (action === "set_status") {
     const nextStatus = parsed.data.reviewStatus;
@@ -2389,6 +2448,25 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "reviewStatus is required" }, { status: 400 });
     }
     if (refKind === "rfp_change") {
+      if (isMemberRestricted) {
+        const [targetChange] = await db
+          .select({ id: schema.rfpChanges.id, schoolId: schema.rfpChanges.schoolId })
+          .from(schema.rfpChanges)
+          .where(eq(schema.rfpChanges.id, id))
+          .limit(1);
+        if (!targetChange) return NextResponse.json({ error: "Not found" }, { status: 404 });
+        const canAccess = await isSchoolAccessibleToMember(
+          db,
+          authCheck.user.userId,
+          targetChange.schoolId
+        );
+        if (!canAccess) {
+          return NextResponse.json(
+            { error: "This school URL is not associated with your workspace" },
+            { status: 403 }
+          );
+        }
+      }
       const [updated] = await db
         .update(schema.rfpChanges)
         .set({ reviewStatus: nextStatus, updatedAt: new Date() })
@@ -2408,6 +2486,19 @@ export async function POST(req: NextRequest) {
       .where(eq(schema.checkLedger.id, id))
       .limit(1);
     if (!ledgerRow) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    if (isMemberRestricted) {
+      const canAccess = await isSchoolAccessibleToMember(
+        db,
+        authCheck.user.userId,
+        ledgerRow.cl.schoolId
+      );
+      if (!canAccess) {
+        return NextResponse.json(
+          { error: "This school URL is not associated with your workspace" },
+          { status: 403 }
+        );
+      }
+    }
 
     if (schema.hiddenSampleReviews) {
       await db
@@ -2451,6 +2542,19 @@ export async function POST(req: NextRequest) {
       .where(eq(schema.rfpChanges.id, id))
       .limit(1);
     if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    if (isMemberRestricted) {
+      const canAccess = await isSchoolAccessibleToMember(
+        db,
+        authCheck.user.userId,
+        row.rc.schoolId
+      );
+      if (!canAccess) {
+        return NextResponse.json(
+          { error: "This school URL is not associated with your workspace" },
+          { status: 403 }
+        );
+      }
+    }
 
     const schoolName = row.schoolName ?? row.rc.agencyName ?? "Unknown School";
     const diff = (row.rc.rawDiff ?? {}) as unknown as NormalizedDiff;
@@ -2612,6 +2716,19 @@ export async function POST(req: NextRequest) {
     .limit(1);
 
   if (!ledgerRow) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  if (isMemberRestricted) {
+    const canAccess = await isSchoolAccessibleToMember(
+      db,
+      authCheck.user.userId,
+      ledgerRow.cl.schoolId
+    );
+    if (!canAccess) {
+      return NextResponse.json(
+        { error: "This school URL is not associated with your workspace" },
+        { status: 403 }
+      );
+    }
+  }
 
   const parsedPayload = ledgerRow.parsedBody
     ? parsePageCrawlWebhookPayload(ledgerRow.parsedBody)

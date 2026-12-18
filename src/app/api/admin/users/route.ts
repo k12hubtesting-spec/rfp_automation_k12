@@ -20,6 +20,7 @@ const createUserSchema = z.object({
   password: z.string().min(8),
   role: z.enum(["admin", "member"]).default("member"),
   firstName: z.string().trim().max(64).optional(),
+  isActive: z.boolean().optional(),
 });
 
 export async function GET() {
@@ -79,7 +80,7 @@ export async function POST(req: NextRequest) {
         firstName: defaultFirstName,
         passwordHash,
         role: parsed.data.role,
-        isActive: true,
+        isActive: parsed.data.isActive ?? true,
         mustChangePassword: true,
         ...(hasUserSchools ? { autoAssociateAllSchools: true } : {}),
       })
@@ -102,6 +103,7 @@ export async function POST(req: NextRequest) {
         userId: created.id,
         email: created.email,
         firstName: defaultFirstName,
+        isActive: created.isActive,
       });
     }
     return { created, assignee };
@@ -115,7 +117,7 @@ export async function POST(req: NextRequest) {
   let sheetTab: Awaited<ReturnType<typeof ensureAssigneeSheetTab>> | { skipped: boolean; reason: string; tabName: string } | null = null;
   if (assignee?.tabName) {
     try {
-      sheetTab = await ensureAssigneeSheetTab(assignee.tabName);
+      sheetTab = await ensureAssigneeSheetTab(assignee.tabName, { insertIfMissingHeader: true });
     } catch (err) {
       sheetTab = {
         skipped: false,

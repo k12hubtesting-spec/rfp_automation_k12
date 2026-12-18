@@ -257,6 +257,28 @@ export async function PATCH(req: NextRequest) {
   }
 
   if (data.action === "update_assignee") {
+    if (data.isActive === true) {
+      const [currentAssignee] = await db
+        .select({ userId: schema.assignmentAssignees.userId })
+        .from(schema.assignmentAssignees)
+        .where(eq(schema.assignmentAssignees.id, data.id))
+        .limit(1);
+      const effectiveUserId = data.userId !== undefined ? data.userId : currentAssignee?.userId ?? null;
+      if (effectiveUserId != null) {
+        const [linkedUser] = await db
+          .select({ isActive: schema.users.isActive })
+          .from(schema.users)
+          .where(eq(schema.users.id, effectiveUserId))
+          .limit(1);
+        if (linkedUser && linkedUser.isActive === false) {
+          return NextResponse.json(
+            { error: "Cannot activate assignment for a disabled user account. Enable the user first." },
+            { status: 400 }
+          );
+        }
+      }
+    }
+
     const updates: Partial<typeof schema.assignmentAssignees.$inferInsert> = {
       updatedAt: new Date(),
     };

@@ -9,6 +9,7 @@ import {
   DEFAULT_ASSIGN_SHEET_HEADERS,
   createGoogleAssignSheetAdapter,
   formatTabRange,
+  isAssignHeaderRow,
 } from "./assignAdapter";
 import { loadGoogleServiceAccountCredentials } from "./credentials";
 import { invalidateAssigneesCache } from "./resolveAssignee";
@@ -472,11 +473,12 @@ export function deriveMemberAssigneeToken(email: string, firstName?: string | nu
  */
 export async function ensureAssigneeForNewMember(
   txDb: DbInstance,
-  params: { userId: number; email: string; firstName?: string | null }
+  params: { userId: number; email: string; firstName?: string | null; isActive?: boolean }
 ): Promise<{ id: number; name: string; tabName: string; sortOrder: number } | null> {
   if (!("assignmentAssignees" in schema) || !schema.assignmentAssignees) {
     return null;
   }
+  const desiredActive = params.isActive ?? true;
 
   let existingRows: Array<typeof schema.assignmentAssignees.$inferSelect> = [];
   try {
@@ -490,10 +492,10 @@ export async function ensureAssigneeForNewMember(
 
   const alreadyForUser = existingRows.find((r) => r.userId === params.userId);
   if (alreadyForUser) {
-    if (!alreadyForUser.isActive) {
+    if (alreadyForUser.isActive !== desiredActive) {
       await txDb
         .update(schema.assignmentAssignees)
-        .set({ isActive: true, updatedAt: new Date() })
+        .set({ isActive: desiredActive, updatedAt: new Date() })
         .where(eq(schema.assignmentAssignees.id, alreadyForUser.id));
       invalidateAssigneesCache();
     }
@@ -525,7 +527,7 @@ export async function ensureAssigneeForNewMember(
       tabName: candidate,
       userId: params.userId,
       sortOrder: maxSort + 1,
-      isActive: true,
+      isActive: desiredActive,
     })
     .onConflictDoNothing()
     .returning({
@@ -542,6 +544,7 @@ export async function ensureAssigneeForNewMember(
 export interface EnsureSheetTabResult {
   created: boolean;
   copiedFromTemplate: boolean;
+  insertedHeaderRow?: boolean;
   skipped: boolean;
   tabName: string;
   reason?: string;
@@ -553,7 +556,7 @@ export interface EnsureSheetTabResult {
  */
 export async function ensureAssigneeSheetTab(
   tabName: string,
-  options: { adapter?: AssignSheetAdapter; templateTabs?: string[] } = {}
+  options: { adapter?: AssignSheetAdapter; templateTabs?: string[]; insertIfMissingHeader?: boolean } = {}
 ): Promise<EnsureSheetTabResult> {
   const cleanTab = (tabName ?? "").trim();
   if (!cleanTab) {
@@ -577,10 +580,13 @@ export async function ensureAssigneeSheetTab(
   }
 
   if (typeof adapter.ensureTabWithHeader === "function") {
-    const res = await adapter.ensureTabWithHeader(cleanTab, options.templateTabs);
+    const res = await adapter.ensureTabWithHeader(cleanTab, options.templateTabs, {
+      insertIfMissingHeader: options.insertIfMissingHeader,
+    });
     return {
       created: res.created,
       copiedFromTemplate: res.copiedFromTemplate,
+      insertedHeaderRow: res.insertedHeaderRow,
       skipped: false,
       tabName: cleanTab,
     };
@@ -588,8 +594,10 @@ export async function ensureAssigneeSheetTab(
 
   await adapter.ensureTabs([cleanTab]);
   const existingRow1 = await adapter.getRangeValues(formatTabRange(cleanTab, "A1:F1")).catch(() => []);
-  const hasHeader = Boolean(existingRow1[0]?.some((c) => String(c ?? "").trim() !== ""));
-  if (!hasHeader) {
+  const row1 = existingRow1[0] ?? [];
+  const hasAnyCell = row1.some((c) => String(c ?? "").trim() !== "");
+  const hasHeader = hasAnyCell && isAssignHeaderRow(row1);
+  if (!hasAnyCell) {
     await adapter.batchUpdateValues([
       {
         range: formatTabRange(cleanTab, "A1:F1"),
@@ -598,7 +606,7 @@ export async function ensureAssigneeSheetTab(
     ]);
   }
   return {
-    created: !hasHeader,
+    created: !hasAnyCell && !hasHeader,
     copiedFromTemplate: false,
     skipped: false,
     tabName: cleanTab,
@@ -737,11 +745,32 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
       )
       .limit(1);
 
-    const activeAssignees = await tx
+    const rawActiveAssignees = await tx
       .select()
       .from(schema.assignmentAssignees)
       .where(eq(schema.assignmentAssignees.isActive, true))
       .orderBy(asc(schema.assignmentAssignees.sortOrder), asc(schema.assignmentAssignees.id));
+
+    const linkedUserIds = rawActiveAssignees
+      .map((a) => a.userId)
+      .filter((uid): uid is number => uid != null && uid > 0);
+    const disabledUserIds = new Set<number>();
+    if (linkedUserIds.length > 0 && "users" in schema && schema.users) {
+      const userRows = await Promise.resolve(
+        tx
+          .select({ id: schema.users.id, isActive: schema.users.isActive })
+          .from(schema.users)
+          .where(inArray(schema.users.id, linkedUserIds))
+      ).catch(() => []);
+      for (const u of userRows) {
+        if (u && u.isActive === false && u.id != null) {
+          disabledUserIds.add(u.id);
+        }
+      }
+    }
+    const activeAssignees = rawActiveAssignees.filter(
+      (a) => a.userId == null || !disabledUserIds.has(a.userId)
+    );
 
     const normalizedWebsiteUrl = normalizeWebsiteUrl(
       rfp?.sourcePageUrl || school?.normalizedUrl || school?.pageUrl || ""
@@ -1228,6 +1257,19 @@ export async function reassignRfpAssignment(
       .limit(1);
 
     if (!target) throw new Error("Target assignee not found");
+    if (!target.isActive) throw new Error("Cannot reassign to a disabled assignee");
+    if (target.userId != null && "users" in schema && schema.users) {
+      const [targetUser] = await Promise.resolve(
+        tx
+          .select({ id: schema.users.id, isActive: schema.users.isActive })
+          .from(schema.users)
+          .where(eq(schema.users.id, target.userId))
+          .limit(1)
+      ).catch(() => []);
+      if (targetUser && targetUser.isActive === false) {
+        throw new Error("Cannot reassign to a disabled user");
+      }
+    }
     if (target.id === oldRow.assigneeId) throw new Error("Already assigned to that person");
 
     await tx
