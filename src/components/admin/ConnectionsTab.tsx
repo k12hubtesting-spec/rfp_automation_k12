@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, Copy, Download, Loader2, Plus, RefreshCw } from "lucide-react";
 import { PasswordInput } from "@/components/PasswordInput";
 import { formatIstDate } from "@/lib/formatDate";
+import { formatWorkspaceConnectionLabel } from "@/lib/workspace/labels";
 import {
   type AdminTabActionHelpers,
   type ConnectionRow,
@@ -212,8 +213,55 @@ export function ConnectionsTab({
     });
   }
 
+  function syncMappedWorkspaces() {
+    void runAction("sync_workspaces", async () => {
+      setMessage("");
+      const res = await fetch("/api/admin/workspaces/sync", { method: "POST" });
+      const json = await readApiJson(res);
+      if (!res.ok || json.ok === false) {
+        throw new Error(typeof json.error === "string" ? json.error : `HTTP ${res.status}`);
+      }
+      const synced = Array.isArray(json.synced)
+        ? (json.synced as Array<{ workspaceName: string; mappedAssigneeName: string; pagesReturned: number }>)
+        : [];
+      const summary = synced
+        .map((s) => `${s.workspaceName} → ${s.mappedAssigneeName} (${s.pagesReturned} pages)`)
+        .join(", ");
+      setMessage(summary ? `Synced ${synced.length} workspace(s): ${summary}` : "Workspace sync finished.");
+      reload();
+    });
+  }
+
   return (
     <div className="space-y-5">
+      <div className="bg-sky-50/70 border border-sky-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-slate-900">
+            Sync PageCrawl Workspaces & User Website Allocations
+          </div>
+          <div className="text-xs text-slate-600 mt-0.5">
+            Fetches all PageCrawl workspaces, imports tracked school links, and allocates them to{" "}
+            <span className="font-medium">
+              Akshay/Mehil → Vansh, Daksh/Pratham → Daksh, Manan/Priyansh → Priyansh
+            </span>{" "}
+            (preserving existing RFPs).
+          </div>
+        </div>
+        <button
+          type="button"
+          disabled={isActionBusy("sync_workspaces")}
+          onClick={syncMappedWorkspaces}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer shadow-xs"
+        >
+          {isActionBusy("sync_workspaces") ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <RefreshCw className="w-3.5 h-3.5" />
+          )}
+          {isActionBusy("sync_workspaces") ? "Syncing Workspaces..." : "Sync All Workspaces"}
+        </button>
+      </div>
+
       <form
         onSubmit={createConnection}
         className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs space-y-3"
@@ -313,7 +361,9 @@ export function ConnectionsTab({
             <div key={c.id} className="p-4 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <span className="font-semibold text-slate-900">{c.name}</span>{" "}
+                  <span className="font-semibold text-slate-900">
+                    {formatWorkspaceConnectionLabel(c.name) || c.name}
+                  </span>{" "}
                   <span className="text-xs text-slate-500">
                     — Owner: {c.ownerEmail} | Workspace: {c.workspaceId || "default"} | Source:{" "}
                     {c.credentialSource ?? "database"}

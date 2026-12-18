@@ -111,7 +111,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON payload" }, { status: 400 });
   }
 
-  const dedupeKey = computeWebhookDedupeKey(rawBody, parsedBody);
+  const rawDedupeKey = computeWebhookDedupeKey(rawBody, parsedBody);
+  const dedupeKey = matchedConn ? `conn:${matchedConn.id}:${rawDedupeKey}` : rawDedupeKey;
 
   const inserted = await db
     .insert(schema.webhookEvents)
@@ -135,7 +136,7 @@ export async function POST(req: NextRequest) {
   });
 
   await recordPayloadInCheckLedger({
-    connectionId: defaultConn?.id ?? null,
+    connectionId: matchedConn?.id ?? null,
     parsedBody,
     sourcePath: "live_webhook",
     webhookEventId: inserted[0]?.id ?? null,
@@ -152,7 +153,7 @@ export async function POST(req: NextRequest) {
     const boss = await getBoss();
     await boss.send(
       QUEUE_NAMES.PROCESS_WEBHOOK,
-      { webhookEventId, connectionId: defaultConn?.id ?? null },
+      { webhookEventId, connectionId: matchedConn?.id ?? null },
       { priority: 100, retryLimit: 3, retryDelay: 30, retryBackoff: true }
     );
     console.log(`[webhook] Stored event #${webhookEventId} and enqueued job (dedupeKey=${dedupeKey})`);

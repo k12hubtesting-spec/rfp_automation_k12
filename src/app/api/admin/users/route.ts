@@ -4,11 +4,22 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { requireAdminApi } from "@/lib/api-auth";
+import {
+  associateNewUserWithAllSchools,
+  DbInstance,
+  detectUserSchoolsTable,
+} from "@/lib/workspace/urlScope";
+import {
+  deriveMemberAssigneeToken,
+  ensureAssigneeForNewMember,
+  ensureAssigneeSheetTab,
+} from "@/lib/sheets/assign";
 
 const createUserSchema = z.object({
   email: z.string().email(),
   password: z.string().min(8),
   role: z.enum(["admin", "member"]).default("member"),
+  firstName: z.string().trim().max(64).optional(),
 });
 
 export async function GET() {
@@ -53,23 +64,66 @@ export async function POST(req: NextRequest) {
   }
 
   const passwordHash = await bcrypt.hash(parsed.data.password, 12);
-  const [created] = await db
-    .insert(schema.users)
-    .values({
-      email,
-      passwordHash,
-      role: parsed.data.role,
-      isActive: true,
-      mustChangePassword: true,
-    })
-    .returning({
-      id: schema.users.id,
-      email: schema.users.email,
-      role: schema.users.role,
-      isActive: schema.users.isActive,
-      mustChangePassword: schema.users.mustChangePassword,
-      createdAt: schema.users.createdAt,
-    });
+  const hasUserSchools = await detectUserSchoolsTable(db);
+  const firstNameTrimmed = parsed.data.firstName?.trim() || "";
+  const defaultFirstName =
+    parsed.data.role === "member"
+      ? firstNameTrimmed || deriveMemberAssigneeToken(email, "")
+      : firstNameTrimmed;
 
-  return NextResponse.json({ user: created }, { status: 201 });
+  const runCreate = async (txDb: typeof db) => {
+    const [created] = await txDb
+      .insert(schema.users)
+      .values({
+        email,
+        firstName: defaultFirstName,
+        passwordHash,
+        role: parsed.data.role,
+        isActive: true,
+        mustChangePassword: true,
+        ...(hasUserSchools ? { autoAssociateAllSchools: true } : {}),
+      })
+      .returning({
+        id: schema.users.id,
+        email: schema.users.email,
+        firstName: schema.users.firstName,
+        role: schema.users.role,
+        isActive: schema.users.isActive,
+        mustChangePassword: schema.users.mustChangePassword,
+        createdAt: schema.users.createdAt,
+      });
+
+    let assignee: { id: number; name: string; tabName: string; sortOrder: number } | null = null;
+    if (created && hasUserSchools) {
+      await associateNewUserWithAllSchools(txDb, created.id);
+    }
+    if (created && parsed.data.role === "member") {
+      assignee = await ensureAssigneeForNewMember(txDb as unknown as DbInstance, {
+        userId: created.id,
+        email: created.email,
+        firstName: defaultFirstName,
+      });
+    }
+    return { created, assignee };
+  };
+
+  const { created, assignee } =
+    typeof (db as unknown as { transaction?: unknown }).transaction === "function"
+      ? await db.transaction(async (tx) => runCreate(tx as unknown as typeof db))
+      : await runCreate(db);
+
+  let sheetTab: Awaited<ReturnType<typeof ensureAssigneeSheetTab>> | { skipped: boolean; reason: string; tabName: string } | null = null;
+  if (assignee?.tabName) {
+    try {
+      sheetTab = await ensureAssigneeSheetTab(assignee.tabName);
+    } catch (err) {
+      sheetTab = {
+        skipped: false,
+        tabName: assignee.tabName,
+        reason: err instanceof Error ? err.message : "Failed to initialize Google Sheet tab",
+      };
+    }
+  }
+
+  return NextResponse.json({ user: created, assignee, sheetTab }, { status: 201 });
 }

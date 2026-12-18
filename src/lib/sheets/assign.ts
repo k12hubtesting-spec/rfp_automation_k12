@@ -6,10 +6,18 @@ import { hasClosureOrAwardMarker } from "@/lib/pipeline/classifier";
 import { formatAssignmentSheetStatus, isShownUpdateType } from "@/lib/pipeline/updateLabels";
 import {
   AssignSheetAdapter,
+  DEFAULT_ASSIGN_SHEET_HEADERS,
   createGoogleAssignSheetAdapter,
   formatTabRange,
 } from "./assignAdapter";
 import { loadGoogleServiceAccountCredentials } from "./credentials";
+import { invalidateAssigneesCache } from "./resolveAssignee";
+import {
+  DbInstance,
+  detectUrlRotationTable,
+  detectUserSchoolsTable,
+  normalizeWebsiteUrl,
+} from "@/lib/workspace/urlScope";
 
 const manualClaimAssignmentIds = new Set<number>();
 let lastAutoStaleRewriteHost = "";
@@ -19,6 +27,101 @@ export function resetAssignmentRuntimeStateForTests(): void {
   manualClaimAssignmentIds.clear();
   lastAutoStaleRewriteHost = "";
   lastManualReviewBacklogCheckAt = 0;
+}
+
+function extractSqlRows(res: unknown): Array<Record<string, unknown>> {
+  if (Array.isArray(res)) return res as Array<Record<string, unknown>>;
+  if (res && typeof res === "object" && Array.isArray((res as { rows?: unknown[] }).rows)) {
+    return (res as { rows: Array<Record<string, unknown>> }).rows;
+  }
+  return [];
+}
+
+async function resolveEligibleWebsiteAssignees(
+  tx: DbInstance,
+  params: {
+    schoolId: number | null;
+    connectionId: number | null;
+    normalizedUrl: string;
+    activeAssignees: Array<typeof schema.assignmentAssignees.$inferSelect>;
+  }
+): Promise<{
+  candidates: Array<typeof schema.assignmentAssignees.$inferSelect>;
+  urlScoped: boolean;
+}> {
+  const { schoolId, connectionId, normalizedUrl, activeAssignees } = params;
+  if (activeAssignees.length === 0) {
+    return { candidates: [], urlScoped: false };
+  }
+
+  const hasUserSchools = await detectUserSchoolsTable(tx);
+  if (!hasUserSchools) {
+    return { candidates: activeAssignees, urlScoped: false };
+  }
+
+  const ownerUserIds = new Set<number>();
+  if (normalizedUrl && schoolId != null) {
+    const res = await tx.execute(sql`
+      SELECT DISTINCT us.user_id AS user_id
+      FROM user_schools us
+      INNER JOIN schools s ON s.id = us.school_id
+      WHERE s.is_test = false
+        AND (s.normalized_url = ${normalizedUrl} OR s.id = ${schoolId})
+    `);
+    for (const r of extractSqlRows(res)) {
+      const uid = Number(r.user_id ?? r.userId);
+      if (Number.isFinite(uid) && uid > 0) ownerUserIds.add(uid);
+    }
+  } else if (normalizedUrl) {
+    const res = await tx.execute(sql`
+      SELECT DISTINCT us.user_id AS user_id
+      FROM user_schools us
+      INNER JOIN schools s ON s.id = us.school_id
+      WHERE s.is_test = false
+        AND s.normalized_url = ${normalizedUrl}
+    `);
+    for (const r of extractSqlRows(res)) {
+      const uid = Number(r.user_id ?? r.userId);
+      if (Number.isFinite(uid) && uid > 0) ownerUserIds.add(uid);
+    }
+  } else if (schoolId != null) {
+    const res = await tx.execute(sql`
+      SELECT DISTINCT us.user_id AS user_id
+      FROM user_schools us
+      WHERE us.school_id = ${schoolId}
+    `);
+    for (const r of extractSqlRows(res)) {
+      const uid = Number(r.user_id ?? r.userId);
+      if (Number.isFinite(uid) && uid > 0) ownerUserIds.add(uid);
+    }
+  }
+
+  let matched = activeAssignees.filter(
+    (a) => a.userId != null && ownerUserIds.has(a.userId)
+  );
+
+  // Fallback to mapped workspace connection owner if user_schools links were not populated yet
+  if (matched.length === 0 && connectionId != null) {
+    const connRes = await tx.execute(sql`
+      SELECT owner_user_id
+      FROM pagecrawl_connections
+      WHERE id = ${connectionId}
+      LIMIT 1
+    `);
+    for (const r of extractSqlRows(connRes)) {
+      const uid = Number(r.owner_user_id ?? r.ownerUserId);
+      if (Number.isFinite(uid) && uid > 0) ownerUserIds.add(uid);
+    }
+    matched = activeAssignees.filter(
+      (a) => a.userId != null && ownerUserIds.has(a.userId)
+    );
+  }
+
+  if (matched.length === 0) {
+    return { candidates: activeAssignees, urlScoped: false };
+  }
+
+  return { candidates: matched, urlScoped: true };
 }
 
 export class SheetLayoutError extends Error {
@@ -354,6 +457,154 @@ export async function ensureAssignmentDefaults(): Promise<void> {
   }
 }
 
+export function deriveMemberAssigneeToken(email: string, firstName?: string | null): string {
+  const nameToken = (firstName ?? "").trim().split(/\s+/)[0] ?? "";
+  const emailLocal = (email ?? "").split("@")[0] ?? "";
+  const emailToken = emailLocal.split(/[._+-]/)[0] ?? emailLocal;
+  const raw = (nameToken || emailToken || "member").toLowerCase();
+  const cleaned = raw.replace(/[^a-z0-9_-]+/g, "").slice(0, 48);
+  return cleaned || "member";
+}
+
+/**
+ * Ensures a newly created member portal user has an active `assignment_assignees` row
+ * so they join round-robin assignment and receive their own Sheet tab name.
+ */
+export async function ensureAssigneeForNewMember(
+  txDb: DbInstance,
+  params: { userId: number; email: string; firstName?: string | null }
+): Promise<{ id: number; name: string; tabName: string; sortOrder: number } | null> {
+  if (!("assignmentAssignees" in schema) || !schema.assignmentAssignees) {
+    return null;
+  }
+
+  let existingRows: Array<typeof schema.assignmentAssignees.$inferSelect> = [];
+  try {
+    existingRows = await txDb
+      .select()
+      .from(schema.assignmentAssignees)
+      .orderBy(asc(schema.assignmentAssignees.sortOrder), asc(schema.assignmentAssignees.id));
+  } catch {
+    return null;
+  }
+
+  const alreadyForUser = existingRows.find((r) => r.userId === params.userId);
+  if (alreadyForUser) {
+    if (!alreadyForUser.isActive) {
+      await txDb
+        .update(schema.assignmentAssignees)
+        .set({ isActive: true, updatedAt: new Date() })
+        .where(eq(schema.assignmentAssignees.id, alreadyForUser.id));
+      invalidateAssigneesCache();
+    }
+    return {
+      id: alreadyForUser.id,
+      name: alreadyForUser.name,
+      tabName: alreadyForUser.tabName,
+      sortOrder: alreadyForUser.sortOrder,
+    };
+  }
+
+  const baseName = deriveMemberAssigneeToken(params.email, params.firstName);
+  const usedTabs = new Set(existingRows.map((r) => r.tabName.trim().toLowerCase()));
+  const usedNames = new Set(existingRows.map((r) => r.name.trim().toLowerCase()));
+
+  let candidate = baseName;
+  let suffix = 2;
+  while (usedTabs.has(candidate) || usedNames.has(candidate)) {
+    candidate = `${baseName}${suffix}`;
+    suffix++;
+  }
+
+  const maxSort = existingRows.reduce((max, r) => Math.max(max, r.sortOrder ?? 0), 0);
+
+  const [created] = await txDb
+    .insert(schema.assignmentAssignees)
+    .values({
+      name: candidate,
+      tabName: candidate,
+      userId: params.userId,
+      sortOrder: maxSort + 1,
+      isActive: true,
+    })
+    .onConflictDoNothing()
+    .returning({
+      id: schema.assignmentAssignees.id,
+      name: schema.assignmentAssignees.name,
+      tabName: schema.assignmentAssignees.tabName,
+      sortOrder: schema.assignmentAssignees.sortOrder,
+    });
+
+  invalidateAssigneesCache();
+  return created ?? null;
+}
+
+export interface EnsureSheetTabResult {
+  created: boolean;
+  copiedFromTemplate: boolean;
+  skipped: boolean;
+  tabName: string;
+  reason?: string;
+}
+
+/**
+ * Ensures an assignee's tab exists in the Google Assignment Sheet and has the
+ * Row 1 header (`SR. NO. | SCHOOL NAME | ...`) copied from an existing tab (or initialized).
+ */
+export async function ensureAssigneeSheetTab(
+  tabName: string,
+  options: { adapter?: AssignSheetAdapter; templateTabs?: string[] } = {}
+): Promise<EnsureSheetTabResult> {
+  const cleanTab = (tabName ?? "").trim();
+  if (!cleanTab) {
+    return { created: false, copiedFromTemplate: false, skipped: true, tabName: "", reason: "Empty tab name" };
+  }
+
+  let adapter = options.adapter;
+  if (!adapter) {
+    const sheetId = (process.env.GOOGLE_ASSIGN_SHEET_ID ?? "").trim();
+    const creds = loadGoogleServiceAccountCredentials();
+    if (!sheetId || !creds) {
+      return {
+        created: false,
+        copiedFromTemplate: false,
+        skipped: true,
+        tabName: cleanTab,
+        reason: "GOOGLE_ASSIGN_SHEET_ID or Google service account credentials not configured",
+      };
+    }
+    adapter = createGoogleAssignSheetAdapter(sheetId, creds.credentials);
+  }
+
+  if (typeof adapter.ensureTabWithHeader === "function") {
+    const res = await adapter.ensureTabWithHeader(cleanTab, options.templateTabs);
+    return {
+      created: res.created,
+      copiedFromTemplate: res.copiedFromTemplate,
+      skipped: false,
+      tabName: cleanTab,
+    };
+  }
+
+  await adapter.ensureTabs([cleanTab]);
+  const existingRow1 = await adapter.getRangeValues(formatTabRange(cleanTab, "A1:F1")).catch(() => []);
+  const hasHeader = Boolean(existingRow1[0]?.some((c) => String(c ?? "").trim() !== ""));
+  if (!hasHeader) {
+    await adapter.batchUpdateValues([
+      {
+        range: formatTabRange(cleanTab, "A1:F1"),
+        values: [DEFAULT_ASSIGN_SHEET_HEADERS],
+      },
+    ]);
+  }
+  return {
+    created: !hasHeader,
+    copiedFromTemplate: false,
+    skipped: false,
+    tabName: cleanTab,
+  };
+}
+
 export async function isSheetAssignWriteEnabled(): Promise<boolean> {
   if (process.env.SHEETS_ASSIGN_ENABLED === "true") return true;
   const db = getDb();
@@ -492,6 +743,19 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
       .where(eq(schema.assignmentAssignees.isActive, true))
       .orderBy(asc(schema.assignmentAssignees.sortOrder), asc(schema.assignmentAssignees.id));
 
+    const normalizedWebsiteUrl = normalizeWebsiteUrl(
+      rfp?.sourcePageUrl || school?.normalizedUrl || school?.pageUrl || ""
+    );
+    const { candidates: websiteCandidates, urlScoped } =
+      await resolveEligibleWebsiteAssignees(tx as unknown as DbInstance, {
+        schoolId: change.schoolId ?? school?.id ?? null,
+        connectionId: change.connectionId ?? school?.connectionId ?? null,
+        normalizedUrl: normalizedWebsiteUrl,
+        activeAssignees,
+      });
+    const rotationPool =
+      websiteCandidates.length > 0 ? websiteCandidates : activeAssignees;
+
     const preferred = input.preferredUserId
       ? activeAssignees.find((a) => a.userId === input.preferredUserId)
       : undefined;
@@ -500,12 +764,12 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
       !isManualReview &&
       existingForChange &&
       existingForChange.status === "web_only" &&
-      activeAssignees.length > 0
+      rotationPool.length > 0
     ) {
       const targetAssignee =
         preferred ??
-        activeAssignees.find((a) => a.id === existingForChange.assigneeId) ??
-        activeAssignees[0]!;
+        rotationPool.find((a) => a.id === existingForChange.assigneeId) ??
+        rotationPool[0]!;
       const [promoted] = await tx
         .update(schema.rfpAssignments)
         .set({
@@ -638,14 +902,23 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
       return { assigned: false, reason: "before_start_from" };
     }
 
-    if (activeAssignees.length === 0) {
+    if (rotationPool.length === 0) {
       return { assigned: false, reason: "no_active_assignees" };
     }
 
+    const hasUrlRotation = Boolean(
+      urlScoped &&
+        normalizedWebsiteUrl &&
+        (await detectUrlRotationTable(tx as unknown as DbInstance))
+    );
+
     let nextIndex = 0;
     if (!preferred) {
-      if (isManualReview) {
-        // Independent round-robin for web-only Manual Review so sheet rotation stays balanced
+      if (rotationPool.length === 1) {
+        nextIndex = 0;
+      } else if (isManualReview) {
+        const poolIds = rotationPool.map((a) => a.id);
+        // Independent round-robin for web-only Manual Review scoped to the eligible URL owners
         const [latestManualReview] = await tx
           .select({
             id: schema.rfpAssignments.id,
@@ -656,16 +929,60 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
             and(
               eq(schema.rfpAssignments.assignmentKind, "manual_review"),
               eq(schema.rfpAssignments.isTest, false),
-              isNull(schema.rfpAssignments.reassignedFromId)
+              isNull(schema.rfpAssignments.reassignedFromId),
+              inArray(schema.rfpAssignments.assigneeId, poolIds)
             )
           )
           .orderBy(desc(schema.rfpAssignments.assignedAt), desc(schema.rfpAssignments.id))
           .limit(1);
         const lastIdx = latestManualReview?.assigneeId
-          ? activeAssignees.findIndex((a) => a.id === latestManualReview.assigneeId)
+          ? rotationPool.findIndex((a) => a.id === latestManualReview.assigneeId)
           : -1;
         if (lastIdx >= 0) {
-          nextIndex = (lastIdx + 1) % activeAssignees.length;
+          nextIndex = (lastIdx + 1) % rotationPool.length;
+        }
+      } else if (hasUrlRotation) {
+        await tx.execute(sql`
+          INSERT INTO url_rotation_state (normalized_url, updated_at)
+          VALUES (${normalizedWebsiteUrl}, NOW())
+          ON CONFLICT (normalized_url) DO NOTHING
+        `);
+        const rotRes = await tx.execute(sql`
+          SELECT last_assigned_assignee_id
+          FROM url_rotation_state
+          WHERE normalized_url = ${normalizedWebsiteUrl}
+          FOR UPDATE
+        `);
+        const rotRow = extractSqlRows(rotRes)[0];
+        let cursorAssigneeId: number | null =
+          rotRow?.last_assigned_assignee_id != null
+            ? Number(rotRow.last_assigned_assignee_id)
+            : null;
+
+        if (cursorAssigneeId == null) {
+          const histRes = await tx.execute(sql`
+            SELECT ra.assignee_id
+            FROM rfp_assignments ra
+            INNER JOIN schools s ON s.id = ra.school_id
+            WHERE s.normalized_url = ${normalizedWebsiteUrl}
+              AND ra.assignment_kind = 'initial'
+              AND ra.is_test = false
+              AND ra.reassigned_from_id IS NULL
+              AND ra.status NOT IN ('withdrawn', 'reassigned')
+            ORDER BY ra.assigned_at DESC, ra.id DESC
+            LIMIT 1
+          `);
+          const histRow = extractSqlRows(histRes)[0];
+          if (histRow?.assignee_id != null) {
+            cursorAssigneeId = Number(histRow.assignee_id);
+          }
+        }
+
+        const lastIdx = cursorAssigneeId
+          ? rotationPool.findIndex((a) => a.id === cursorAssigneeId)
+          : -1;
+        if (lastIdx >= 0) {
+          nextIndex = (lastIdx + 1) % rotationPool.length;
         }
       } else {
         let cursorAssigneeId: number | null = settings?.lastAssignedAssigneeId ?? null;
@@ -693,14 +1010,14 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
         }
 
         const lastIdx = cursorAssigneeId
-          ? activeAssignees.findIndex((a) => a.id === cursorAssigneeId)
+          ? rotationPool.findIndex((a) => a.id === cursorAssigneeId)
           : -1;
         if (lastIdx >= 0) {
-          nextIndex = (lastIdx + 1) % activeAssignees.length;
+          nextIndex = (lastIdx + 1) % rotationPool.length;
         }
       }
     }
-    const chosen = preferred ?? activeAssignees[nextIndex]!;
+    const chosen = preferred ?? rotationPool[nextIndex]!;
 
     if (input.preferredUserId && isNew) {
       const withdrawnIds = [existingForChange, existing]
@@ -742,6 +1059,22 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
 
     if (!inserted[0]) {
       return { assigned: false, reason: "already_assigned_conflict" };
+    }
+
+    if (
+      hasUrlRotation &&
+      !isManualReview &&
+      !preferred &&
+      !row.change.adminCorrected &&
+      normalizedWebsiteUrl
+    ) {
+      await tx.execute(sql`
+        INSERT INTO url_rotation_state (normalized_url, last_assigned_assignee_id, updated_at)
+        VALUES (${normalizedWebsiteUrl}, ${chosen.id}, NOW())
+        ON CONFLICT (normalized_url) DO UPDATE
+        SET last_assigned_assignee_id = EXCLUDED.last_assigned_assignee_id,
+            updated_at = NOW()
+      `);
     }
 
     if (!isManualReview && (preferred || row.change.adminCorrected)) {

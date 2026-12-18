@@ -10,6 +10,7 @@ import { FilterBarSkeleton, TableRowsSkeleton } from "@/components/Skeletons";
 import { Pagination } from "@/components/Pagination";
 import { formatIstDate } from "@/lib/formatDate";
 import { useDebouncedSearch } from "@/lib/useDebouncedSearch";
+import { useAppSelector } from "@/store/hooks";
 
 interface SchoolRow {
   id: number;
@@ -56,6 +57,8 @@ const STATE_STYLES: Record<string, { pill: string; dot: string }> = {
 };
 
 export default function AllSchoolsPage() {
+  const user = useAppSelector((s) => s.user);
+  const isAdmin = !user.loaded || user.effectiveRole === "admin";
   const [items, setItems] = useState<SchoolRow[]>([]);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
@@ -122,9 +125,13 @@ export default function AllSchoolsPage() {
       <div className="space-y-5">
         <PageHeader
           icon={Globe}
-          title="All Schools"
+          title={isAdmin ? "All Schools" : "My Schools"}
           badge={total}
-          subtitle="Monitor procurement portal health, crawl activity, and detected solicitations per school."
+          subtitle={
+            isAdmin
+              ? "Monitor procurement portal health, crawl activity, and detected solicitations per school."
+              : "Monitor school procurement pages and solicitations allocated to your account."
+          }
           actions={
             <>
               <button

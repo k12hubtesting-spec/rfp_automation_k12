@@ -354,14 +354,17 @@ export async function runCatchupSync(options: {
       return summary;
     }
 
+    let succeededTargets = 0;
+    let lastConnErr: unknown = null;
     for (const { connectionId, client } of targets) {
-      const pages = await client.listPages();
-      for (const p of pages) {
-        if (p.last_changed_at) {
-          const t = Date.parse(p.last_changed_at);
-          if (Number.isFinite(t) && t > newestPageCrawlTs) newestPageCrawlTs = t;
+      try {
+        const pages = await client.listPages();
+        for (const p of pages) {
+          if (p.last_changed_at) {
+            const t = Date.parse(p.last_changed_at);
+            if (Number.isFinite(t) && t > newestPageCrawlTs) newestPageCrawlTs = t;
+          }
         }
-      }
 
       const changedPages = pages
         .filter((p) => {
@@ -405,10 +408,17 @@ export async function runCatchupSync(options: {
             if (!Number.isFinite(checkTs) || checkTs < sinceMs) continue;
             checksFetched++;
 
+            const dedupeKey = connectionId
+              ? `conn:${connectionId}:pc:${page.id}:${check.id}`
+              : `pc:${page.id}:${check.id}`;
             const [existingEv] = await db
               .select({ id: schema.webhookEvents.id })
               .from(schema.webhookEvents)
-              .where(sql`${schema.webhookEvents.dedupeKey} LIKE ${`%:${page.id}:${check.id}`}`)
+              .where(
+                connectionId
+                  ? sql`${schema.webhookEvents.dedupeKey} IN (${dedupeKey}, ${`pc:${page.id}:${check.id}`})`
+                  : sql`${schema.webhookEvents.dedupeKey} LIKE ${`%:${page.id}:${check.id}`}`
+              )
               .limit(1);
             if (existingEv) {
               alreadyKnown++;
@@ -416,9 +426,6 @@ export async function runCatchupSync(options: {
             }
 
             newChecks++;
-            const dedupeKey = connectionId
-              ? `conn:${connectionId}:pc:${page.id}:${check.id}`
-              : `pc:${page.id}:${check.id}`;
             const syntheticPayload = {
               id: check.id,
               title: page.name,
@@ -494,6 +501,18 @@ export async function runCatchupSync(options: {
           console.error(`[${jobType}] Error fetching page ${page.id}:`, err instanceof Error ? err.message : err);
         }
       }
+      succeededTargets++;
+      } catch (connErr) {
+        lastConnErr = connErr;
+        errorsCount++;
+        console.error(
+          `[${jobType}] Connection #${connectionId ?? "default"} sync failed:`,
+          connErr instanceof Error ? connErr.message : connErr
+        );
+      }
+    }
+    if (succeededTargets === 0 && lastConnErr) {
+      throw lastConnErr;
     }
 
     const summary: SyncRunSummary = {

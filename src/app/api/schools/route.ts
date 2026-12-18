@@ -6,6 +6,14 @@ import {
   getAllowedConnectionIds,
   requireMemberOrAdminApi,
 } from "@/lib/api-auth";
+import { lookupUserAssigneeName } from "@/lib/sheets/resolveAssignee";
+import {
+  dedupSchoolUrlKeySql,
+  detectNormalizedUrlColumn,
+  detectUserSchoolsTable,
+  memberUserSchoolCondition,
+  normalizeWebsiteUrl,
+} from "@/lib/workspace/urlScope";
 
 export async function GET(req: NextRequest) {
   const authCheck = await requireMemberOrAdminApi(req);
@@ -13,8 +21,22 @@ export async function GET(req: NextRequest) {
 
   const sp = req.nextUrl.searchParams;
   const requestedOwnerId = sp.get("ownerId") ? Number(sp.get("ownerId")) : null;
-  const allowedIds = await getAllowedConnectionIds(authCheck.user, requestedOwnerId);
-  const scopeCond = connectionScopeCondition(schema.schools.connectionId, allowedIds);
+  const db = getDb();
+  const isMemberRestricted = authCheck.effectiveRole === "member" || authCheck.user.role === "member";
+  const hasUserSchools = isMemberRestricted ? await detectUserSchoolsTable(db) : false;
+
+  const [allowedIds, memberScope] = await Promise.all([
+    isMemberRestricted && hasUserSchools
+      ? Promise.resolve(null)
+      : getAllowedConnectionIds(authCheck.user, requestedOwnerId),
+    isMemberRestricted
+      ? lookupUserAssigneeName(authCheck.user)
+      : Promise.resolve({ assigneeName: null, hasAssigneesConfigured: false }),
+  ]);
+  const scopeCond =
+    isMemberRestricted && hasUserSchools
+      ? memberUserSchoolCondition(schema.schools.id, authCheck.user.userId)
+      : connectionScopeCondition(schema.schools.connectionId, allowedIds);
 
   const q = sp.get("q")?.trim();
   const contentState = (sp.get("contentState") || sp.get("status") || "").trim();
@@ -35,39 +57,194 @@ export async function GET(req: NextRequest) {
     conditions.push(eq(schema.schools.contentState, contentState));
   }
 
-  const whereClause = and(...conditions);
-  const db = getDb();
+  const whereClause = and(...conditions)!;
+  const hasNormalizedUrl =
+    typeof (db as { execute?: unknown }).execute === "function"
+      ? await detectNormalizedUrlColumn(db)
+      : false;
 
-  const [[countRow], rawItems] = await Promise.all([
-    db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(schema.schools)
-      .where(whereClause),
-    db
-      .select({
-        id: schema.schools.id,
-        name: schema.schools.name,
-        pageUrl: schema.schools.pageUrl,
-        pagecrawlPageId: schema.schools.pagecrawlPageId,
-        pagecrawlLink: schema.schools.pagecrawlLink,
-        labels: schema.schools.labels,
-        contentState: schema.schools.contentState,
-        contentStateReason: schema.schools.contentStateReason,
-        lastContentSeenAt: schema.schools.lastContentSeenAt,
-      })
-      .from(schema.schools)
-      .where(whereClause)
-      .orderBy(asc(schema.schools.name))
-      .limit(limit)
-      .offset(offset),
-  ]);
+  type RawSchoolRow = {
+    id: number;
+    name: string;
+    pageUrl: string;
+    normalizedUrl?: string;
+    pagecrawlPageId: string;
+    pagecrawlLink: string | null;
+    labels: string[];
+    contentState: string;
+    contentStateReason: string;
+    lastContentSeenAt: Date | null;
+  };
 
-  const schoolIds = rawItems.map((s) => s.id);
+  let totalUniqueCount = 0;
+  let rawItems: RawSchoolRow[] = [];
+
+  if (hasNormalizedUrl) {
+    const urlKeyExpr = dedupSchoolUrlKeySql();
+    const [countRes, itemsRes] = await Promise.all([
+      db.execute(sql`
+        SELECT COUNT(DISTINCT ${urlKeyExpr})::int AS count
+        FROM schools
+        WHERE ${whereClause}
+      `),
+      db.execute(sql`
+        SELECT
+          dedup.id,
+          dedup.name,
+          dedup.page_url AS "pageUrl",
+          dedup.normalized_url AS "normalizedUrl",
+          dedup.pagecrawl_page_id AS "pagecrawlPageId",
+          dedup.pagecrawl_link AS "pagecrawlLink",
+          dedup.labels,
+          dedup.content_state AS "contentState",
+          dedup.content_state_reason AS "contentStateReason",
+          dedup.last_content_seen_at AS "lastContentSeenAt"
+        FROM (
+          SELECT DISTINCT ON (${urlKeyExpr})
+            schools.id,
+            schools.name,
+            schools.page_url,
+            schools.normalized_url,
+            schools.pagecrawl_page_id,
+            schools.pagecrawl_link,
+            schools.labels,
+            schools.content_state,
+            schools.content_state_reason,
+            schools.last_content_seen_at
+          FROM schools
+          WHERE ${whereClause}
+          ORDER BY (${urlKeyExpr}), schools.last_content_seen_at DESC NULLS LAST, schools.id ASC
+        ) dedup
+        ORDER BY dedup.name ASC, dedup.id ASC
+        LIMIT ${limit}
+        OFFSET ${offset}
+      `),
+    ]);
+    const countRows = Array.isArray(countRes)
+      ? countRes
+      : ((countRes as { rows?: Array<Record<string, unknown>> }).rows ?? []);
+    totalUniqueCount = Number(countRows[0]?.count ?? 0);
+    const itemRows = Array.isArray(itemsRes)
+      ? itemsRes
+      : ((itemsRes as { rows?: Array<Record<string, unknown>> }).rows ?? []);
+    rawItems = itemRows as unknown as RawSchoolRow[];
+  } else {
+    const [[countRow], fetchedItems] = await Promise.all([
+      db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(schema.schools)
+        .where(whereClause),
+      db
+        .select({
+          id: schema.schools.id,
+          name: schema.schools.name,
+          pageUrl: schema.schools.pageUrl,
+          pagecrawlPageId: schema.schools.pagecrawlPageId,
+          pagecrawlLink: schema.schools.pagecrawlLink,
+          labels: schema.schools.labels,
+          contentState: schema.schools.contentState,
+          contentStateReason: schema.schools.contentStateReason,
+          lastContentSeenAt: schema.schools.lastContentSeenAt,
+        })
+        .from(schema.schools)
+        .where(whereClause)
+        .orderBy(asc(schema.schools.name))
+        .limit(limit)
+        .offset(offset),
+    ]);
+    const seenFallbackKeys = new Set<string>();
+    rawItems = fetchedItems.filter((item) => {
+      const k = normalizeWebsiteUrl(item.pageUrl) || `id:${item.id}`;
+      if (seenFallbackKeys.has(k)) return false;
+      seenFallbackKeys.add(k);
+      return true;
+    });
+    totalUniqueCount = countRow?.count ?? rawItems.length;
+  }
+
+  // Resolve all sibling school IDs sharing normalized_url within authorized scope so counts aggregate cleanly
+  const repKeyByRowId = new Map<number, string>();
+  const keyToRepId = new Map<string, number>();
+  for (const r of rawItems) {
+    const k = (r.normalizedUrl && r.normalizedUrl.trim()) || normalizeWebsiteUrl(r.pageUrl) || `id:${r.id}`;
+    repKeyByRowId.set(r.id, k);
+    keyToRepId.set(k, r.id);
+  }
+
+  let siblingSchoolIds = rawItems.map((s) => s.id);
+  const siblingToRepId = new Map<number, number>(rawItems.map((s) => [s.id, s.id]));
+  if (hasNormalizedUrl && rawItems.length > 0) {
+    try {
+      const normUrls = Array.from(
+        new Set(rawItems.map((r) => r.normalizedUrl?.trim() ?? "").filter(Boolean))
+      );
+      if (normUrls.length > 0) {
+        const siblingConds: SQL[] = [
+          eq(schema.schools.isTest, false),
+          inArray(schema.schools.normalizedUrl, normUrls),
+        ];
+        if (scopeCond) siblingConds.push(scopeCond);
+        const siblingRows = await db
+          .select({
+            id: schema.schools.id,
+            normalizedUrl: schema.schools.normalizedUrl,
+          })
+          .from(schema.schools)
+          .where(and(...siblingConds));
+        for (const sib of siblingRows) {
+          const repId = keyToRepId.get(sib.normalizedUrl);
+          if (repId != null) {
+            siblingToRepId.set(sib.id, repId);
+            if (!siblingSchoolIds.includes(sib.id)) {
+              siblingSchoolIds.push(sib.id);
+            }
+          }
+        }
+      }
+    } catch {
+      // Keep direct schoolIds on mock DBs
+    }
+  }
+
+  const schoolIds = siblingSchoolIds;
   const changeStatsBySchool = new Map<number, { changeCount: number; latestChangeAt: string | null }>();
   const rfpCountBySchool = new Map<number, number>();
 
   if (schoolIds.length > 0 && schema.rfpChanges && schema.rfps) {
     try {
+      const memberChangeFilter =
+        isMemberRestricted && memberScope.hasAssigneesConfigured
+          ? memberScope.assigneeName
+            ? sql`EXISTS (
+                SELECT 1 FROM rfp_assignments ra
+                WHERE (ra.rfp_change_id = ${schema.rfpChanges.id}
+                  OR (${schema.rfpChanges.rfpRowId} IS NOT NULL AND ra.rfp_row_id = ${schema.rfpChanges.rfpRowId}))
+                  AND ra.status NOT IN ('withdrawn', 'reassigned')
+                  AND lower(ra.assignee_name) = lower(${memberScope.assigneeName})
+              )`
+            : sql`1 = 0`
+          : undefined;
+      const memberRfpFilter =
+        isMemberRestricted && memberScope.hasAssigneesConfigured
+          ? memberScope.assigneeName
+            ? sql`EXISTS (
+                SELECT 1 FROM rfp_assignments ra
+                WHERE ra.rfp_row_id = ${schema.rfps.id}
+                  AND ra.status NOT IN ('withdrawn', 'reassigned')
+                  AND lower(ra.assignee_name) = lower(${memberScope.assigneeName})
+              )`
+            : sql`1 = 0`
+          : undefined;
+
+      const changeWhereConds: SQL[] = [
+        inArray(schema.rfpChanges.schoolId, schoolIds),
+        or(eq(schema.rfpChanges.changeType, "new_rfp"), eq(schema.rfpChanges.needsReview, true))!,
+      ];
+      if (memberChangeFilter) changeWhereConds.push(memberChangeFilter);
+
+      const rfpWhereConds: SQL[] = [inArray(schema.rfps.schoolId, schoolIds)];
+      if (memberRfpFilter) rfpWhereConds.push(memberRfpFilter);
+
       const [changeAgg, rfpAgg] = await Promise.all([
         db
           .select({
@@ -76,12 +253,7 @@ export async function GET(req: NextRequest) {
             latestChangeAt: sql<string | null>`max(${schema.rfpChanges.detectedAt})`,
           })
           .from(schema.rfpChanges)
-          .where(
-            and(
-              inArray(schema.rfpChanges.schoolId, schoolIds),
-              or(eq(schema.rfpChanges.changeType, "new_rfp"), eq(schema.rfpChanges.needsReview, true))
-            )
-          )
+          .where(and(...changeWhereConds))
           .groupBy(schema.rfpChanges.schoolId),
         db
           .select({
@@ -89,20 +261,29 @@ export async function GET(req: NextRequest) {
             rfpCount: sql<number>`count(*)::int`,
           })
           .from(schema.rfps)
-          .where(inArray(schema.rfps.schoolId, schoolIds))
+          .where(and(...rfpWhereConds))
           .groupBy(schema.rfps.schoolId),
       ]);
       for (const c of changeAgg) {
         if (c.schoolId != null) {
-          changeStatsBySchool.set(c.schoolId, {
-            changeCount: c.changeCount ?? 0,
-            latestChangeAt: c.latestChangeAt ?? null,
+          const repId = siblingToRepId.get(c.schoolId) ?? c.schoolId;
+          const prev = changeStatsBySchool.get(repId);
+          const nextLatest =
+            prev?.latestChangeAt && c.latestChangeAt
+              ? prev.latestChangeAt > c.latestChangeAt
+                ? prev.latestChangeAt
+                : c.latestChangeAt
+              : (c.latestChangeAt ?? prev?.latestChangeAt ?? null);
+          changeStatsBySchool.set(repId, {
+            changeCount: (prev?.changeCount ?? 0) + (c.changeCount ?? 0),
+            latestChangeAt: nextLatest,
           });
         }
       }
       for (const r of rfpAgg) {
         if (r.schoolId != null) {
-          rfpCountBySchool.set(r.schoolId, r.rfpCount ?? 0);
+          const repId = siblingToRepId.get(r.schoolId) ?? r.schoolId;
+          rfpCountBySchool.set(repId, (rfpCountBySchool.get(repId) ?? 0) + (r.rfpCount ?? 0));
         }
       }
     } catch {
@@ -122,9 +303,9 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     items,
-    total: countRow?.count ?? 0,
+    total: totalUniqueCount,
     page,
     limit,
-    totalPages: Math.max(1, Math.ceil((countRow?.count ?? 0) / limit)),
+    totalPages: Math.max(1, Math.ceil(totalUniqueCount / limit)),
   });
 }

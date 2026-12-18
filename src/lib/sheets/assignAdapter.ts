@@ -1,9 +1,22 @@
 import { google } from "googleapis";
 import { loadGoogleServiceAccountCredentials } from "./credentials";
 
+export const DEFAULT_ASSIGN_SHEET_HEADERS = [
+  "SR. NO.",
+  "SCHOOL NAME",
+  "RFP ID",
+  "RFP MONITOR LINK",
+  "RFP TITLE",
+  "RFP STATUS",
+];
+
 export interface AssignSheetAdapter {
   getSheetMap(): Promise<Map<string, number>>;
   ensureTabs(tabNames: string[]): Promise<Map<string, number>>;
+  ensureTabWithHeader?(
+    tabName: string,
+    templateTabs?: string[]
+  ): Promise<{ sheetId: number; created: boolean; copiedFromTemplate: boolean }>;
   getRangeValues(range: string): Promise<string[][]>;
   appendRange(range: string, rows: Array<Array<string | number>>): Promise<void>;
   batchUpdateValues(data: Array<{ range: string; values: Array<Array<string | number>> }>): Promise<void>;
@@ -42,12 +55,156 @@ export function createGoogleAssignSheetAdapter(
     return map;
   }
 
+  async function copyOrInitTabHeader(
+    targetSheetId: number,
+    targetTabName: string,
+    map: Map<string, number>,
+    templateTabs: string[] = ["daksh", "vansh", "priyansh"]
+  ): Promise<boolean> {
+    const existingRow1 = await sheets.spreadsheets.values
+      .get({ spreadsheetId: sheetId, range: formatTabRange(targetTabName, "A1:F1") })
+      .then((r) => (r.data.values?.[0] as string[] | undefined) ?? [])
+      .catch(() => []);
+
+    if (existingRow1.some((cell) => String(cell ?? "").trim() !== "")) {
+      return false;
+    }
+
+    const candidateNames = [
+      ...templateTabs,
+      ...Array.from(map.keys()).filter((t) => t !== targetTabName && !templateTabs.includes(t)),
+    ];
+
+    let templateSheetId: number | null = null;
+    let templateHasHeader = false;
+    for (const tplName of candidateNames) {
+      if (tplName === targetTabName) continue;
+      const sid = map.get(tplName);
+      if (typeof sid !== "number") continue;
+      const row1 = await sheets.spreadsheets.values
+        .get({ spreadsheetId: sheetId, range: formatTabRange(tplName, "A1:F1") })
+        .then((r) => (r.data.values?.[0] as string[] | undefined) ?? [])
+        .catch(() => []);
+      const a1 = String(row1[0] ?? "").trim();
+      const b1 = String(row1[1] ?? "").trim();
+      if (/^(sr\.?\s*no\.?|s\.?\s*no\.?|no\.?|#)/i.test(a1) || /school/i.test(b1)) {
+        templateSheetId = sid;
+        templateHasHeader = true;
+        break;
+      }
+      if (templateSheetId == null) {
+        templateSheetId = sid;
+      }
+    }
+
+    if (templateSheetId != null && templateHasHeader) {
+      await sheets.spreadsheets.batchUpdate({
+        spreadsheetId: sheetId,
+        requestBody: {
+          requests: [
+            {
+              copyPaste: {
+                source: {
+                  sheetId: templateSheetId,
+                  startRowIndex: 0,
+                  endRowIndex: 1,
+                  startColumnIndex: 0,
+                  endColumnIndex: 6,
+                },
+                destination: {
+                  sheetId: targetSheetId,
+                  startRowIndex: 0,
+                  endRowIndex: 1,
+                  startColumnIndex: 0,
+                  endColumnIndex: 6,
+                },
+                pasteType: "PASTE_NORMAL",
+              },
+            },
+            {
+              copyPaste: {
+                source: {
+                  sheetId: templateSheetId,
+                  startColumnIndex: 0,
+                  endColumnIndex: 6,
+                },
+                destination: {
+                  sheetId: targetSheetId,
+                  startColumnIndex: 0,
+                  endColumnIndex: 6,
+                },
+                pasteType: "PASTE_COLUMN_WIDTHS",
+              },
+            },
+          ],
+        },
+      });
+      return true;
+    }
+
+    await sheets.spreadsheets.values.batchUpdate({
+      spreadsheetId: sheetId,
+      requestBody: {
+        valueInputOption: "USER_ENTERED",
+        data: [
+          {
+            range: formatTabRange(targetTabName, "A1:F1"),
+            values: [DEFAULT_ASSIGN_SHEET_HEADERS],
+          },
+        ],
+      },
+    });
+    const styleRequests: Array<Record<string, unknown>> = [
+      {
+        repeatCell: {
+          range: {
+            sheetId: targetSheetId,
+            startRowIndex: 0,
+            endRowIndex: 1,
+            startColumnIndex: 0,
+            endColumnIndex: 6,
+          },
+          cell: {
+            userEnteredFormat: {
+              backgroundColor: { red: 0.624, green: 0.773, blue: 0.91 },
+              textFormat: { bold: true },
+            },
+          },
+          fields: "userEnteredFormat(backgroundColor,textFormat.bold)",
+        },
+      },
+    ];
+    if (templateSheetId != null) {
+      styleRequests.push({
+        copyPaste: {
+          source: {
+            sheetId: templateSheetId,
+            startColumnIndex: 0,
+            endColumnIndex: 6,
+          },
+          destination: {
+            sheetId: targetSheetId,
+            startColumnIndex: 0,
+            endColumnIndex: 6,
+          },
+          pasteType: "PASTE_COLUMN_WIDTHS",
+        },
+      });
+    }
+    await sheets.spreadsheets.batchUpdate({
+      spreadsheetId: sheetId,
+      requestBody: { requests: styleRequests },
+    });
+    return false;
+  }
+
   return {
     getSheetMap,
     async ensureTabs(tabNames: string[]) {
       let map = await getSheetMap();
       const missing = tabNames.filter((t) => !map.has(t));
       if (missing.length > 0) {
+        const prevMap = new Map(map);
         await sheets.spreadsheets.batchUpdate({
           spreadsheetId: sheetId,
           requestBody: {
@@ -55,8 +212,40 @@ export function createGoogleAssignSheetAdapter(
           },
         });
         map = await getSheetMap();
+        for (const title of missing) {
+          const sid = map.get(title);
+          if (typeof sid === "number") {
+            await copyOrInitTabHeader(sid, title, prevMap.size > 0 ? prevMap : map);
+          }
+        }
       }
       return map;
+    },
+    async ensureTabWithHeader(tabName: string, templateTabs?: string[]) {
+      let map = await getSheetMap();
+      let created = false;
+      const prevMap = new Map(map);
+      if (!map.has(tabName)) {
+        await sheets.spreadsheets.batchUpdate({
+          spreadsheetId: sheetId,
+          requestBody: {
+            requests: [{ addSheet: { properties: { title: tabName } } }],
+          },
+        });
+        map = await getSheetMap();
+        created = true;
+      }
+      const targetSheetId = map.get(tabName);
+      if (typeof targetSheetId !== "number") {
+        throw new Error(`Failed to resolve sheetId for newly created tab "${tabName}"`);
+      }
+      const copiedFromTemplate = await copyOrInitTabHeader(
+        targetSheetId,
+        tabName,
+        prevMap.size > 0 ? prevMap : map,
+        templateTabs
+      );
+      return { sheetId: targetSheetId, created, copiedFromTemplate };
     },
     async getRangeValues(range: string) {
       const res = await sheets.spreadsheets.values.get({

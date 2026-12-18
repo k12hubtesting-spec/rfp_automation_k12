@@ -16,6 +16,7 @@ export function UsersTab({
   setMessage,
   reload,
 }: UsersTabProps) {
+  const [newName, setNewName] = useState("");
   const [newEmail, setNewEmail] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [newRole, setNewRole] = useState<"member" | "admin">("member");
@@ -29,7 +30,12 @@ export function UsersTab({
       const res = await fetch("/api/admin/users", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: newEmail, password: newPassword, role: newRole }),
+        body: JSON.stringify({
+          firstName: newName.trim() || undefined,
+          email: newEmail,
+          password: newPassword,
+          role: newRole,
+        }),
       });
       const json = await readApiJson(res);
       if (!res.ok) {
@@ -39,9 +45,22 @@ export function UsersTab({
             : JSON.stringify(json.error || `HTTP ${res.status}`)
         );
       }
+      setNewName("");
       setNewEmail("");
       setNewPassword("");
-      setMessage(`Created user ${(json.user as { email?: string } | undefined)?.email ?? ""}`);
+      const emailStr = (json.user as { email?: string } | undefined)?.email ?? "";
+      const assigneeTab = (json.assignee as { tabName?: string } | undefined)?.tabName;
+      const sheetTab = json.sheetTab as { created?: boolean; skipped?: boolean; reason?: string } | undefined;
+      const sheetNote = assigneeTab
+        ? sheetTab?.created
+          ? ` • Sheet tab "${assigneeTab}" created & added to round-robin`
+          : sheetTab?.skipped
+            ? ` • Added to round-robin (tab "${assigneeTab}" ready when Sheet is configured)`
+            : sheetTab?.reason
+              ? ` • Added to round-robin (Sheet tab notice: ${sheetTab.reason})`
+              : ` • Added to round-robin ("${assigneeTab}")`
+        : "";
+      setMessage(`Created user ${emailStr}${sheetNote}`);
       reload();
     });
   }
@@ -98,7 +117,7 @@ export function UsersTab({
         <form
           onSubmit={createUser}
           autoComplete="off"
-          className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end"
+          className="grid grid-cols-1 md:grid-cols-5 gap-3 items-end"
         >
           {/* Dummy hidden fields prevent browser login credential autofill */}
           <input
@@ -117,6 +136,21 @@ export function UsersTab({
             tabIndex={-1}
             aria-hidden="true"
           />
+
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-slate-700 block">
+              Name / Sheet Tab
+            </label>
+            <input
+              type="text"
+              name="new-member-name"
+              autoComplete="off"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="e.g. xyz (defaults to email)"
+              className="w-full h-9 px-3 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500"
+            />
+          </div>
 
           <div className="space-y-1">
             <label className="text-xs font-medium text-slate-700 block">Email Address</label>

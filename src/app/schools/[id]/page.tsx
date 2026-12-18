@@ -9,6 +9,7 @@ import { SchoolDetailSkeleton } from "@/components/Skeletons";
 import { Pagination } from "@/components/Pagination";
 import { formatIstDate } from "@/lib/formatDate";
 import { getDisplayStatusLabel, isShownUpdateType } from "@/lib/pipeline/updateLabels";
+import { useAppSelector } from "@/store/hooks";
 
 interface SchoolDetailData {
   school: {
@@ -51,6 +52,8 @@ interface SchoolDetailData {
 
 export default function SchoolDetailPage() {
   const params = useParams<{ id: string }>();
+  const user = useAppSelector((s) => s.user);
+  const isAdmin = !user.loaded || user.effectiveRole === "admin";
   const [data, setData] = useState<SchoolDetailData | null>(null);
   const [changesPage, setChangesPage] = useState(1);
   const [listingsPage, setListingsPage] = useState(1);
@@ -83,7 +86,7 @@ export default function SchoolDetailPage() {
             href="/schools"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-2xs"
           >
-            <ArrowLeft className="w-3.5 h-3.5" /> Back to All Schools
+            <ArrowLeft className="w-3.5 h-3.5" /> {isAdmin ? "Back to All Schools" : "Back to My Schools"}
           </Link>
           {/* <button
             type="button"

@@ -25,6 +25,7 @@ export const users = pgTable(
     mustChangePassword: boolean("must_change_password").notNull().default(false),
     showOtherChanges: boolean("show_other_changes").notNull().default(false),
     hidePastDue: boolean("hide_past_due").notNull().default(true),
+    autoAssociateAllSchools: boolean("auto_associate_all_schools").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [uniqueIndex("users_email_idx").on(table.email)]
@@ -62,6 +63,7 @@ export const schools = pgTable(
     }),
     name: text("name").notNull(),
     pageUrl: text("page_url").notNull(),
+    normalizedUrl: text("normalized_url").notNull().default(""),
     pagecrawlPageId: text("pagecrawl_page_id").notNull(),
     pagecrawlLink: text("pagecrawl_link").notNull().default(""),
     labels: jsonb("labels").$type<string[]>().notNull().default([]),
@@ -85,6 +87,7 @@ export const schools = pgTable(
     uniqueIndex("schools_conn_pagecrawl_page_id_idx").on(table.connectionId, table.pagecrawlPageId),
     index("schools_connection_id_idx").on(table.connectionId),
     index("schools_name_idx").on(table.name),
+    index("schools_normalized_url_idx").on(table.normalizedUrl),
     index("schools_status_idx").on(table.status),
     index("schools_is_test_idx").on(table.isTest),
   ]
@@ -747,4 +750,42 @@ export const accessPolicyHistory = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("access_policy_history_created_idx").on(table.createdAt)]
+);
+
+export const userSchools = pgTable(
+  "user_schools",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    schoolId: integer("school_id")
+      .notNull()
+      .references(() => schools.id, { onDelete: "cascade" }),
+    accessSource: text("access_source").notNull().default("workspace_sync"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("user_schools_user_school_idx").on(table.userId, table.schoolId),
+    index("user_schools_user_id_idx").on(table.userId),
+    index("user_schools_school_id_idx").on(table.schoolId),
+  ]
+);
+
+export const urlRotationState = pgTable(
+  "url_rotation_state",
+  {
+    id: serial("id").primaryKey(),
+    normalizedUrl: text("normalized_url").notNull(),
+    lastAssignedAssigneeId: integer("last_assigned_assignee_id").references(
+      () => assignmentAssignees.id,
+      { onDelete: "set null" }
+    ),
+    lastAssignedUserId: integer("last_assigned_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    assignmentCount: integer("assignment_count").notNull().default(0),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex("url_rotation_state_norm_url_idx").on(table.normalizedUrl)]
 );

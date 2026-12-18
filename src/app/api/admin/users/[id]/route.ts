@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { requireAdminApi } from "@/lib/api-auth";
+import { invalidateAssigneesCache } from "@/lib/sheets/resolveAssignee";
 
 const patchUserSchema = z.object({
   role: z.enum(["admin", "member"]).optional(),
@@ -53,6 +54,15 @@ export async function PATCH(
 
   if (!updated) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  if (parsed.data.isActive !== undefined && "assignmentAssignees" in schema && schema.assignmentAssignees) {
+    await db
+      .update(schema.assignmentAssignees)
+      .set({ isActive: parsed.data.isActive, updatedAt: new Date() })
+      .where(eq(schema.assignmentAssignees.userId, userId))
+      .catch(() => {});
+    invalidateAssigneesCache();
   }
 
   return NextResponse.json({ user: updated });

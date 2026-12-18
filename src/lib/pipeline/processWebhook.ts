@@ -3,6 +3,10 @@ import { and, eq, or } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { CLASSIFIER_CONFIG, CURRENT_PIPELINE_VERSION, SHOWN_UPDATE_CHANGE_TYPES } from "@/config/classifier";
 import { decryptSecret } from "@/lib/crypto";
+import {
+  associateSchoolWithOwnersAndGlobalUsers,
+  normalizeWebsiteUrl,
+} from "@/lib/workspace/urlScope";
 import { PageCrawlClient } from "@/lib/pagecrawl/client";
 import { parseMarkdownDiffLines, parsePageCrawlWebhookPayload } from "@/lib/pagecrawl/parsePayload";
 import {
@@ -94,12 +98,15 @@ export async function processWebhookEvent(
     }
 
     // Ensure school exists scoped to connection
+    const pageUrlValue = parsed.diff.page_url || "https://pagecrawl.io";
+    const normalizedUrlValue = normalizeWebsiteUrl(pageUrlValue);
     const [school] = await db
       .insert(schema.schools)
       .values({
         connectionId,
         name: parsed.diff.school_name,
-        pageUrl: parsed.diff.page_url || "https://pagecrawl.io",
+        pageUrl: pageUrlValue,
+        normalizedUrl: normalizedUrlValue,
         pagecrawlPageId: parsed.diff.page_id,
         pagecrawlLink: parsed.diff.pagecrawl_link,
         labels: parsed.diff.labels,
@@ -112,6 +119,7 @@ export async function processWebhookEvent(
         set: {
           name: parsed.diff.school_name,
           pageUrl: parsed.diff.page_url || undefined,
+          normalizedUrl: parsed.diff.page_url ? normalizedUrlValue : undefined,
           pagecrawlLink: parsed.diff.pagecrawl_link || undefined,
           labels: parsed.diff.labels.length ? parsed.diff.labels : undefined,
           status: parsed.status,
@@ -119,6 +127,12 @@ export async function processWebhookEvent(
         },
       })
       .returning();
+
+    await associateSchoolWithOwnersAndGlobalUsers(db, {
+      schoolId: school.id,
+      connectionId,
+      isTest: isTestEvent,
+    });
 
     let agencyId = school.agencyId ?? null;
     if (!agencyId && !isTestEvent) {

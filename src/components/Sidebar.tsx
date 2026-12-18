@@ -172,6 +172,8 @@ export function Sidebar({
   const operationsItems = visibleItems.filter((i) => i.section === "operations");
 
   const isDesktopRail = collapsed && !mobileOpen;
+  const getNavLabel = (item: NavItem) =>
+    item.href === "/schools" ? (role === "admin" ? "All Schools" : "My Schools") : item.label;
 
   function renderNavGroup(title: string, items: readonly NavItem[]) {
     if (items.length === 0) return null;
@@ -186,13 +188,14 @@ export function Sidebar({
         )}
         {items.map((item) => {
           const Icon = item.icon;
+          const label = getNavLabel(item);
           const active =
             item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
           return (
             <Link
               key={item.href}
               href={item.href}
-              title={isDesktopRail ? item.label : undefined}
+              title={isDesktopRail ? label : undefined}
               className={`group relative flex items-center ${isDesktopRail ? "md:justify-center md:px-0 md:mx-auto md:w-11 md:h-11" : "gap-3 px-3 py-2.5"
                 } rounded-xl text-[13px] font-medium whitespace-nowrap transition-all duration-150 ${active
                   ? "bg-gradient-to-r from-sky-500/20 via-blue-500/15 to-indigo-500/10 text-white border border-sky-400/30 shadow-xs shadow-sky-950/40"
@@ -208,7 +211,7 @@ export function Sidebar({
                   : "text-slate-400 group-hover:text-slate-200 group-hover:scale-105"
                   }`}
               />
-              {!isDesktopRail && <span className="truncate">{item.label}</span>}
+              {!isDesktopRail && <span className="truncate">{label}</span>}
             </Link>
           );
         })}

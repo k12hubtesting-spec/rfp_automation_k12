@@ -73,7 +73,7 @@ export async function GET(req: NextRequest) {
     db
       .select({ id: schema.users.id, email: schema.users.email })
       .from(schema.users)
-      .where(and(eq(schema.users.role, "admin"), eq(schema.users.isActive, true)))
+      .where(eq(schema.users.isActive, true))
       .orderBy(asc(schema.users.email)),
     db
       .select()

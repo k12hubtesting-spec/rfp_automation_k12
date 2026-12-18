@@ -9,6 +9,12 @@ import {
   requireMemberOrAdminApi,
 } from "@/lib/api-auth";
 import { lookupUserAssigneeName } from "@/lib/sheets/resolveAssignee";
+import {
+  dedupSchoolUrlKeySql,
+  detectNormalizedUrlColumn,
+  detectUserSchoolsTable,
+  memberUserSchoolCondition,
+} from "@/lib/workspace/urlScope";
 
 const RFP_VISIBLE_CHANGE_TYPES = [
   "new_rfp",
@@ -41,10 +47,16 @@ export async function GET(req: NextRequest) {
     effectiveAssignee =
       resolvedAssignee.assigneeName ?? (resolvedAssignee.hasAssigneesConfigured ? "__unassigned_none__" : "");
   }
-  const changeScope = connectionOrSharedScopeCondition(schema.rfpChanges.connectionId, allowedIds);
-  const schoolScope = connectionScopeCondition(schema.schools.connectionId, allowedIds);
-
   const db = getDb();
+  const hasUserSchools =
+    isMemberRestricted && authCheck.user.userId != null
+      ? await detectUserSchoolsTable(db)
+      : false;
+  const changeScope = connectionOrSharedScopeCondition(schema.rfpChanges.connectionId, allowedIds);
+  const schoolScope =
+    hasUserSchools && authCheck.user.userId != null
+      ? memberUserSchoolCondition(schema.schools.id, authCheck.user.userId)
+      : connectionScopeCondition(schema.schools.connectionId, allowedIds);
   const now = new Date();
   const todayIst = now.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   const startOfToday = new Date(`${todayIst}T00:00:00+05:30`);
@@ -102,6 +114,14 @@ export async function GET(req: NextRequest) {
   ];
   if (schoolScope) errConds.push(schoolScope);
 
+  const hasNormalizedUrl =
+    typeof (db as { execute?: unknown }).execute === "function"
+      ? await detectNormalizedUrlColumn(db)
+      : false;
+  const errCountExpr = hasNormalizedUrl
+    ? sql<number>`COUNT(DISTINCT ${dedupSchoolUrlKeySql()})::int`
+    : sql<number>`count(*)::int`;
+
   const visibleSql =
     visibleChangeConds.length > 0 ? and(...visibleChangeConds) : sql`true`;
 
@@ -118,7 +138,7 @@ export async function GET(req: NextRequest) {
       .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
       .where(and(...baseChangeConds)),
     db
-      .select({ count: sql<number>`count(*)::int` })
+      .select({ count: errCountExpr })
       .from(schema.schools)
       .where(and(...errConds)),
   ]);

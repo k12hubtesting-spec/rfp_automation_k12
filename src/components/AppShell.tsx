@@ -44,7 +44,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="app-shell min-h-screen flex flex-col md:flex-row bg-slate-50">
       <Sidebar
-        role={user.role}
+        role={user.effectiveRole}
         displayName={displayName}
         displayEmail={displayEmail}
         hasFullName={Boolean(fullName)}

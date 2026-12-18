@@ -84,14 +84,64 @@ export class PageCrawlClient {
 
   async listPages(): Promise<PageCrawlPage[]> {
     if (!this.isConfigured) return [];
-    const data = await this.request<unknown>("/pages?simple=1&folder=*");
-    const arr = Array.isArray(data)
-      ? data
-      : data && typeof data === "object" && Array.isArray((data as { data?: unknown }).data)
-        ? (data as { data: unknown[] }).data
-        : [];
+    try {
+      const data = await this.request<unknown>("/pages?simple=1&folder=*");
+      const arr = Array.isArray(data)
+        ? data
+        : data && typeof data === "object" && Array.isArray((data as { data?: unknown }).data)
+          ? (data as { data: unknown[] }).data
+          : [];
+      return arr.map((raw) => normalizeApiPage(raw as Record<string, unknown>));
+    } catch (simpleErr) {
+      const msg = simpleErr instanceof Error ? simpleErr.message : String(simpleErr);
+      if (!/PageCrawl API (?:5\d\d|429)\b|timeout|aborted|fetch failed/i.test(msg)) {
+        throw simpleErr;
+      }
+      console.warn(
+        `[pagecrawl] /pages?simple=1&folder=* failed (${msg.slice(0, 120)}); falling back to paginated /pages...`
+      );
+      return this.listPagesPaginated();
+    }
+  }
 
-    return arr.map((raw) => normalizeApiPage(raw as Record<string, unknown>));
+  async listPagesPaginated(maxPagesToFetch = 100): Promise<PageCrawlPage[]> {
+    if (!this.isConfigured) return [];
+    const results: PageCrawlPage[] = [];
+    const seenIds = new Set<string>();
+    let page = 1;
+    let lastPage = maxPagesToFetch;
+
+    while (page <= Math.min(lastPage, maxPagesToFetch)) {
+      const data = await this.request<unknown>(`/pages?page=${page}`);
+      const obj = data && typeof data === "object" && !Array.isArray(data)
+        ? (data as Record<string, unknown>)
+        : null;
+      const arr = Array.isArray(data)
+        ? data
+        : obj && Array.isArray(obj.data)
+          ? obj.data
+          : [];
+
+      if (arr.length === 0) break;
+
+      for (const raw of arr) {
+        const normalized = normalizeApiPage(raw as Record<string, unknown>);
+        if (normalized.id && !seenIds.has(normalized.id)) {
+          seenIds.add(normalized.id);
+          results.push(normalized);
+        }
+      }
+
+      if (obj && typeof obj.last_page === "number" && obj.last_page > 0) {
+        lastPage = obj.last_page;
+        if (page >= lastPage) break;
+      } else if (!obj || !obj.next_page_url) {
+        break;
+      }
+      page++;
+    }
+
+    return results;
   }
 
   async getPageHistory(pageId: string, take = 20): Promise<PageCrawlCheck[]> {
