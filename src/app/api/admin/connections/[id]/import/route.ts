@@ -4,6 +4,9 @@ import { getDb, schema } from "@/db";
 import { requireAdminApi } from "@/lib/api-auth";
 import { importPagesForConnection } from "@/scripts/import-pages";
 
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
 export async function POST(
   _req: NextRequest,
   context: { params: Promise<{ id: string }> }

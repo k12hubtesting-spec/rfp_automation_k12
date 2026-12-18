@@ -146,6 +146,22 @@ export async function importPagesForConnection(
             target: [schema.userSchools.userId, schema.userSchools.schoolId],
           });
       }
+
+      // Reconcile stale workspace_sync entries on this connection so removed/moved pages do not linger in My Schools
+      if (conn.ownerUserId && conn.ownerUserId > 0) {
+        await db.execute(sql`
+          DELETE FROM user_schools
+          WHERE user_id = ${conn.ownerUserId}
+            AND access_source = 'workspace_sync'
+            AND school_id IN (
+              SELECT id FROM schools WHERE connection_id = ${conn.id}
+            )
+            AND school_id NOT IN (${sql.join(
+              importedSchoolIds.map((id) => sql`${id}`),
+              sql`, `
+            )})
+        `);
+      }
     }
   }
 

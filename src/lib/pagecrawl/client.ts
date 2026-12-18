@@ -108,11 +108,8 @@ export class PageCrawlClient {
     if (!this.isConfigured) return [];
     const results: PageCrawlPage[] = [];
     const seenIds = new Set<string>();
-    let page = 1;
-    let lastPage = maxPagesToFetch;
 
-    while (page <= Math.min(lastPage, maxPagesToFetch)) {
-      const data = await this.request<unknown>(`/pages?page=${page}`);
+    const parsePagePayload = (data: unknown) => {
       const obj = data && typeof data === "object" && !Array.isArray(data)
         ? (data as Record<string, unknown>)
         : null;
@@ -121,9 +118,6 @@ export class PageCrawlClient {
         : obj && Array.isArray(obj.data)
           ? obj.data
           : [];
-
-      if (arr.length === 0) break;
-
       for (const raw of arr) {
         const normalized = normalizeApiPage(raw as Record<string, unknown>);
         if (normalized.id && !seenIds.has(normalized.id)) {
@@ -131,13 +125,38 @@ export class PageCrawlClient {
           results.push(normalized);
         }
       }
+      return { obj, count: arr.length };
+    };
 
-      if (obj && typeof obj.last_page === "number" && obj.last_page > 0) {
-        lastPage = obj.last_page;
-        if (page >= lastPage) break;
-      } else if (!obj || !obj.next_page_url) {
-        break;
+    const firstData = await this.request<unknown>("/pages?page=1");
+    const { obj: firstObj, count: firstCount } = parsePagePayload(firstData);
+    if (firstCount === 0) return results;
+
+    if (firstObj && typeof firstObj.last_page === "number" && firstObj.last_page > 1) {
+      const targetLast = Math.min(firstObj.last_page, maxPagesToFetch);
+      const CONCURRENCY = 4;
+      for (let p = 2; p <= targetLast; p += CONCURRENCY) {
+        const batchNums: number[] = [];
+        for (let k = p; k < p + CONCURRENCY && k <= targetLast; k++) {
+          batchNums.push(k);
+        }
+        const batchPayloads = await Promise.all(
+          batchNums.map((num) => this.request<unknown>(`/pages?page=${num}`))
+        );
+        for (const payload of batchPayloads) {
+          parsePagePayload(payload);
+        }
       }
+      return results;
+    }
+
+    let page = 2;
+    let hasMore = Boolean(firstObj && firstObj.next_page_url);
+    while (hasMore && page <= maxPagesToFetch) {
+      const data = await this.request<unknown>(`/pages?page=${page}`);
+      const { obj, count } = parsePagePayload(data);
+      if (count === 0) break;
+      hasMore = Boolean(obj && obj.next_page_url);
       page++;
     }
 

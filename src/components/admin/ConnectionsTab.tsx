@@ -215,20 +215,65 @@ export function ConnectionsTab({
 
   function syncMappedWorkspaces() {
     void runAction("sync_workspaces", async () => {
-      setMessage("");
-      const res = await fetch("/api/admin/workspaces/sync", { method: "POST" });
-      const json = await readApiJson(res);
-      if (!res.ok || json.ok === false) {
-        throw new Error(typeof json.error === "string" ? json.error : `HTTP ${res.status}`);
+      setMessage("Step 1/2: Registering & mapping PageCrawl workspaces...");
+      const syncRes = await fetch("/api/admin/workspaces/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ importPages: false }),
+      });
+      const syncJson = await readApiJson(syncRes);
+      if (!syncRes.ok || syncJson.ok === false) {
+        throw new Error(typeof syncJson.error === "string" ? syncJson.error : `HTTP ${syncRes.status}`);
       }
-      const synced = Array.isArray(json.synced)
-        ? (json.synced as Array<{ workspaceName: string; mappedAssigneeName: string; pagesReturned: number }>)
+      const synced = Array.isArray(syncJson.synced)
+        ? (syncJson.synced as Array<{
+            connectionId: number;
+            workspaceName: string;
+            mappedAssigneeName: string;
+          }>)
         : [];
-      const summary = synced
-        .map((s) => `${s.workspaceName} → ${s.mappedAssigneeName} (${s.pagesReturned} pages)`)
-        .join(", ");
-      setMessage(summary ? `Synced ${synced.length} workspace(s): ${summary}` : "Workspace sync finished.");
       reload();
+
+      const importResults: string[] = [];
+      const importFailures: string[] = [];
+      for (let i = 0; i < synced.length; i++) {
+        const item = synced[i]!;
+        setMessage(
+          `Step 2/2: Importing "${item.workspaceName}" (${i + 1}/${synced.length})...`
+        );
+        try {
+          const impRes = await fetch(`/api/admin/connections/${item.connectionId}/import`, {
+            method: "POST",
+          });
+          const impJson = await readApiJson(impRes);
+          if (!impRes.ok || impJson.ok === false) {
+            importFailures.push(
+              `${item.workspaceName}: ${String(impJson.error || `HTTP ${impRes.status}`)}`
+            );
+          } else {
+            const sum = (impJson.summary ?? {}) as { pagesReturned?: number };
+            importResults.push(
+              `${item.workspaceName} → ${item.mappedAssigneeName} (${sum.pagesReturned ?? 0} pages)`
+            );
+          }
+        } catch (err) {
+          importFailures.push(
+            `${item.workspaceName}: ${err instanceof Error ? err.message : "Failed"}`
+          );
+        }
+      }
+
+      reload();
+      if (importFailures.length > 0) {
+        setMessage(
+          `Workspaces synced (${importResults.length}/${synced.length} imported). Errors: ${importFailures.join("; ")}`,
+          true
+        );
+      } else if (importResults.length > 0) {
+        setMessage(`Synced ${synced.length} workspace(s): ${importResults.join(", ")}`);
+      } else {
+        setMessage("Workspace sync finished.");
+      }
     });
   }
 

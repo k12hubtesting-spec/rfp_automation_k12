@@ -91,20 +91,28 @@ export async function syncPageCrawlWorkspaces(options?: {
     }
   }
 
-  // Fallback backfill of normalized_url on any existing non-test schools missing it
+  // Batch backfill of normalized_url on existing schools missing it
   try {
     const missingNorm = await db
       .select({ id: schema.schools.id, pageUrl: schema.schools.pageUrl })
       .from(schema.schools)
       .where(sql`${schema.schools.normalizedUrl} = '' AND ${schema.schools.pageUrl} <> ''`);
-    for (const s of missingNorm) {
-      const norm = normalizeWebsiteUrl(s.pageUrl);
-      if (norm) {
-        await db
-          .update(schema.schools)
-          .set({ normalizedUrl: norm })
-          .where(eq(schema.schools.id, s.id));
-      }
+    const pairs = missingNorm
+      .map((s) => ({ id: s.id, norm: normalizeWebsiteUrl(s.pageUrl) }))
+      .filter((p) => p.norm);
+    const BATCH = 400;
+    for (let i = 0; i < pairs.length; i += BATCH) {
+      const chunk = pairs.slice(i, i + BATCH);
+      const valuesSql = sql.join(
+        chunk.map((p) => sql`(${p.id}::int, ${p.norm}::text)`),
+        sql`, `
+      );
+      await db.execute(sql`
+        UPDATE schools AS s
+        SET normalized_url = v.norm
+        FROM (VALUES ${valuesSql}) AS v(id, norm)
+        WHERE s.id = v.id
+      `);
     }
   } catch {
     // non-fatal
