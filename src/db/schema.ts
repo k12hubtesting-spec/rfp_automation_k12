@@ -789,3 +789,51 @@ export const urlRotationState = pgTable(
   },
   (table) => [uniqueIndex("url_rotation_state_norm_url_idx").on(table.normalizedUrl)]
 );
+
+export const dismissedRecords = pgTable(
+  "dismissed_records",
+  {
+    id: serial("id").primaryKey(),
+    refKind: text("ref_kind").notNull(), // rfp_change | check_ledger | processing_log
+    refId: integer("ref_id").notNull(),
+    dismissedByUserId: integer("dismissed_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    dismissedByEmail: text("dismissed_by_email").notNull().default(""),
+    sourceSection: text("source_section").notNull().default("new_rfps"), // new_rfps | manual_review | filtered_records
+    connectionId: integer("connection_id").references(() => pagecrawlConnections.id, {
+      onDelete: "set null",
+    }),
+    schoolId: integer("school_id").references(() => schools.id, { onDelete: "set null" }),
+    schoolName: text("school_name").notNull().default(""),
+    schoolUrl: text("school_url").notNull().default(""),
+    pagecrawlLink: text("pagecrawl_link").notNull().default(""),
+    sourceKey: text("source_key").notNull().default("pagecrawl"),
+    rfpTitle: text("rfp_title").notNull().default(""),
+    rfpId: text("rfp_id").notNull().default(""),
+    dueDate: text("due_date").notNull().default(""),
+    summary: text("summary").notNull().default(""),
+    diffLines: text("diff_lines").notNull().default(""),
+    previousChangeType: text("previous_change_type").notNull().default("other"),
+    previousNeedsReview: boolean("previous_needs_review").notNull().default(false),
+    previousReviewStatus: text("previous_review_status").notNull().default("new"),
+    previousIsImportant: boolean("previous_is_important").notNull().default(false),
+    status: text("status").notNull().default("pending"), // pending | restored | soft_deleted
+    dismissedAt: timestamp("dismissed_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolvedByUserId: integer("resolved_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex("dismissed_records_ref_idx").on(table.refKind, table.refId),
+    index("dismissed_records_user_status_idx").on(
+      table.dismissedByUserId,
+      table.status,
+      table.expiresAt
+    ),
+    index("dismissed_records_status_expires_idx").on(table.status, table.expiresAt),
+  ]
+);

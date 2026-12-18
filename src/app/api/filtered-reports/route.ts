@@ -15,6 +15,12 @@ import { stripBlockedFields } from "@/lib/accessPolicy";
 import { parseMarkdownDiffLines, parsePageCrawlWebhookPayload } from "@/lib/pagecrawl/parsePayload";
 import { deriveFilterReason, describeMatchedChangeLocation } from "@/lib/pipeline/filterReason";
 import { NormalizedDiff } from "@/lib/pagecrawl/types";
+import {
+  buildDiffPreviewLines,
+  detectDismissedRecordsTable,
+  recordDismissedItem,
+  resolveDismissedItemByRef,
+} from "@/lib/dismissed/service";
 
 const QUICK_SIGNAL_RE =
   /\b(rfp|rfq|rfqu|rfb|rfi|rfs|itb|ifb|itn|csp|noi|cmar|solicitation|addendum|bid\s*#|proposal|due\s*date|closing\s*date|form\s*470)\b/i;
@@ -599,6 +605,16 @@ async function executeFilteredReportsSql(
   }
 ) {
   const { allowedIds, windowStart, todayIst, categoryFilter, q, pageNum, limit, onQueryDone } = params;
+  const hasDismissedTable = await detectDismissedRecordsTable(db);
+  const rcNotDismissedSql = hasDismissedTable
+    ? sql`AND NOT EXISTS (SELECT 1 FROM dismissed_records dr WHERE dr.ref_kind = 'rfp_change' AND dr.ref_id = rc.id AND dr.status IN ('pending', 'soft_deleted'))`
+    : sql``;
+  const ledgerNotDismissedSql = hasDismissedTable
+    ? sql`AND NOT EXISTS (SELECT 1 FROM dismissed_records dr WHERE dr.ref_kind = 'check_ledger' AND dr.ref_id = la.id AND dr.status IN ('pending', 'soft_deleted'))`
+    : sql``;
+  const plNotDismissedSql = hasDismissedTable
+    ? sql`AND NOT EXISTS (SELECT 1 FROM dismissed_records dr WHERE dr.ref_kind = 'processing_log' AND dr.ref_id = pl.id AND dr.status IN ('pending', 'soft_deleted'))`
+    : sql``;
   const allowedInSql =
     allowedIds && allowedIds.length > 0
       ? sql`(${sql.join(allowedIds.map((id) => sql`${id}`), sql`, `)})`
@@ -668,6 +684,7 @@ async function executeFilteredReportsSql(
         )
         AND ${changeScopeSql}
         AND ${rcWindowSql}
+        ${rcNotDismissedSql}
     ),
     pl_latest AS (
       SELECT DISTINCT ON (pl.webhook_event_id)
@@ -717,6 +734,7 @@ async function executeFilteredReportsSql(
         AND lro.id IS NULL
         AND NOT (la.outcome = 'analysed' AND la.outcome_detail = 'rfp_changes_saved' AND jsonb_typeof(la.linked_change_ids) = 'array' AND jsonb_array_length(la.linked_change_ids) > 0)
         AND la.outcome <> 'pending'
+        ${ledgerNotDismissedSql}
     ),
     attempt_stats AS (
       SELECT
@@ -740,6 +758,7 @@ async function executeFilteredReportsSql(
         AND ${schoolScopeSql}
         AND ${plWindowSql}
         AND la.webhook_event_id IS NULL
+        ${plNotDismissedSql}
     ),
     dup_pairs_visible AS (
       SELECT
@@ -2424,6 +2443,8 @@ export async function POST(req: NextRequest) {
       .select({
         rc: schema.rfpChanges,
         schoolName: schema.schools.name,
+        schoolUrl: schema.schools.pageUrl,
+        pagecrawlLink: schema.schools.pagecrawlLink,
       })
       .from(schema.rfpChanges)
       .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
@@ -2448,6 +2469,16 @@ export async function POST(req: NextRequest) {
           updatedAt: new Date(),
         })
         .where(eq(schema.rfpChanges.id, id));
+
+      await resolveDismissedItemByRef(
+        {
+          refKind: "rfp_change",
+          refId: id,
+          status: "restored",
+          resolvedByUserId: authCheck.user.userId,
+        },
+        db
+      ).catch(() => {});
 
       await recordLabelledExample({
         source: "filtered_report_feedback",
@@ -2488,6 +2519,32 @@ export async function POST(req: NextRequest) {
       const { withdrawAssignmentForChange } = await import("@/lib/sheets/assign");
       await withdrawAssignmentForChange(id, "Marked Not New RFP from Filtered Reports").catch(() => {});
 
+      await recordDismissedItem(
+        {
+          refKind: "rfp_change",
+          refId: id,
+          dismissedByUserId: authCheck.user.userId,
+          dismissedByEmail: authCheck.user.email,
+          sourceSection: "filtered_records",
+          connectionId: row.rc.connectionId ?? null,
+          schoolId: row.rc.schoolId ?? null,
+          schoolName,
+          schoolUrl: row.schoolUrl ?? "",
+          pagecrawlLink: row.pagecrawlLink ?? "",
+          sourceKey: row.rc.sourceKey || "pagecrawl",
+          rfpTitle: row.rc.rfpTitle || "",
+          rfpId: row.rc.rfpId || "",
+          dueDate: row.rc.dueDate || "",
+          summary: row.rc.summary || "",
+          diffLines: buildDiffPreviewLines(row.rc.rawDiff, row.rc.oldValue, row.rc.newValue),
+          previousChangeType: row.rc.changeType,
+          previousNeedsReview: row.rc.needsReview,
+          previousReviewStatus: row.rc.reviewStatus || "new",
+          previousIsImportant: Boolean(row.rc.isImportant),
+        },
+        db
+      ).catch(() => {});
+
       await recordLabelledExample({
         source: "filtered_report_feedback",
         schoolName,
@@ -2499,7 +2556,7 @@ export async function POST(req: NextRequest) {
         dueDate: row.rc.dueDate,
       });
 
-      return NextResponse.json({ ok: true, action, changeId: id });
+      return NextResponse.json({ ok: true, action, changeId: id, movedToDismissed: true });
     }
 
     // restore fallback
@@ -2513,6 +2570,16 @@ export async function POST(req: NextRequest) {
         updatedAt: new Date(),
       })
       .where(eq(schema.rfpChanges.id, id));
+
+    await resolveDismissedItemByRef(
+      {
+        refKind: "rfp_change",
+        refId: id,
+        status: "restored",
+        resolvedByUserId: authCheck.user.userId,
+      },
+      db
+    ).catch(() => {});
 
     await recordLabelledExample({
       source: "restored_hidden",
@@ -2533,6 +2600,8 @@ export async function POST(req: NextRequest) {
     .select({
       cl: schema.checkLedger,
       schoolName: schema.schools.name,
+      schoolUrl: schema.schools.pageUrl,
+      pagecrawlLink: schema.schools.pagecrawlLink,
       parsedBody: schema.webhookEvents.parsedBody,
       receivedAt: schema.webhookEvents.receivedAt,
     })
@@ -2571,6 +2640,28 @@ export async function POST(req: NextRequest) {
       })
       .where(eq(schema.checkLedger.id, ledgerRow.cl.id));
 
+    await recordDismissedItem(
+      {
+        refKind: "check_ledger",
+        refId: ledgerRow.cl.id,
+        dismissedByUserId: authCheck.user.userId,
+        dismissedByEmail: authCheck.user.email,
+        sourceSection: "filtered_records",
+        connectionId: ledgerRow.cl.connectionId ?? null,
+        schoolId: ledgerRow.cl.schoolId ?? null,
+        schoolName,
+        schoolUrl: ledgerRow.schoolUrl || diff.page_url || "",
+        pagecrawlLink: ledgerRow.pagecrawlLink || diff.pagecrawl_link || "",
+        sourceKey: "pagecrawl",
+        rfpTitle: diff.added_lines[0] || diff.edited_lines[0]?.new || schoolName,
+        summary: ledgerRow.cl.outcomeDetail || ledgerRow.cl.outcome,
+        diffLines: buildDiffPreviewLines(diff),
+        previousChangeType: "not_relevant",
+        previousNeedsReview: false,
+      },
+      db
+    ).catch(() => {});
+
     await recordLabelledExample({
       source: "filtered_report_feedback",
       schoolName,
@@ -2579,7 +2670,7 @@ export async function POST(req: NextRequest) {
       changeType: "not_relevant",
     });
 
-    return NextResponse.json({ ok: true, action, ledgerId: ledgerRow.cl.id });
+    return NextResponse.json({ ok: true, action, ledgerId: ledgerRow.cl.id, movedToDismissed: true });
   }
 
   // Derive best title/ID/due date from diff
@@ -2679,6 +2770,16 @@ export async function POST(req: NextRequest) {
         updatedAt: new Date(),
       })
       .where(eq(schema.checkLedger.id, ledgerRow.cl.id));
+
+    await resolveDismissedItemByRef(
+      {
+        refKind: "check_ledger",
+        refId: ledgerRow.cl.id,
+        status: "restored",
+        resolvedByUserId: authCheck.user.userId,
+      },
+      db
+    ).catch(() => {});
 
     await recordLabelledExample({
       source: isDirectNewRfp ? "filtered_report_feedback" : "restored_hidden",

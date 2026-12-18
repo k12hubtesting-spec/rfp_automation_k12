@@ -15,6 +15,12 @@ import { NormalizedDiff } from "@/lib/pagecrawl/types";
 import { trimRfpDetailsText, trimRawDiffContext } from "@/lib/pagecrawl/trimDiffContext";
 import { deriveFilterReason, describeMatchedChangeLocation } from "@/lib/pipeline/filterReason";
 import { lookupAssigneeNameForChange, lookupUserAssigneeName } from "@/lib/sheets/resolveAssignee";
+import {
+  buildDiffPreviewLines,
+  detectDismissedRecordsTable,
+  recordDismissedItem,
+  resolveDismissedItemByRef,
+} from "@/lib/dismissed/service";
 
 const patchSchema = z.object({
   reviewStatus: z.enum(["new", "reviewed", "flagged"]).optional(),
@@ -392,6 +398,73 @@ export async function PATCH(
     }
   } catch (err) {
     console.warn("[assign] Non-blocking assignment update error:", err);
+  }
+
+  try {
+    if (await detectDismissedRecordsTable(db)) {
+      if (parsed.data.changeType === "not_relevant") {
+        let schoolNameResolved = updated.agencyName || "Direct Source";
+        let schoolUrl = "";
+        let pagecrawlLink = "";
+        if (updated.schoolId) {
+          const [sc] = await db
+            .select({
+              name: schema.schools.name,
+              pageUrl: schema.schools.pageUrl,
+              pagecrawlLink: schema.schools.pagecrawlLink,
+            })
+            .from(schema.schools)
+            .where(eq(schema.schools.id, updated.schoolId))
+            .limit(1)
+            .catch(() => []);
+          if (sc) {
+            schoolNameResolved = sc.name || schoolNameResolved;
+            schoolUrl = sc.pageUrl || "";
+            pagecrawlLink = sc.pagecrawlLink || "";
+          }
+        }
+        await recordDismissedItem(
+          {
+            refKind: "rfp_change",
+            refId: updated.id,
+            dismissedByUserId: authCheck.user.userId,
+            dismissedByEmail: authCheck.user.email,
+            sourceSection: existing.needsReview ? "manual_review" : "new_rfps",
+            connectionId: updated.connectionId ?? null,
+            schoolId: updated.schoolId ?? null,
+            schoolName: schoolNameResolved,
+            schoolUrl,
+            pagecrawlLink,
+            sourceKey: updated.sourceKey || "pagecrawl",
+            rfpTitle: updated.rfpTitle || "",
+            rfpId: updated.rfpId || "",
+            dueDate: updated.dueDate || "",
+            summary: updated.summary || "",
+            diffLines: buildDiffPreviewLines(updated.rawDiff, updated.oldValue, updated.newValue),
+            previousChangeType: existing.changeType,
+            previousNeedsReview: existing.needsReview,
+            previousReviewStatus: updated.reviewStatus || "new",
+            previousIsImportant: Boolean(updated.isImportant),
+          },
+          db
+        );
+      } else if (
+        parsed.data.changeType === "new_rfp" ||
+        (existing.changeType === "not_relevant" && parsed.data.changeType !== undefined)
+      ) {
+        await resolveDismissedItemByRef(
+          {
+            refKind: "rfp_change",
+            refId: updated.id,
+            status: "restored",
+            resolvedByUserId: authCheck.user.userId,
+          },
+          db
+        );
+      }
+    }
+  } catch (err) {
+    console.warn("[dismissed] Non-blocking dismissed_records sync error:", err);
   }
 
   return NextResponse.json({

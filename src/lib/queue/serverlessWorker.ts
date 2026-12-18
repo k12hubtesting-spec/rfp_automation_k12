@@ -18,6 +18,7 @@ import { runPollSync } from "@/lib/reconciliation/reconcile";
 import { flushPendingAssignmentsToSheet } from "@/lib/sheets/assign";
 import { runSheetSync } from "@/lib/sheets/sync";
 import { runSourceSync } from "@/lib/sources/ingest";
+import { softDeleteExpiredDismissedRecords } from "@/lib/dismissed/service";
 
 const DRAIN_LOCK_KEY = 918273648;
 const MAX_DRAIN_HOPS = 60;
@@ -633,6 +634,9 @@ export async function runServerlessWorkerSweep(options: {
         syncErrors.push(`sheetSync: ${err instanceof Error ? err.message : String(err)}`);
       }),
       syncActiveDirectSources(syncErrors),
+      softDeleteExpiredDismissedRecords().catch((err) => {
+        syncErrors.push(`dismissedExpiry: ${err instanceof Error ? err.message : String(err)}`);
+      }),
     ]);
   }
 

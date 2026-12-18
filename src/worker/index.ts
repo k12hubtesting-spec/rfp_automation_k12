@@ -22,6 +22,7 @@ import { runDailyReconciliation, runCatchupSync, runPollSync } from "@/lib/recon
 import { runWebhookWatchdog } from "@/lib/pagecrawl/webhookWatchdog";
 import { runSourceSync } from "@/lib/sources/ingest";
 import { pollAllActiveEmailSources } from "@/lib/email/imapPoller";
+import { softDeleteExpiredDismissedRecords } from "@/lib/dismissed/service";
 import { getDb, getPool, schema } from "@/db";
 import { eq } from "drizzle-orm";
 import { acquireWorkerSingletonLock } from "./singleton";
@@ -224,7 +225,13 @@ async function startWorker() {
 
   await boss.work(QUEUE_NAMES.DAILY_RECONCILIATION, async () => {
     console.log("[worker] Running scheduled daily reconciliation...");
-    const res = await runDailyReconciliation();
+    const [res, expiredCount] = await Promise.all([
+      runDailyReconciliation(),
+      softDeleteExpiredDismissedRecords().catch(() => 0),
+    ]);
+    if (expiredCount > 0) {
+      console.log(`[worker] Soft-deleted ${expiredCount} expired dismissed record(s) (>7 days).`);
+    }
     console.log("[worker] Reconciliation result:", res);
   });
 

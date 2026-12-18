@@ -17,6 +17,11 @@ import { NormalizedDiff } from "@/lib/pagecrawl/types";
 import { hasRfpSignals } from "@/lib/pipeline/classifier";
 import { deriveFilterReason } from "@/lib/pipeline/filterReason";
 import { recordLabelledExample } from "@/lib/dataset/labelledDataset";
+import {
+  buildDiffPreviewLines,
+  recordDismissedItem,
+  resolveDismissedItemByRef,
+} from "@/lib/dismissed/service";
 
 export async function GET(req: NextRequest) {
   const authCheck = await requireMemberOrAdminApi(req);
@@ -614,6 +619,30 @@ export async function POST(req: NextRequest) {
         })
         .where(eq(schema.rfpChanges.id, id));
 
+      await recordDismissedItem(
+        {
+          refKind: "rfp_change",
+          refId: id,
+          dismissedByUserId: authCheck.user.userId,
+          dismissedByEmail: authCheck.user.email,
+          sourceSection: "filtered_records",
+          connectionId: row.rc.connectionId ?? null,
+          schoolId: row.rc.schoolId ?? null,
+          schoolName,
+          sourceKey: row.rc.sourceKey || "pagecrawl",
+          rfpTitle: row.rc.rfpTitle || "",
+          rfpId: row.rc.rfpId || "",
+          dueDate: row.rc.dueDate || "",
+          summary: row.rc.summary || "",
+          diffLines: buildDiffPreviewLines(row.rc.rawDiff, row.rc.oldValue, row.rc.newValue),
+          previousChangeType: row.rc.changeType,
+          previousNeedsReview: row.rc.needsReview,
+          previousReviewStatus: row.rc.reviewStatus || "new",
+          previousIsImportant: Boolean(row.rc.isImportant),
+        },
+        db
+      ).catch(() => {});
+
       const { withdrawAssignmentForChange } = await import("@/lib/sheets/assign");
       await withdrawAssignmentForChange(id, "Marked Not New RFP from Hidden Items").catch(() => {});
 
@@ -636,6 +665,8 @@ export async function POST(req: NextRequest) {
       .select({
         pl: schema.processingLog,
         schoolName: schema.schools.name,
+        schoolUrl: schema.schools.pageUrl,
+        pagecrawlLink: schema.schools.pagecrawlLink,
         schoolPageId: schema.schools.pagecrawlPageId,
         connectionId: schema.schools.connectionId,
         parsedBody: schema.webhookEvents.parsedBody,
@@ -701,9 +732,30 @@ export async function POST(req: NextRequest) {
           isRfpChange: false,
           changeType: "not_relevant",
         }),
+        recordDismissedItem(
+          {
+            refKind: "processing_log",
+            refId: id,
+            dismissedByUserId: authCheck.user.userId,
+            dismissedByEmail: authCheck.user.email,
+            sourceSection: "filtered_records",
+            connectionId: log.connectionId ?? null,
+            schoolId: log.pl.schoolId ?? null,
+            schoolName,
+            schoolUrl: log.schoolUrl || diff.page_url || "",
+            pagecrawlLink: log.pagecrawlLink || diff.pagecrawl_link || "",
+            sourceKey: "pagecrawl",
+            rfpTitle: diff.added_lines[0] || diff.edited_lines[0]?.new || schoolName,
+            summary: log.pl.details || log.pl.outcome,
+            diffLines: buildDiffPreviewLines(diff),
+            previousChangeType: "not_relevant",
+            previousNeedsReview: false,
+          },
+          db
+        ).catch(() => {}),
       ]);
 
-      return NextResponse.json({ ok: true, action, logId: id });
+      return NextResponse.json({ ok: true, action, logId: id, movedToDismissed: true });
     }
 
     // mark_new_rfp on processing_log -> promote to rfp_changes + assign to clicking user
@@ -798,6 +850,15 @@ export async function POST(req: NextRequest) {
     });
 
     if (targetChangeId) {
+      await resolveDismissedItemByRef(
+        {
+          refKind: "processing_log",
+          refId: id,
+          status: "restored",
+          resolvedByUserId: authCheck.user.userId,
+        },
+        db
+      ).catch(() => {});
       const { triggerAssignmentForChangesDetailed } = await import("@/lib/sheets/assignTrigger");
       const assignmentInfo = await triggerAssignmentForChangesDetailed([targetChangeId], {
         respectStartFrom: false,

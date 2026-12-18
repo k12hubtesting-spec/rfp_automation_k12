@@ -10,6 +10,12 @@ import {
 } from "@/lib/api-auth";
 import { isActionBlocked } from "@/lib/accessPolicy";
 import { NormalizedDiff } from "@/lib/pagecrawl/types";
+import {
+  buildDiffPreviewLines,
+  detectDismissedRecordsTable,
+  recordDismissedItem,
+  resolveDismissedItemByRef,
+} from "@/lib/dismissed/service";
 
 const bulkSchema = z.object({
   ids: z.array(z.number().int().positive()).max(200).optional(),
@@ -182,6 +188,7 @@ export async function POST(req: NextRequest) {
       import("@/lib/sheets/assign"),
       import("@/lib/dataset/labelledDataset"),
     ]);
+    const hasDismissedTable = await detectDismissedRecordsTable(db);
     const updatedIds: number[] = [];
     for (const row of rows) {
       const nextRawDiff = {
@@ -205,6 +212,27 @@ export async function POST(req: NextRequest) {
         })
         .where(inArray(schema.rfpChanges.id, [row.id]));
       await withdrawAssignmentForChange(row.id, "Dismissed as not an RFP").catch(() => {});
+      if (hasDismissedTable) {
+        await recordDismissedItem(
+          {
+            refKind: "rfp_change",
+            refId: row.id,
+            dismissedByUserId: authCheck.user.userId,
+            dismissedByEmail: authCheck.user.email,
+            sourceSection: row.needsReview ? "manual_review" : "new_rfps",
+            schoolName: row.agencyName || "Direct Source",
+            rfpTitle: row.rfpTitle || "",
+            rfpId: row.rfpId || "",
+            dueDate: row.dueDate || "",
+            diffLines: buildDiffPreviewLines(row.rawDiff),
+            previousChangeType: row.changeType,
+            previousNeedsReview: row.needsReview,
+            previousReviewStatus: row.reviewStatus,
+            previousIsImportant: row.isImportant,
+          },
+          db
+        ).catch(() => {});
+      }
       await recordLabelledExample({
         source: "admin_correction",
         schoolName: row.agencyName ?? "",
@@ -301,6 +329,20 @@ export async function POST(req: NextRequest) {
         assignableIds.push(row.id);
       } else if (nextNeedsReview) {
         manualReviewRestoreIds.push(row.id);
+      }
+    }
+
+    if (restoredIds.length > 0 && (await detectDismissedRecordsTable(db))) {
+      for (const rid of restoredIds) {
+        await resolveDismissedItemByRef(
+          {
+            refKind: "rfp_change",
+            refId: rid,
+            status: "restored",
+            resolvedByUserId: authCheck.user.userId,
+          },
+          db
+        ).catch(() => {});
       }
     }
 

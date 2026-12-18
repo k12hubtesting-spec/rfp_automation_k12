@@ -301,7 +301,7 @@ export function ChangeDetailView({
           toast.success("Confirmed as New RFP and saved for AI learning.");
         }
       } else {
-        toast.info("Moved to Filtered-Out Records — AI updated for future checks.");
+        toast.info("Moved to Dismissed Records (7-day review) — AI updated for future checks.");
       }
       onUpdated?.();
       onClose?.();

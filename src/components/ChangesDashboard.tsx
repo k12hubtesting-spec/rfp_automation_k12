@@ -311,7 +311,7 @@ export function ChangesDashboard({
       const count = (data.ids ?? selectedChangeIds).length;
       setLastDismissedIds(data.ids ?? selectedChangeIds);
       setSelectedChangeIds([]);
-      toast.info(`Dismissed ${count} item(s) as not relevant.`);
+      toast.info(`Moved ${count} item(s) to Dismissed Records (auto-deletes in 7 days).`);
       loadChanges();
       loadStats();
     } catch (err) {

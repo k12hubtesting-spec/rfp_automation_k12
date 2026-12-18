@@ -11,6 +11,7 @@ import {
   ClipboardCheck,
   Globe,
   FilterX,
+  ArchiveRestore,
   FileWarning,
   Settings,
   LogOut,
@@ -54,6 +55,13 @@ const NAV_ITEMS: readonly NavItem[] = [
     label: "Filtered-Out Records",
     section: "operations",
     icon: FilterX,
+    adminOnly: false,
+  },
+  {
+    href: "/dismissed-records",
+    label: "Dismissed Records",
+    section: "operations",
+    icon: ArchiveRestore,
     adminOnly: false,
   },
   {

@@ -11,7 +11,6 @@ import {
   CheckCircle2,
   XCircle,
   PanelRightOpen,
-  RotateCcw,
   GitMerge,
 } from "lucide-react";
 import { formatIstDate } from "@/lib/formatDate";
@@ -140,9 +139,6 @@ export function FilteredReportsClient() {
   const [drawerInitialDetail, setDrawerInitialDetail] = useState<ChangeDetail | null>(null);
   const [drawerOpening, setDrawerOpening] = useState(false);
 
-  const [undoableDismissCount, setUndoableDismissCount] = useState(0);
-  const [bulkRestoreBusy, setBulkRestoreBusy] = useState(false);
-
   const toast = useToast();
 
   const reportsAbortRef = useRef<AbortController | null>(null);
@@ -173,7 +169,6 @@ export function FilteredReportsClient() {
         .then((data) => {
           setItems(data.items ?? []);
           setSummary(data.summary ?? null);
-          setUndoableDismissCount(Number(data.undoableDismissCount ?? 0));
           setTotal(data.total ?? 0);
           setTotalPages(data.totalPages ?? 1);
         })
@@ -236,43 +231,6 @@ export function FilteredReportsClient() {
     }
   }
 
-  async function handleBulkChangeRestore(
-    ids: number[],
-    action: "restore" | "restore_undo_snapshots" | "promote_new_rfp"
-  ) {
-    setBulkRestoreBusy(true);
-    try {
-      const res = await fetch("/api/changes/bulk-review", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...(ids.length > 0 ? { ids } : {}),
-          action,
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        error?: unknown;
-        updatedCount?: number;
-      };
-      if (!res.ok) {
-        throw new Error(
-          typeof data.error === "string" ? data.error : `Bulk restore failed (HTTP ${res.status})`
-        );
-      }
-      const count = Number(data.updatedCount ?? 0);
-      if (action === "promote_new_rfp") {
-        toast.success(`Promoted ${count} item(s) to Confirmed New RFP.`);
-      } else {
-        toast.success(`Restored ${count} item(s) back to their previous state.`);
-      }
-      loadReports({ silent: true });
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Bulk restore failed");
-    } finally {
-      setBulkRestoreBusy(false);
-    }
-  }
-
   async function handleDecision(
     item: FilteredReportItem,
     action: "mark_new_rfp" | "mark_not_new_rfp"
@@ -313,7 +271,7 @@ export function FilteredReportsClient() {
           toast.success("Moved to New RFPs and saved for AI learning.");
         }
       } else {
-        toast.info("Confirmed Not New RFP — AI updated to remember similar diffs.");
+        toast.info("Moved to Dismissed Records — AI updated and kept for 7-day review.");
       }
 
       loadReports({ silent: true });
@@ -387,29 +345,6 @@ export function FilteredReportsClient() {
           </>
         }
       />
-
-      {undoableDismissCount > 0 && (
-        <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-950 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <RotateCcw className="w-4 h-4 text-sky-700 shrink-0" />
-            <span>
-              <strong>{undoableDismissCount} recently dismissed item(s)</strong> have saved undo
-              snapshots and can be restored back to New RFPs in one click.
-            </span>
-          </div>
-          <button
-            type="button"
-            disabled={bulkRestoreBusy}
-            onClick={() => void handleBulkChangeRestore([], "restore_undo_snapshots")}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-semibold cursor-pointer shadow-xs"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            {bulkRestoreBusy
-              ? "Restoring..."
-              : `Restore All ${undoableDismissCount} Dismissed Item(s)`}
-          </button>
-        </div>
-      )}
 
       {
         summary ? (
