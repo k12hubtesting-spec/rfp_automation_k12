@@ -73,8 +73,8 @@ async function reactivateAndAssignRestoredChanges(
       }
       alreadyHandledIds.add(row.rfpChangeId);
     } else if (row.status !== "reassigned") {
-      if (isSheetPromo && row.status === "web_only") {
-        // Needs promotion from web_only -> pending_write via triggerAssignmentForChangesDetailed
+      if (isSheetPromo && (row.status === "web_only" || row.status === "failed")) {
+        // Needs promotion from web_only or failed retry -> pending_write via triggerAssignmentForChangesDetailed
         continue;
       }
       alreadyHandledIds.add(row.rfpChangeId);
@@ -265,6 +265,7 @@ export async function POST(req: NextRequest) {
     const rows = await db
       .select({
         id: schema.rfpChanges.id,
+        rfpRowId: schema.rfpChanges.rfpRowId,
         rawDiff: schema.rfpChanges.rawDiff,
         summary: schema.rfpChanges.summary,
       })
@@ -320,6 +321,20 @@ export async function POST(req: NextRequest) {
           updatedAt: new Date(),
         })
         .where(eq(schema.rfpChanges.id, row.id));
+
+      if (parsed.data.action === "promote_new_rfp" && row.rfpRowId && schema.rfps) {
+        await Promise.resolve(
+          db
+            .update(schema.rfps)
+            .set({ status: "open", lastSeenAt: new Date() })
+            .where(
+              and(
+                eq(schema.rfps.id, row.rfpRowId),
+                inArray(schema.rfps.status, ["closed", "awarded", "cancelled", "canceled"])
+              )
+            )
+        ).catch(() => {});
+      }
 
       restoredIds.push(row.id);
       if (

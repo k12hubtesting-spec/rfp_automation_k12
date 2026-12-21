@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { parseDueDateToIso } from "@/lib/dateUtils";
 import { recordLabelledExample } from "@/lib/dataset/labelledDataset";
@@ -92,6 +92,15 @@ export async function promoteDismissedRefToNewRfp(params: {
       })
       .where(eq(schema.rfpChanges.id, refId));
 
+    if (row.rc.rfpRowId && schema.rfps) {
+      await Promise.resolve(
+        db
+          .update(schema.rfps)
+          .set({ status: "open", lastSeenAt: new Date() })
+          .where(eq(schema.rfps.id, row.rc.rfpRowId))
+      ).catch(() => {});
+    }
+
     targetChangeId = refId;
   } else if (refKind === "check_ledger") {
     const [ledgerRow] = await db
@@ -151,7 +160,7 @@ export async function promoteDismissedRefToNewRfp(params: {
     targetChangeId = existingLinked[0] ?? null;
 
     if (targetChangeId) {
-      await db
+      const [updatedChange] = await db
         .update(schema.rfpChanges)
         .set({
           changeType: "new_rfp",
@@ -163,7 +172,22 @@ export async function promoteDismissedRefToNewRfp(params: {
           summary: "Confirmed as New RFP from Dismissed Records.",
           updatedAt: new Date(),
         })
-        .where(eq(schema.rfpChanges.id, targetChangeId));
+        .where(eq(schema.rfpChanges.id, targetChangeId))
+        .returning({ rfpRowId: schema.rfpChanges.rfpRowId });
+
+      if (updatedChange?.rfpRowId && schema.rfps) {
+        await Promise.resolve(
+          db
+            .update(schema.rfps)
+            .set({ status: "open", lastSeenAt: new Date() })
+            .where(
+              and(
+                eq(schema.rfps.id, updatedChange.rfpRowId),
+                inArray(schema.rfps.status, ["closed", "awarded", "cancelled", "canceled"])
+              )
+            )
+        ).catch(() => {});
+      }
     } else {
       const changeKey = `restored:ledger:${ledgerRow.cl.id}`;
       const [existingByKey] = await db
@@ -293,7 +317,7 @@ export async function promoteDismissedRefToNewRfp(params: {
 
     targetChangeId = existingChange?.id ?? null;
     if (targetChangeId) {
-      await db
+      const [updatedChange] = await db
         .update(schema.rfpChanges)
         .set({
           changeType: "new_rfp",
@@ -305,7 +329,22 @@ export async function promoteDismissedRefToNewRfp(params: {
           summary: "Confirmed as New RFP from Dismissed Records.",
           updatedAt: new Date(),
         })
-        .where(eq(schema.rfpChanges.id, targetChangeId));
+        .where(eq(schema.rfpChanges.id, targetChangeId))
+        .returning({ rfpRowId: schema.rfpChanges.rfpRowId });
+
+      if (updatedChange?.rfpRowId && schema.rfps) {
+        await Promise.resolve(
+          db
+            .update(schema.rfps)
+            .set({ status: "open", lastSeenAt: new Date() })
+            .where(
+              and(
+                eq(schema.rfps.id, updatedChange.rfpRowId),
+                inArray(schema.rfps.status, ["closed", "awarded", "cancelled", "canceled"])
+              )
+            )
+        ).catch(() => {});
+      }
     } else {
       const [inserted] = await db
         .insert(schema.rfpChanges)

@@ -2625,6 +2625,34 @@ export async function POST(req: NextRequest) {
         })
         .where(eq(schema.rfpChanges.id, id));
 
+      if (row.rc.rfpRowId && schema.rfps) {
+        await Promise.resolve(
+          db
+            .update(schema.rfps)
+            .set({ status: "open", lastSeenAt: new Date() })
+            .where(
+              and(
+                eq(schema.rfps.id, row.rc.rfpRowId),
+                inArray(schema.rfps.status, ["closed", "awarded", "cancelled", "canceled"])
+              )
+            )
+        ).catch(() => {});
+      }
+
+      if (schema.checkLedger) {
+        await Promise.resolve(
+          db
+            .update(schema.checkLedger)
+            .set({ outcome: "analysed", outcomeDetail: "rfp_changes_saved", updatedAt: new Date() })
+            .where(
+              and(
+                sql`${schema.checkLedger.linkedChangeIds} @> ${JSON.stringify([id])}::jsonb`,
+                inArray(schema.checkLedger.outcomeDetail, ["needs_review", "not_relevant"])
+              )
+            )
+        ).catch(() => {});
+      }
+
       await resolveDismissedItemByRef(
         {
           refKind: "rfp_change",
@@ -2875,24 +2903,49 @@ export async function POST(req: NextRequest) {
   const existingLinked = Array.isArray(ledgerRow.cl.linkedChangeIds) ? ledgerRow.cl.linkedChangeIds : [];
   let targetChangeId: number | null = existingLinked[0] ?? null;
 
+  const changeKey = `restored:ledger:${ledgerRow.cl.id}`;
+  if (!targetChangeId) {
+    const [existingByKey] = await db
+      .select({ id: schema.rfpChanges.id })
+      .from(schema.rfpChanges)
+      .where(eq(schema.rfpChanges.changeKey, changeKey))
+      .limit(1);
+    targetChangeId = existingByKey?.id ?? null;
+  }
+
   if (targetChangeId) {
-    await db
-      .update(schema.rfpChanges)
-      .set({
-        changeType: isDirectNewRfp ? "new_rfp" : "other",
-        needsReview: !isDirectNewRfp,
-        reviewStatus: isDirectNewRfp ? "reviewed" : "new",
-        isImportant: isDirectNewRfp,
-        adminCorrected: true,
-        needsReclassify: false,
-        summary: isDirectNewRfp
-          ? "Confirmed as New RFP from Filtered Reports."
-          : "Restored from Filtered Reports for human review.",
-        updatedAt: new Date(),
-      })
-      .where(eq(schema.rfpChanges.id, targetChangeId));
+    const [updatedRc] = await Promise.resolve(
+      db
+        .update(schema.rfpChanges)
+        .set({
+          changeType: isDirectNewRfp ? "new_rfp" : "other",
+          needsReview: !isDirectNewRfp,
+          reviewStatus: isDirectNewRfp ? "reviewed" : "new",
+          isImportant: isDirectNewRfp,
+          adminCorrected: true,
+          needsReclassify: false,
+          summary: isDirectNewRfp
+            ? "Confirmed as New RFP from Filtered Reports."
+            : "Restored from Filtered Reports for human review.",
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.rfpChanges.id, targetChangeId))
+        .returning({ rfpRowId: schema.rfpChanges.rfpRowId })
+    ).catch(() => []);
+    if (isDirectNewRfp && updatedRc?.rfpRowId && schema.rfps) {
+      await Promise.resolve(
+        db
+          .update(schema.rfps)
+          .set({ status: "open", lastSeenAt: new Date() })
+          .where(
+            and(
+              eq(schema.rfps.id, updatedRc.rfpRowId),
+              inArray(schema.rfps.status, ["closed", "awarded", "cancelled", "canceled"])
+            )
+          )
+      ).catch(() => {});
+    }
   } else {
-    const changeKey = `restored:ledger:${ledgerRow.cl.id}`;
     const [inserted] = await db
       .insert(schema.rfpChanges)
       .values({

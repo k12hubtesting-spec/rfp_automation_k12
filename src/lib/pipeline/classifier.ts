@@ -219,17 +219,7 @@ export function extractStructuredListingIfCertain(
     const rfpId = numMatch ? numMatch[0].trim() : "";
     const dueDate = dateMatch[0].trim();
     if (rfpId && (rfpId.includes(dueDate) || dueDate.includes(rfpId))) return null;
-    const title = block
-      .replace(rfpId, "")
-      .replace(dueDate, "")
-      .replace(/\(opens in new window\)/gi, "")
-      .replace(/\b(?:due|closing|opening)\s*:?\s*$/i, "")
-      .replace(/\b\d{1,2}:\d{2}\s*(?:a\.?m\.?|p\.?m\.?)\b/gi, "")
-      .replace(/\|/g, " ")
-      .replace(/\s+/g, " ")
-      .replace(/[\s\-–:]+$/, "")
-      .trim()
-      .slice(0, 180);
+    const title = extractTitleFromDiffBlock(block, rfpId);
 
     if (title.length < 6 || isJunkTitle(title)) return null;
 
@@ -261,7 +251,7 @@ export function extractStructuredListingIfCertain(
 const RFP_SIGNAL_REGEX =
   /\b(rfp|rfq|rfqu|rfb|rfi|rfs|itb|ifb|itn|csp|noi|eus|rfpq|cmar|construction\s+manager\s+at[-\s]?risk|bid|bids|proposal|proposals|solicitation|addendum|addenda|procurement|tender|quotation|qualifications?|bid\s+opportunity|request\s+for|invitation\s+to|invitation\s+for\s+bid|notice\s+of\s+intent|e-rate|form\s*470|sigma\s*vss|due\s*date|closing\s*date|opening\s*date|pre-bid|awarded)\b/i;
 export const RFP_NUMBER_SIGNAL_REGEX =
-  /\b((?:RFP|RFQ|RFQU|RFB|RFI|RFS|ITB|IFB|ITN|CSP|NOI|BID|CC|EUS)(?:\/[A-Z]+)?(?:\s*#?\s*|[-–])[A-Z0-9.]{1,8}(?:[-–.][A-Z0-9.]{2,10})+)\b|\b(20\d{2}-(?:ITN|ITB|IFB|RFB|RFQ|RFQU|RFI|RFS|RFP|CSP|NOI)[A-Z0-9-]*|vss\s*id[:\s]*\d+|\d{9,12})\b|#\d{4}-\d{2,4}(?:-\d{2,4})?\b/i;
+  /\b((?:RFP|RFQ|RFQU|RFB|RFI|RFS|ITB|IFB|ITN|CSP|NOI|BID|CC|EUS)(?:\/[A-Z]+)?(?:\s*#?:?\s*|[-–])[A-Z0-9.]{1,8}(?:[-–.][A-Z0-9.]{2,10})+)\b|\b(20\d{2}-(?:ITN|ITB|IFB|RFB|RFQ|RFQU|RFI|RFS|RFP|CSP|NOI)[A-Z0-9-]*|vss\s*id[:\s]*\d+|\d{9,12})\b|#\d{4}-\d{2,4}(?:-\d{2,4})?\b/i;
 
 const SINGLE_SEGMENT_UPPERCASE_RFP_CODE_RE =
   /\b((?:RFP|RFQ|RFQU|RFB|RFI|RFS|ITB|IFB|ITN|CSP|NOI|BID|EUS)[-#](?:[A-Z]{2,}[A-Z0-9-]*|\d{2,}[A-Z0-9-]*))\b/;
@@ -410,10 +400,15 @@ const YEAR_RANGE_RE = /^(?:FY\s*)?20\d{2}\s*[-–/]\s*(?:20)?\d{2}$/i;
 const JUNK_TITLE_RE =
   /^(?:opening\s+(?:at\s+)?(?:est|edt|cst|cdt|pst|pdt|mst|mdt)\.?|opening|closing|due|posted|awarded|active|closed|under\s+evaluation|rejected|no\s+post\s+to\s+display\.?|home|about|contact|search|menu|bids?|rfps?|current\s+bids|open\s+bids|closed\s+bids|solicitations|purchasing|procurement|archive|links?|documents?|skip\s+to\s+main\s+content|skip\s+navigation|select\s+a\s+school|language|opens\s+in\s+new\s+window|\(opens\s+in\s+new\s+window\)|elementary\s+report\s+cards?|town\s+bid\/rfp\s+postings|curriculum\s+and\s+instruction|amendment\s+(?:one|two|three|four|five|\d+))$/i;
 
+const FIELD_LABEL_ONLY_TITLE_RE =
+  /^(?:proposal\s+due\s+date|bid\s+due\s+date|bid\s+opening\s+date|opening\s+date|closing\s+date|release\s+date|pre[-\s]?bid\s+(?:meeting|conference)(?:\s*\([^)]*\))?|awarded\s+vendor(?:\(?s\)?)?|link\s+to\s+rfp(?:\s+and\s+additional\s+information)?|bid\/?rfp\s*#|bid\s+title\/?description)\b/i;
+
 export function isJunkTitle(title: string): boolean {
   const t = title.replace(/\s+/g, " ").trim();
   if (!t) return true;
   if (JUNK_TITLE_RE.test(t)) return true;
+  if (FIELD_LABEL_ONLY_TITLE_RE.test(t)) return true;
+  if (/[:@]\s*$/.test(t) && t.split(/\s+/).length <= 8) return true;
   if (YEAR_RANGE_RE.test(t)) return true;
   if (/^(?:updated|last\s+updated|posted|modified)\b/i.test(t)) return true;
   if (/^\+?\d{7,}[,#*0-9\s()-]*(?:\s+US\b.*)?$/i.test(t)) return true;
@@ -440,10 +435,19 @@ function isGroundedInText(needle: string, haystack: string): boolean {
 
 function extractTitleFromDiffBlock(block: string, rfpId: string): string {
   if (isBidInstructionOrDetailParagraph(block)) return "";
+  // Prefer an explicit "Bid Title/Description: ..." field if present inside a multi-line table block
+  const titleSegmentMatch = block.match(
+    /(?:Bid\s+Title(?:\/Description)?|Project\s+Title|Solicitation\s+Title)\s*:\s*([^|\n]+)/i
+  );
+  if (titleSegmentMatch?.[1]) {
+    const segTitle = titleSegmentMatch[1].replace(/\s+/g, " ").trim().slice(0, 180);
+    if (segTitle && !isJunkTitle(segTitle)) return segTitle;
+  }
   let text = block
     .replace(/\t+/g, " ")
     .replace(DATE_SIGNAL_REGEX, " ")
-    .replace(/\b(?:at\s+)?\d{1,2}:\d{2}\s*(?:am|pm)?\s*(?:est|edt|cst|cdt|pst|pdt|mst|mdt)?\.?/gi, " ")
+    .replace(/\b(?:@|at)?\s*\d{1,2}:\d{2}\s*(?:am|pm)?\s*(?:est|edt|cst|cdt|pst|pdt|mst|mdt)?\.?/gi, " ")
+    .replace(/(?:^|\s)@\s*(?=$|\|)/g, " ")
     .replace(/\b(?:Active|Awarded|Closed|Under\s+Evaluation|OPEN|CLOSED)\b/gi, " ")
     .replace(/^\s*Opening\b[\s:–-]*/i, " ");
   if (rfpId) {
@@ -1344,13 +1348,14 @@ export function determineStructuralChangeType(
       distinctAddedIds.size <= 1
         ? addedBlocks.join(" ")
         : (addedMatches.length ? addedMatches : addedBlocks).join(" ");
-    if (hasGenuineAddendumSignal(addedText)) {
-      return hasClosureOrAwardMarker(addedText) ? "closed_or_awarded" : "addendum";
+    const effectiveAddedText = stripEmptyAwardOrClosureLabels(addedText);
+    if (hasGenuineAddendumSignal(effectiveAddedText)) {
+      return hasClosureOrAwardMarker(effectiveAddedText) ? "closed_or_awarded" : "addendum";
     }
-    if (/\b(awarded|contract\s+award|rejected\s+all\s+bids|bid\s+results|closed\s+bid|no\s+bids(?:\s+received)?|notice\s+of\s+intent\s+to\s+award|intent\s+to\s+award|cancelled|canceled)\b/i.test(addedText)) {
+    if (/\b(awarded|contract\s+award|rejected\s+all\s+bids|bid\s+results|closed\s+bid|no\s+bids(?:\s+received)?|notice\s+of\s+intent\s+to\s+award|intent\s+to\s+award|cancelled|canceled)\b/i.test(effectiveAddedText)) {
       return "closed_or_awarded";
     }
-    if (item.change_type === "closed_or_awarded" && hasClosureOrAwardMarker(addedText)) {
+    if (item.change_type === "closed_or_awarded" && hasClosureOrAwardMarker(effectiveAddedText)) {
       return "closed_or_awarded";
     }
     return "new_rfp";
@@ -1382,9 +1387,17 @@ const FALSE_CLOSURE_PHRASES_RE =
 const CLOSURE_STATUS_OR_PHRASE_RE =
   /(?:(?:^|[|\t,;–—-]\s*|status[:\s]+|project\s+stage[:\s]+)(?:closed|cancelled|canceled|awarded)(?:\s*$|\s*[|\t,;–—(-])|\b(?:bid|rfp|rfq|itb|ifb|solicitation|contract)\s+(?:is\s+|has\s+been\s+|was\s+)?(?:closed|cancelled|canceled|awarded)\b|\b(?:closed\s+bids?|closed\s+rfps?|closed\s+solicitations?|award\s+notice|notice\s+of\s+intent\s+to\s+award|intent\s+to\s+award|contract\s+award(?:ed)?|bid\s+results|bid\s+tabulation|rejected\s+all\s+bids|no\s+bids(?:\s+received)?|awarded\s+to)\b)/i;
 
+const EMPTY_AWARD_OR_CLOSURE_LABEL_RE =
+  /\b(?:awarded\s+vendor(?:\(?s\)?)?|awarded\s+to|award\s+to|award\s+date|date\s+awarded|closed\s+date)\s*:\s*(?:none|n\/a|tbd|pending|—|-)?(?:\s*(?=$|[|\r\n])|\s+(?=(?:Bid\/?RFP|Bid\s+Title|Pre-Bid|Proposal\s+Due|Bid\s+Opening|Link\s+to\s+RFP|Status|Due\s+Date|Release\s+Date)\b))/gim;
+
+export function stripEmptyAwardOrClosureLabels(text: string): string {
+  if (!text) return "";
+  return text.replace(EMPTY_AWARD_OR_CLOSURE_LABEL_RE, " ");
+}
+
 export function hasClosureOrAwardMarker(text: string): boolean {
   if (!text) return false;
-  const lines = text.split(/\r?\n/);
+  const lines = stripEmptyAwardOrClosureLabels(text).split(/\r?\n/);
   for (const line of lines) {
     const cleaned = line.replace(FALSE_CLOSURE_PHRASES_RE, " ").trim();
     if (cleaned && CLOSURE_STATUS_OR_PHRASE_RE.test(cleaned)) {

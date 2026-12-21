@@ -500,6 +500,28 @@ export async function PATCH(
   }
 
   if (
+    parsed.data.changeType === "new_rfp" &&
+    existing.rfpRowId &&
+    schema.rfps
+  ) {
+    try {
+      await Promise.resolve(
+        db
+          .update(schema.rfps)
+          .set({ status: "open", lastSeenAt: new Date() })
+          .where(
+            and(
+              eq(schema.rfps.id, existing.rfpRowId),
+              inArray(schema.rfps.status, ["closed", "awarded", "cancelled", "canceled"])
+            )
+          )
+      ).catch(() => {});
+    } catch {
+      // Non-fatal in minimal test mocks
+    }
+  }
+
+  if (
     schema.checkLedger &&
     (parsed.data.changeType === "new_rfp" || (parsed.data.needsReview === false && existing.needsReview))
   ) {

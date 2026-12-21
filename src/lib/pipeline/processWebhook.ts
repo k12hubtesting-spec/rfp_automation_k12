@@ -724,8 +724,8 @@ export async function processWebhookEvent(
       // Closure veto: closure/award notices are never shown as updates or new RFPs
       const closureProbe =
         cleanDiff.added_lines.length + cleanDiff.edited_lines.length <= 3
-          ? [item.rfp_title, item.summary, item.new_value, ...cleanDiff.added_lines, ...cleanDiff.edited_lines.map((e) => e.new)].join(" ")
-          : [item.rfp_title, item.summary, item.new_value].join(" ");
+          ? [item.rfp_title, item.summary, item.new_value, ...cleanDiff.added_lines, ...cleanDiff.edited_lines.map((e) => e.new)].join("\n")
+          : [item.rfp_title, item.summary, item.new_value].join("\n");
       if (
         (item.change_type === "new_rfp" || SHOWN_UPDATE_CHANGE_TYPES.includes(item.change_type)) &&
         hasClosureOrAwardMarker(closureProbe)

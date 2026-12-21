@@ -664,7 +664,8 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
 
   const { change, school, rfp } = row;
   if (school?.isTest) return { assigned: false, reason: "test_data" };
-  if (change.isEducation === false && !input.preferredUserId) {
+  const allowHumanOverride = Boolean(input.preferredUserId);
+  if (change.isEducation === false && !allowHumanOverride) {
     return { assigned: false, reason: "non_education_agency" };
   }
   const isManualReview = Boolean(change.needsReview);
@@ -681,6 +682,7 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
   }
 
   if (
+    !allowHumanOverride &&
     rfp?.status &&
     (rfp.status === "closed" ||
       rfp.status === "awarded" ||
@@ -691,7 +693,7 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
   }
 
   const parsedDue = change.dueDateParsed || parseDueDateToIso(change.dueDate) || "";
-  if (parsedDue && parsedDue < todayIst) {
+  if (!allowHumanOverride && parsedDue && parsedDue < todayIst) {
     return { assigned: false, reason: `past_due:${parsedDue}` };
   }
 
@@ -833,7 +835,41 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
       return { assigned: true, assignment: promoted };
     }
 
-    if (existingForChange && !(input.preferredUserId && existingForChange.status === "withdrawn" && isNew)) {
+    if (allowHumanOverride && existingForChange && existingForChange.status === "failed" && (isNew || isUpdate)) {
+      const targetAssignee =
+        preferred ??
+        rotationPool.find((a) => a.id === existingForChange.assigneeId) ??
+        rotationPool[0];
+      if (targetAssignee) {
+        const [retried] = await tx
+          .update(schema.rfpAssignments)
+          .set({
+            canonicalIdentity,
+            assigneeId: targetAssignee.id,
+            assigneeName: targetAssignee.name,
+            tabName: targetAssignee.tabName,
+            assignedDateIst: dateKeyIst,
+            dateHeader: headerText,
+            schoolName,
+            rfpNumber: change.rfpId || "",
+            rfpTitle: change.rfpTitle || change.summary || "",
+            portalUrl,
+            assignmentKind: isNew ? "initial" : "update",
+            sheetStatusText,
+            status: "pending_write",
+            lastError: "",
+            assignedAt: now,
+          })
+          .where(eq(schema.rfpAssignments.id, existingForChange.id))
+          .returning();
+        if (retried) {
+          manualClaimAssignmentIds.add(retried.id);
+          return { assigned: true, assignment: retried };
+        }
+      }
+    }
+
+    if (existingForChange && !(allowHumanOverride && existingForChange.status === "withdrawn" && (isNew || isUpdate))) {
       return { assigned: false, reason: "already_assigned", assignment: existingForChange };
     }
 
@@ -949,9 +985,40 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
       !isManualReview &&
       existing &&
       existing.status !== "web_only" &&
-      !(input.preferredUserId && existing.status === "withdrawn" && isNew)
+      !(allowHumanOverride && existing.status === "withdrawn" && (isNew || isUpdate))
     ) {
       if (isNew) {
+        if (allowHumanOverride && existing.status === "failed") {
+          const targetAssignee =
+            preferred ??
+            rotationPool.find((a) => a.id === existing.assigneeId) ??
+            rotationPool[0];
+          if (targetAssignee) {
+            const [retried] = await tx
+              .update(schema.rfpAssignments)
+              .set({
+                assigneeId: targetAssignee.id,
+                assigneeName: targetAssignee.name,
+                tabName: targetAssignee.tabName,
+                assignedDateIst: dateKeyIst,
+                dateHeader: headerText,
+                schoolName,
+                rfpNumber: change.rfpId || "",
+                rfpTitle: change.rfpTitle || change.summary || "",
+                portalUrl,
+                sheetStatusText,
+                status: "pending_write",
+                lastError: "",
+                assignedAt: now,
+              })
+              .where(eq(schema.rfpAssignments.id, existing.id))
+              .returning();
+            if (retried) {
+              manualClaimAssignmentIds.add(retried.id);
+              return { assigned: true, assignment: retried };
+            }
+          }
+        }
         return { assigned: false, reason: "already_assigned", assignment: existing };
       }
       if (existing.status === "withdrawn") {
@@ -990,7 +1057,7 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
       return { assigned: true, assignment: insertedUpdate[0] };
     }
 
-    if (!isManualReview && respectStartFrom && settings?.startFrom && change.detectedAt < settings.startFrom) {
+    if (!allowHumanOverride && !isManualReview && respectStartFrom && settings?.startFrom && change.detectedAt < settings.startFrom) {
       return { assigned: false, reason: "before_start_from" };
     }
 
@@ -1111,7 +1178,7 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
     }
     const chosen = preferred ?? rotationPool[nextIndex]!;
 
-    if (input.preferredUserId && isNew) {
+    if (allowHumanOverride && (isNew || isUpdate)) {
       const withdrawnIds = [existingForChange, existing]
         .filter((r): r is NonNullable<typeof r> => Boolean(r && r.status === "withdrawn"))
         .map((r) => r.id);

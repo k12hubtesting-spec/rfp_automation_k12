@@ -96,6 +96,52 @@ describe("Multi-RFP diff splitting (Hillsboro Deering & multi-listing cases)", (
     expect(res.items[1].rfp_id).toBe("RFP-HDMS-Exterior");
     expect(res.items[1].change_type).toBe("new_rfp");
   });
+
+  it("groups multi-line table rows into 2 clean new_rfps (ignoring empty Awarded Vendor(s): labels & metadata lines)", async () => {
+    const clarksvilleDiff: NormalizedDiff = {
+      page_id: "12219627",
+      school_name: "Clarksville-Montgomery County School District",
+      page_url: "https://www.cmcss.net/business-affairs/bids",
+      pagecrawl_link: "https://pagecrawl.io/app/pages/12219627",
+      labels: [],
+      detected_at: "2026-12-19T13:36:07.000000Z",
+      added_lines: [
+        "Bid/RFP #:\t27-6074-TH",
+        "Link to RFP and Additional Information",
+        "Bid Title/Description:\tRFP Palo Alto Support & Software (E-Rate)",
+        "Pre-Bid Meeting (if applicable):\tLecture Hall, N/A",
+        "Proposal Due Date:\tFebruary 02, 2027 @ 2:15 PM",
+        "Awarded Vendor(s):",
+        "Bid/RFP #:\t27-6075-TH",
+        "Link to RFP and Additional Information",
+        "Bid Title/Description:\tRFP Aruba Support (E-Rate)",
+        "Pre-Bid Meeting (if applicable):\tLecture Hall, N/A",
+        "Proposal Due Date:\tFebruary 02, 2027 @ 2:30 PM",
+        "Awarded Vendor(s):",
+      ],
+      removed_lines: [
+        "Bid/RFP #:\t26-6050-MC",
+        "Bid Title/Description:\tDistrict Services for Student Activities Fundraising",
+        "Bid Opening Date:\tJune 10, 2026 @ 2:00 PM",
+        "Awarded Vendor(s):\tMultiple Vendors",
+      ],
+      edited_lines: [],
+      context: "",
+    };
+
+    const res = await classifyDiff(clarksvilleDiff, clarksvilleDiff.added_lines, undefined, {
+      deterministicOnly: true,
+      isProcurementPage: true,
+    });
+
+    expect(res.items).toHaveLength(2);
+    expect(res.items.every((i) => i.change_type === "new_rfp")).toBe(true);
+    expect(res.items.map((i) => i.rfp_title)).toEqual([
+      "RFP Palo Alto Support & Software (E-Rate)",
+      "RFP Aruba Support (E-Rate)",
+    ]);
+    expect(res.items.every((i) => !/Proposal Due Date|Bid Opening Date|Pre-Bid Meeting/i.test(i.rfp_title))).toBe(true);
+  });
 });
 
 describe("School / University / College education filtering", () => {

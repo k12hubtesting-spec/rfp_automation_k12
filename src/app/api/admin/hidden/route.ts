@@ -584,6 +584,20 @@ export async function POST(req: NextRequest) {
           })
           .where(eq(schema.rfpChanges.id, id));
 
+        if (row.rc.rfpRowId && schema.rfps) {
+          await Promise.resolve(
+            db
+              .update(schema.rfps)
+              .set({ status: "open", lastSeenAt: new Date() })
+              .where(
+                and(
+                  eq(schema.rfps.id, row.rc.rfpRowId),
+                  inArray(schema.rfps.status, ["closed", "awarded", "cancelled", "canceled"])
+                )
+              )
+          ).catch(() => {});
+        }
+
         await recordLabelledExample({
           source: "filtered_report_feedback",
           schoolName,
@@ -793,19 +807,35 @@ export async function POST(req: NextRequest) {
 
     let targetChangeId: number | null = existingChange?.id ?? null;
     if (targetChangeId) {
-      await db
-        .update(schema.rfpChanges)
-        .set({
-          changeType: "new_rfp",
-          needsReview: false,
-          reviewStatus: "reviewed",
-          isImportant: true,
-          adminCorrected: true,
-          needsReclassify: false,
-          summary: "Confirmed as New RFP from Hidden Items.",
-          updatedAt: new Date(),
-        })
-        .where(eq(schema.rfpChanges.id, targetChangeId));
+      const [updatedRc] = await Promise.resolve(
+        db
+          .update(schema.rfpChanges)
+          .set({
+            changeType: "new_rfp",
+            needsReview: false,
+            reviewStatus: "reviewed",
+            isImportant: true,
+            adminCorrected: true,
+            needsReclassify: false,
+            summary: "Confirmed as New RFP from Hidden Items.",
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.rfpChanges.id, targetChangeId))
+          .returning({ rfpRowId: schema.rfpChanges.rfpRowId })
+      ).catch(() => []);
+      if (updatedRc?.rfpRowId && schema.rfps) {
+        await Promise.resolve(
+          db
+            .update(schema.rfps)
+            .set({ status: "open", lastSeenAt: new Date() })
+            .where(
+              and(
+                eq(schema.rfps.id, updatedRc.rfpRowId),
+                inArray(schema.rfps.status, ["closed", "awarded", "cancelled", "canceled"])
+              )
+            )
+        ).catch(() => {});
+      }
     } else {
       const [inserted] = await db
         .insert(schema.rfpChanges)

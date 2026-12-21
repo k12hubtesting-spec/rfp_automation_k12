@@ -252,19 +252,35 @@ export function FilteredReportsClient() {
       const payload = (await res.json().catch(() => null)) as {
         assignmentInfo?: {
           assignments?: Array<{ assigneeName: string; tabName: string; status: string }>;
+          skippedReasons?: string[];
           sheetWritten?: number;
+          sheetSkippedReason?: string;
+          sheetError?: string;
         };
       } | null;
 
       if (action === "mark_new_rfp") {
-        const assigned = payload?.assignmentInfo?.assignments?.[0];
-        if (assigned && (payload?.assignmentInfo?.sheetWritten ?? 0) > 0) {
+        const info = payload?.assignmentInfo;
+        const assigned = info?.assignments?.[0];
+        if (assigned && (info?.sheetWritten ?? 0) > 0) {
           toast.success(
             `Moved to New RFPs — assigned to ${assigned.assigneeName}, written to sheet, and AI trained.`
+          );
+        } else if (assigned && assigned.status === "written") {
+          toast.success(
+            `Moved to New RFPs — already written to ${assigned.assigneeName}'s sheet, and AI trained.`
+          );
+        } else if (assigned && (info?.sheetError || info?.sheetSkippedReason)) {
+          toast.info(
+            `Moved to New RFPs — assigned to ${assigned.assigneeName}, sheet write pending (${info.sheetError || info.sheetSkippedReason}).`
           );
         } else if (assigned) {
           toast.success(
             `Moved to New RFPs — assigned to ${assigned.assigneeName} and AI trained.`
+          );
+        } else if (info?.skippedReasons?.length) {
+          toast.info(
+            `Moved to New RFPs — sheet write skipped (${info.skippedReasons.join(", ")}).`
           );
         } else {
           toast.success("Moved to New RFPs and saved for AI learning.");

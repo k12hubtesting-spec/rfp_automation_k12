@@ -61,7 +61,7 @@ const CONTINUATION_LINE_PATTERNS: RegExp[] = [
   /^\d{1,2}:\d{2}\s*(?:a\.?m\.?|p\.?m\.?|est|cst|mst|pst|ist|utc)/i,
   /^(?:pdf|docx?|xlsx?|zip)$/i,
   /^\d+(?:\.\d+)?\s*(?:KB|MB|GB)$/i,
-  /^(?:Release\s+Date|Due\s+Date|Due|Bid\s+Due|Closing\s+Date|Opening\s+Date|Broadcast|(?:Mandatory|Optional)\s+Pre-Bid(?:\s+Site\s+Visit)?|Pre-Bid\s+RFI(?:\s+Submission)?|Job\s+Walk|Status|ID|#?Planholders|Formal\s+Bid\s*#|Informal\s+Bid\s*#)\b/i,
+  /^(?:Release\s+Date|Due\s+Date|Due|Bid\s+Due(?:\s+Date)?|Proposal\s+Due\s+Date|Closing\s+Date|Opening\s+Date|Bid\s+Opening\s+Date|Submi(?:ttal|ssion)\s+Date|Broadcast|(?:Mandatory|Optional)\s+Pre-Bid(?:\s+Site\s+Visit)?|Pre-Bid\s+(?:Meeting|RFI|Conference)(?:\s*\([^)]*\))?(?:\s+Submission)?|Job\s+Walk|Status|ID|#?Planholders|Formal\s+Bid\s*#|Informal\s+Bid\s*#|Bid\s+Title(?:\/Description)?|Project\s+Title|Awarded\s+Vendor(?:\(?s\)?)?|Awarded\s+To|Link\s+to\s+RFP(?:\s+and\s+Additional\s+Information)?)\b/i,
   /^(?:Formal|Informal)\s+Bid\s*#\s*[A-Z0-9-]+$/i,
   /^(?:Active|OPEN|CLOSED|Awarded|Under\s+Evaluation|Bid\s+Documents|Notice\s+to\s+Bidders|Project\s+Manual|Plans\s+and\s+[Dd]rawings|Site\s+Visit\s+Attendance|Bid\s+Tabulation(?:\s*\.\.\.\s*Bid\s+Tabulation)?|DISTRICT\s+WIDE\s+BOILER\s+REPLACEMENT\s+AD\s+FOR\s+BID)$/i,
   /^(?:Friendship\s+(?:Public\s+Charter\s+School|is\s+soliciting)|The\s+District\s+is\s+seeking)/i,
