@@ -22,6 +22,7 @@ interface SchoolRow {
   changeCount: number;
   rfpCount: number;
   latestChangeAt: string | null;
+  assignedTo?: string[];
 }
 
 const STATE_OPTIONS = [
@@ -201,6 +202,7 @@ export default function AllSchoolsPage() {
               <thead className="bg-slate-50/90 border-b border-slate-200/80 text-[11px] font-semibold tracking-wider uppercase text-slate-500">
                 <tr>
                   <th className="px-4 py-3">School / Portal</th>
+                  <th className="px-4 py-3">Assigned To</th>
                   <th className="px-4 py-3">Content State</th>
                   <th className="px-4 py-3">Changes</th>
                   <th className="px-4 py-3">RFPs</th>
@@ -210,10 +212,10 @@ export default function AllSchoolsPage() {
               </thead>
               <tbody className="divide-y divide-slate-200/80">
                 {loading ? (
-                  <TableRowsSkeleton cols={6} rows={8} />
+                  <TableRowsSkeleton cols={7} rows={8} />
                 ) : items.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-12 text-center text-sm text-slate-500">
+                    <td colSpan={7} className="px-4 py-12 text-center text-sm text-slate-500">
                       No schools match the current filter.
                     </td>
                   </tr>
@@ -239,6 +241,22 @@ export default function AllSchoolsPage() {
                               <div className="text-xs text-slate-500 truncate max-w-md">{s.pageUrl}</div>
                             </div>
                           </div>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          {s.assignedTo && s.assignedTo.length > 0 ? (
+                            <div className="flex flex-wrap gap-1">
+                              {s.assignedTo.map((name) => (
+                                <span
+                                  key={name}
+                                  className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 text-xs font-medium capitalize"
+                                >
+                                  {name}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="text-xs text-slate-400">—</span>
+                          )}
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
                           <span

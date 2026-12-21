@@ -789,13 +789,39 @@ async function executeFilteredReportsSql(
       INNER JOIN rc_base rb ON elem.val ~ '^[0-9]+$' AND rb.id = elem.val::int
       WHERE ${options.includeLedger ? sql`true` : sql`false`}
     ),
+    ledger_active_rc_overlap AS (
+      SELECT DISTINCT la.id
+      FROM ledger_all la
+      CROSS JOIN LATERAL jsonb_array_elements_text(
+        CASE WHEN jsonb_typeof(la.linked_change_ids) = 'array' THEN la.linked_change_ids ELSE '[]'::jsonb END
+      ) AS elem(val)
+      INNER JOIN rfp_changes rc ON elem.val ~ '^[0-9]+$' AND rc.id = elem.val::int
+      WHERE ${options.includeLedger ? sql`true` : sql`false`}
+        AND la.category <> 'duplicate'
+        AND rc.change_type NOT IN ('not_relevant', 'filtered_noise')
+        AND (
+          rc.needs_review = true
+          OR (
+            rc.change_type IN ${defaultVisibleListSql}
+            AND NOT (rc.due_date_parsed IS NOT NULL AND rc.due_date_parsed <> '' AND rc.due_date_parsed < ${todayIst})
+          )
+        )
+    ),
     ledger_visible AS (
       SELECT la.id, la.sort_ts, la.category
       FROM ledger_all la
       LEFT JOIN ledger_rc_overlap lro ON lro.id = la.id
+      LEFT JOIN ledger_active_rc_overlap laro ON laro.id = la.id
       WHERE ${options.includeLedger ? sql`true` : sql`false`}
         AND lro.id IS NULL
-        AND NOT (la.outcome = 'analysed' AND la.outcome_detail = 'rfp_changes_saved' AND jsonb_typeof(la.linked_change_ids) = 'array' AND jsonb_array_length(la.linked_change_ids) > 0)
+        AND laro.id IS NULL
+        AND NOT (
+          la.outcome = 'analysed'
+          AND la.category <> 'duplicate'
+          AND la.outcome_detail IN ('rfp_changes_saved', 'needs_review', 'restored_to_needs_review')
+          AND jsonb_typeof(la.linked_change_ids) = 'array'
+          AND jsonb_array_length(la.linked_change_ids) > 0
+        )
         AND la.outcome <> 'pending'
         ${ledgerNotDismissedSql}
     ),
@@ -943,7 +969,7 @@ async function executeFilteredReportsSql(
       ((SELECT COUNT(*)::int FROM ledger_all) + COALESCE((SELECT rejected_webhooks FROM attempt_stats), 0))::int AS total_checked,
       COALESCE((SELECT accepted_webhooks FROM attempt_stats), 0)::int AS accepted_webhooks,
       COALESCE((SELECT rejected_webhooks FROM attempt_stats), 0)::int AS rejected_webhooks,
-      COALESCE((SELECT COUNT(*) FILTER (WHERE outcome = 'analysed' AND outcome_detail = 'rfp_changes_saved' AND jsonb_typeof(linked_change_ids) = 'array' AND jsonb_array_length(linked_change_ids) > 0)::int FROM ledger_all), 0)::int AS saved_checks,
+      COALESCE((SELECT COUNT(*) FILTER (WHERE outcome = 'analysed' AND category <> 'duplicate' AND outcome_detail IN ('rfp_changes_saved', 'needs_review', 'restored_to_needs_review') AND jsonb_typeof(linked_change_ids) = 'array' AND jsonb_array_length(linked_change_ids) > 0)::int FROM ledger_all), 0)::int AS saved_checks,
       COALESCE((SELECT COUNT(*) FILTER (WHERE category IN ('not_relevant', 'filtered_noise', 'no_content_change', 'unreadable_content', 'baseline'))::int FROM combined_cats), 0)::int AS filtered_out_count,
       COALESCE((SELECT COUNT(*) FILTER (WHERE category = 'past_due')::int FROM rc_base), 0)::int AS past_due_hidden_count,
       COALESCE((SELECT COUNT(*) FILTER (WHERE category = 'non_new_rfp')::int FROM rc_base), 0)::int AS non_new_rfp_count,
@@ -1918,7 +1944,15 @@ async function executeFilteredReportsFallback(
   let savedChecks = 0;
   for (const lr of ledgerRows) {
     const linked = Array.isArray(lr.linkedChangeIds) ? lr.linkedChangeIds : [];
-    const saved = lr.outcome === "analysed" && lr.outcomeDetail === "rfp_changes_saved" && linked.length > 0;
+    const rawLogDetail = lr.webhookEventId ? logDetailsByEventId.get(lr.webhookEventId) ?? "" : "";
+    const category = classifyLedgerCategory(lr.outcome, lr.outcomeDetail, rawLogDetail);
+    const saved =
+      lr.outcome === "analysed" &&
+      category !== "duplicate" &&
+      (lr.outcomeDetail === "rfp_changes_saved" ||
+        lr.outcomeDetail === "needs_review" ||
+        lr.outcomeDetail === "restored_to_needs_review") &&
+      linked.length > 0;
     if (saved) {
       savedChecks++;
       continue;
@@ -1927,9 +1961,6 @@ async function executeFilteredReportsFallback(
       continue;
     }
     if (lr.outcome === "pending") continue;
-
-    const rawLogDetail = lr.webhookEventId ? logDetailsByEventId.get(lr.webhookEventId) ?? "" : "";
-    const category = classifyLedgerCategory(lr.outcome, lr.outcomeDetail, rawLogDetail);
     const cleanLogDetail =
       rawLogDetail && /^saved\s+\d+/i.test(rawLogDetail.trim()) ? "" : rawLogDetail;
     const matchedTarget = linked.length > 0 ? dupTargetByChangeId.get(linked[0]) : undefined;

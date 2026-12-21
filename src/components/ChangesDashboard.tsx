@@ -174,7 +174,7 @@ export function ChangesDashboard({
     const controller = new AbortController();
     statsAbortRef.current = controller;
     const params = new URLSearchParams();
-    params.set("educationOnly", "false");
+    params.set("educationOnly", "true");
     if (showOtherChanges) params.set("showOtherChanges", "true");
     params.set("hidePastDue", "true");
     if (effectiveAssigneeFilter) params.set("assignee", effectiveAssigneeFilter);
@@ -211,7 +211,7 @@ export function ChangesDashboard({
       if (effectiveAssigneeFilter && effectiveAssigneeFilter !== "all") {
         params.set("assignee", effectiveAssigneeFilter);
       }
-      params.set("educationOnly", "false");
+      params.set("educationOnly", "true");
       if (!defaultNeedsReview && showOtherChanges) params.set("showOtherChanges", "true");
       params.set("hidePastDue", "true");
       if (from) params.set("from", from);

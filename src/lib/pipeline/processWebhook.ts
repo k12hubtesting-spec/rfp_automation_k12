@@ -45,7 +45,7 @@ import {
 import { computeCanonicalRfpKey, resolveOrCreateAgency } from "@/lib/dedupe/service";
 import { normalizeRfpNumber, normalizeTitle } from "@/lib/dedupe/normalize";
 import { sameMomentItemsMatch } from "@/lib/dedupe/sameMomentMatch";
-import { classifyEducationLevel } from "@/lib/sources/educationFilter";
+import { classifyEducationLevel, isExplicitNonEducationAgency } from "@/lib/sources/educationFilter";
 import { parseDueDateToIso } from "@/lib/dateUtils";
 
 export interface SameMomentChangeCandidate {
@@ -802,7 +802,15 @@ export async function processWebhookEvent(
         resolvedTitle = deriveReviewDisplayTitle(cleanDiff, item.summary);
       }
       const resolvedId = item.rfp_id || "";
-      const eduLevel = classifyEducationLevel({ agency: school.name, title: resolvedTitle });
+      const eduLevel = classifyEducationLevel({
+        agency: school.name,
+        title: resolvedTitle,
+        pageUrl: school.pageUrl,
+      });
+      const isEduSchool = !isExplicitNonEducationAgency({
+        agency: school.name,
+        pageUrl: school.pageUrl,
+      });
       let firstSeenAsUpdate = false;
       let effectiveNeedsReview = needsReview || titleOnlySupportingAmbiguous;
       if (titleOnlySupportingAmbiguous && !/ambiguous/i.test(item.summary)) {
@@ -962,6 +970,7 @@ export async function processWebhookEvent(
             .set({
               agency: existingRfp.agency || school.name,
               agencyId: existingRfp.agencyId ?? agencyId,
+              isEducation: isEduSchool,
               educationLevel: eduLevel,
               dueDate: nextRfpDueDate,
               status: nextRfpStatus,
@@ -991,6 +1000,7 @@ export async function processWebhookEvent(
               schoolId: school.id,
               agencyId,
               agency: school.name,
+              isEducation: isEduSchool,
               educationLevel: eduLevel,
               canonicalKey: cKey,
               rfpKey,
@@ -1031,6 +1041,7 @@ export async function processWebhookEvent(
         schoolId: school.id,
         agencyId,
         agencyName: school.name,
+        isEducation: isEduSchool,
         educationLevel: eduLevel,
         rfpRowId,
         linksUnavailable: rowLinksUnavailable,

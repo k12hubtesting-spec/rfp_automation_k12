@@ -8,7 +8,11 @@ import { AppShell } from "@/components/AppShell";
 import { ChangeDetail, ChangeDetailView } from "@/components/ChangeDetailDrawer";
 import { connectionOrSharedScopeCondition, getAllowedConnectionIds } from "@/lib/api-auth";
 import { trimRfpDetailsText, trimRawDiffContext } from "@/lib/pagecrawl/trimDiffContext";
-import { lookupAssigneeNameForChange, lookupUserAssigneeName } from "@/lib/sheets/resolveAssignee";
+import {
+  isChangeAssignedToUser,
+  lookupAssigneeNameForChange,
+  lookupUserAssigneeName,
+} from "@/lib/sheets/resolveAssignee";
 
 export const dynamic = "force-dynamic";
 
@@ -43,39 +47,62 @@ export default async function RfpDetailPage({
     : eq(schema.rfpChanges.id, changeId);
 
   const db = getDb();
-  const [row] = await db
-    .select({
-      change: schema.rfpChanges,
-      school: {
-        id: schema.schools.id,
-        name: schema.schools.name,
-        pageUrl: schema.schools.pageUrl,
-        pagecrawlLink: schema.schools.pagecrawlLink,
-      },
-      rfp: {
-        id: schema.rfps.id,
-        detailUrl: schema.rfps.detailUrl,
-        documents: schema.rfps.documents,
-        linksFound: schema.rfps.linksFound,
-        status: schema.rfps.status,
-        agency: schema.rfps.agency,
-        postedDate: schema.rfps.postedDate,
-        sourceNotice: schema.rfps.sourceNotice,
-        sourcePageUrl: schema.rfps.sourcePageUrl,
-      },
-    })
+  const selectFields = {
+    change: schema.rfpChanges,
+    school: {
+      id: schema.schools.id,
+      name: schema.schools.name,
+      pageUrl: schema.schools.pageUrl,
+      pagecrawlLink: schema.schools.pagecrawlLink,
+    },
+    rfp: {
+      id: schema.rfps.id,
+      detailUrl: schema.rfps.detailUrl,
+      documents: schema.rfps.documents,
+      linksFound: schema.rfps.linksFound,
+      status: schema.rfps.status,
+      agency: schema.rfps.agency,
+      postedDate: schema.rfps.postedDate,
+      sourceNotice: schema.rfps.sourceNotice,
+      sourcePageUrl: schema.rfps.sourcePageUrl,
+    },
+  };
+
+  let [row] = await db
+    .select(selectFields)
     .from(schema.rfpChanges)
     .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
     .leftJoin(schema.rfps, eq(schema.rfpChanges.rfpRowId, schema.rfps.id))
     .where(whereCond)
     .limit(1);
 
+  if (!row && scopeCond && role === "member") {
+    const [unscopedRow] = await db
+      .select(selectFields)
+      .from(schema.rfpChanges)
+      .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
+      .leftJoin(schema.rfps, eq(schema.rfpChanges.rfpRowId, schema.rfps.id))
+      .where(eq(schema.rfpChanges.id, changeId))
+      .limit(1);
+    if (
+      unscopedRow &&
+      (await isChangeAssignedToUser({
+        changeId,
+        rfpRowId: unscopedRow.change.rfpRowId,
+        userId,
+        email: rawUser?.email ?? "",
+      }))
+    ) {
+      row = unscopedRow;
+    }
+  }
+
   if (!row) {
     notFound();
   }
 
   const { change, school, rfp } = row;
-  const [updateHistory, assigneeName, memberAssigneeInfo] = await Promise.all([
+  const [updateHistory, assigneeName, memberAssigneeInfo, assignedDirectMatch] = await Promise.all([
     change.rfpRowId
       ? db
         .select({
@@ -99,15 +126,24 @@ export default async function RfpDetailPage({
         email: rawUser?.email ?? "",
       })
       : Promise.resolve(null),
+    role === "member" && !change.needsReview
+      ? isChangeAssignedToUser({
+        changeId: change.id,
+        rfpRowId: change.rfpRowId,
+        userId,
+        email: rawUser?.email ?? "",
+      })
+      : Promise.resolve(false),
   ]);
   if (role === "member" && !change.needsReview && memberAssigneeInfo) {
     const { assigneeName: memberAssignee, hasAssigneesConfigured } = memberAssigneeInfo;
     if (hasAssigneesConfigured) {
-      if (
-        !memberAssignee ||
-        !assigneeName ||
-        assigneeName.toLowerCase() !== memberAssignee.toLowerCase()
-      ) {
+      const nameMatches = Boolean(
+        memberAssignee &&
+          assigneeName &&
+          assigneeName.toLowerCase() === memberAssignee.toLowerCase()
+      );
+      if (!nameMatches && !assignedDirectMatch) {
         notFound();
       }
     }

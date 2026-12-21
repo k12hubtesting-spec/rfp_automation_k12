@@ -96,6 +96,7 @@ Examples:
 
 Rules:
 - One object per distinct RFP change in the diff.
+- Multiple distinct solicitations rule: When Added Lines (or Removed Lines) list 2 or more separate solicitations/projects (for example "+ RFP-HDES Roofing" and "+ RFP-HDMS-Exterior Door Replacement"), return one separate JSON object for EACH solicitation — NEVER combine two distinct RFPs into one object or mix the title from one solicitation with the ID from another.
 - Multi-paragraph single solicitation rule: When multiple added paragraphs describe the SAME solicitation (for example, one line states the bid/project title & Bid #, another explains where to get bid packets, another gives mail/sealed submission deadlines, and another gives bid opening time/address), combine them into ONE object using the actual project/solicitation title and Bid # — NEVER create separate RFP objects for packet pickup, submission, bond, or bid-opening sentences.
 - Do NOT invent values. Use "" or [] if a field is not present.
 - "summary" must be one clear, plain-English sentence.`,

@@ -195,7 +195,7 @@ export async function ingestSourceListings(
           })
           .onConflictDoNothing({ target: schema.rfpChanges.changeKey })
           .returning({ id: schema.rfpChanges.id });
-        if (insertedChange[0]) {
+        if (insertedChange[0] && isEdu) {
           await triggerAssignmentForChanges([insertedChange[0].id], { respectStartFrom: true }).catch(
             () => {}
           );

@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const requestedOwnerId = sp.get("ownerId") ? Number(sp.get("ownerId")) : null;
   const requestedAssignee = sp.get("assignee")?.trim();
-  const educationOnly = sp.get("educationOnly") === "true";
+  const educationOnly = sp.get("educationOnly") !== "false";
   const showOtherChanges = sp.get("showOtherChanges") === "true";
   const hidePastDue = sp.get("hidePastDue") !== "false";
   const includeHidden = (authCheck.policy.teamWideAccess || authCheck.effectiveRole === "admin") && sp.get("includeHidden") === "true";

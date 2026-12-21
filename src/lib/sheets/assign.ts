@@ -664,6 +664,9 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
 
   const { change, school, rfp } = row;
   if (school?.isTest) return { assigned: false, reason: "test_data" };
+  if (change.isEducation === false && !input.preferredUserId) {
+    return { assigned: false, reason: "non_education_agency" };
+  }
   const isManualReview = Boolean(change.needsReview);
   if (isManualReview && ["not_relevant", "filtered_noise"].includes(change.changeType)) {
     return { assigned: false, reason: `not_assignable_type:${change.changeType}` };

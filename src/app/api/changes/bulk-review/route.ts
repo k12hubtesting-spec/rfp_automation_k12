@@ -370,5 +370,25 @@ export async function POST(req: NextRequest) {
     .where(whereCond)
     .returning({ id: schema.rfpChanges.id });
 
+  if (parsed.data.reviewStatus === "reviewed" && updated.length > 0 && schema.checkLedger) {
+    try {
+      for (const u of updated) {
+        await Promise.resolve(
+          db
+            .update(schema.checkLedger)
+            .set({ outcomeDetail: "rfp_changes_saved", updatedAt: new Date() })
+            .where(
+              and(
+                eq(schema.checkLedger.outcomeDetail, "needs_review"),
+                sql`${schema.checkLedger.linkedChangeIds} @> ${JSON.stringify([u.id])}::jsonb`
+              )
+            )
+        ).catch(() => {});
+      }
+    } catch {
+      // Non-fatal in minimal test mocks
+    }
+  }
+
   return NextResponse.json({ updatedCount: updated.length });
 }

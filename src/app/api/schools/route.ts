@@ -212,6 +212,16 @@ export async function GET(req: NextRequest) {
   const schoolIds = siblingSchoolIds;
   const changeStatsBySchool = new Map<number, { changeCount: number; latestChangeAt: string | null }>();
   const rfpCountBySchool = new Map<number, number>();
+  const assignedToBySchool = new Map<number, Set<string>>();
+
+  const addAssignedName = (schoolId: number | null | undefined, rawName: string | null | undefined) => {
+    const clean = (rawName ?? "").trim();
+    if (!clean || schoolId == null) return;
+    const repId = siblingToRepId.get(schoolId) ?? schoolId;
+    const set = assignedToBySchool.get(repId) ?? new Set<string>();
+    set.add(clean);
+    assignedToBySchool.set(repId, set);
+  };
 
   if (schoolIds.length > 0 && schema.rfpChanges && schema.rfps) {
     try {
@@ -294,6 +304,68 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  if (
+    schoolIds.length > 0 &&
+    schema.pagecrawlConnections &&
+    schema.assignmentAssignees &&
+    schema.rfpAssignments
+  ) {
+    try {
+      const assignWhereConds: SQL[] = [
+        inArray(schema.rfpAssignments.schoolId, schoolIds),
+        sql`${schema.rfpAssignments.status} NOT IN ('withdrawn', 'reassigned')`,
+      ];
+      if (isMemberRestricted && memberScope.hasAssigneesConfigured) {
+        if (memberScope.assigneeName) {
+          assignWhereConds.push(sql`lower(${schema.rfpAssignments.assigneeName}) = lower(${memberScope.assigneeName})`);
+        } else {
+          assignWhereConds.push(sql`1 = 0`);
+        }
+      }
+
+      const [ownerRows, activeAssignRows] = await Promise.all([
+        Promise.resolve(
+          db
+            .select({
+              schoolId: schema.schools.id,
+              assigneeName: schema.assignmentAssignees.name,
+            })
+            .from(schema.schools)
+            .innerJoin(
+              schema.pagecrawlConnections,
+              eq(schema.schools.connectionId, schema.pagecrawlConnections.id)
+            )
+            .innerJoin(
+              schema.assignmentAssignees,
+              and(
+                eq(schema.assignmentAssignees.userId, schema.pagecrawlConnections.ownerUserId),
+                eq(schema.assignmentAssignees.isActive, true)
+              )
+            )
+            .where(inArray(schema.schools.id, schoolIds))
+        ).catch(() => []),
+        Promise.resolve(
+          db
+            .select({
+              schoolId: schema.rfpAssignments.schoolId,
+              assigneeName: schema.rfpAssignments.assigneeName,
+            })
+            .from(schema.rfpAssignments)
+            .where(and(...assignWhereConds))
+        ).catch(() => []),
+      ]);
+
+      for (const row of ownerRows) {
+        addAssignedName(row.schoolId, row.assigneeName);
+      }
+      for (const row of activeAssignRows) {
+        addAssignedName(row.schoolId, row.assigneeName);
+      }
+    } catch {
+      // Fallback safely in minimal test mocks
+    }
+  }
+
   const items = rawItems.map((s) => {
     const cs = changeStatsBySchool.get(s.id);
     return {
@@ -301,6 +373,7 @@ export async function GET(req: NextRequest) {
       changeCount: cs?.changeCount ?? 0,
       rfpCount: rfpCountBySchool.get(s.id) ?? 0,
       latestChangeAt: cs?.latestChangeAt ?? null,
+      assignedTo: Array.from(assignedToBySchool.get(s.id) ?? []).sort((a, b) => a.localeCompare(b)),
     };
   });
 

@@ -103,7 +103,7 @@ export async function GET(req: NextRequest) {
   const type = sp.get("type");
   const status = sp.get("status");
   const source = sp.get("source");
-  const educationOnly = sp.get("educationOnly") === "true";
+  const educationOnly = sp.get("educationOnly") !== "false";
   const educationLevel = sp.get("educationLevel");
   const showOtherChanges = sp.get("showOtherChanges") === "true";
   const includeExisting = sp.get("includeExisting") === "true";

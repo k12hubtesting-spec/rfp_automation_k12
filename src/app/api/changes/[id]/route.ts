@@ -14,7 +14,11 @@ import { getTodayIstDateString, isDueDatePastIst, parseDueDateToIso } from "@/li
 import { NormalizedDiff } from "@/lib/pagecrawl/types";
 import { trimRfpDetailsText, trimRawDiffContext } from "@/lib/pagecrawl/trimDiffContext";
 import { deriveFilterReason, describeMatchedChangeLocation } from "@/lib/pipeline/filterReason";
-import { lookupAssigneeNameForChange, lookupUserAssigneeName } from "@/lib/sheets/resolveAssignee";
+import {
+  isChangeAssignedToUser,
+  lookupAssigneeNameForChange,
+  lookupUserAssigneeName,
+} from "@/lib/sheets/resolveAssignee";
 import {
   buildDiffPreviewLines,
   detectDismissedRecordsTable,
@@ -53,41 +57,64 @@ export async function GET(
 
   const tBeforeRow = Date.now();
   const db = getDb();
-  const [row] = await db
-    .select({
-      change: schema.rfpChanges,
-      school: {
-        id: schema.schools.id,
-        name: schema.schools.name,
-        pageUrl: schema.schools.pageUrl,
-        pagecrawlLink: schema.schools.pagecrawlLink,
-        labels: schema.schools.labels,
-      },
-      rfp: {
-        id: schema.rfps.id,
-        detailUrl: schema.rfps.detailUrl,
-        documents: schema.rfps.documents,
-        linksFound: schema.rfps.linksFound,
-        status: schema.rfps.status,
-        agency: schema.rfps.agency,
-        postedDate: schema.rfps.postedDate,
-        sourceNotice: schema.rfps.sourceNotice,
-        sourcePageUrl: schema.rfps.sourcePageUrl,
-      },
-    })
+  const selectFields = {
+    change: schema.rfpChanges,
+    school: {
+      id: schema.schools.id,
+      name: schema.schools.name,
+      pageUrl: schema.schools.pageUrl,
+      pagecrawlLink: schema.schools.pagecrawlLink,
+      labels: schema.schools.labels,
+    },
+    rfp: {
+      id: schema.rfps.id,
+      detailUrl: schema.rfps.detailUrl,
+      documents: schema.rfps.documents,
+      linksFound: schema.rfps.linksFound,
+      status: schema.rfps.status,
+      agency: schema.rfps.agency,
+      postedDate: schema.rfps.postedDate,
+      sourceNotice: schema.rfps.sourceNotice,
+      sourcePageUrl: schema.rfps.sourcePageUrl,
+    },
+  };
+
+  let [row] = await db
+    .select(selectFields)
     .from(schema.rfpChanges)
     .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
     .leftJoin(schema.rfps, eq(schema.rfpChanges.rfpRowId, schema.rfps.id))
     .where(whereCond)
     .limit(1);
+
+  const isMemberRestricted = authCheck.effectiveRole === "member" || authCheck.user.role === "member";
+  if (!row && scopeCond && isMemberRestricted) {
+    const [unscopedRow] = await db
+      .select(selectFields)
+      .from(schema.rfpChanges)
+      .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
+      .leftJoin(schema.rfps, eq(schema.rfpChanges.rfpRowId, schema.rfps.id))
+      .where(eq(schema.rfpChanges.id, changeId))
+      .limit(1);
+    if (
+      unscopedRow &&
+      (await isChangeAssignedToUser({
+        changeId,
+        rfpRowId: unscopedRow.change.rfpRowId,
+        userId: authCheck.user.userId,
+        email: authCheck.user.email,
+      }))
+    ) {
+      row = unscopedRow;
+    }
+  }
   const tRow = Date.now();
 
   if (!row) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  const isMemberRestricted = authCheck.effectiveRole === "member" || authCheck.user.role === "member";
-  const [updateHistory, assigneeName, memberAssigneeInfo] = await Promise.all([
+  const [updateHistory, assigneeName, memberAssigneeInfo, assignedDirectMatch] = await Promise.all([
     row.change.rfpRowId
       ? db
           .select({
@@ -106,6 +133,14 @@ export async function GET(
       : Promise.resolve([]),
     lookupAssigneeNameForChange(row.change.id, row.change.rfpRowId),
     isMemberRestricted ? lookupUserAssigneeName(authCheck.user) : Promise.resolve(null),
+    isMemberRestricted
+      ? isChangeAssignedToUser({
+          changeId: row.change.id,
+          rfpRowId: row.change.rfpRowId,
+          userId: authCheck.user.userId,
+          email: authCheck.user.email,
+        })
+      : Promise.resolve(false),
   ]);
   const isFilteredOrPastDue =
     ["not_relevant", "filtered_noise"].includes(row.change.changeType) ||
@@ -115,19 +150,21 @@ export async function GET(
   if (isMemberRestricted && !isFilteredOrPastDue && memberAssigneeInfo) {
     const { assigneeName: memberAssignee, hasAssigneesConfigured } = memberAssigneeInfo;
     if (hasAssigneesConfigured) {
-      if (
-        !memberAssignee ||
-        !assigneeName ||
-        assigneeName.toLowerCase() !== memberAssignee.toLowerCase()
-      ) {
+      const nameMatches = Boolean(
+        memberAssignee &&
+          assigneeName &&
+          assigneeName.toLowerCase() === memberAssignee.toLowerCase()
+      );
+      if (!nameMatches && !assignedDirectMatch) {
         return NextResponse.json({ error: "Not found" }, { status: 404 });
       }
     }
   }
   if (isMemberRestricted && isFilteredOrPastDue) {
     const ownAssigned =
-      Boolean(memberAssigneeInfo?.assigneeName && assigneeName) &&
-      assigneeName.toLowerCase() === memberAssigneeInfo!.assigneeName!.toLowerCase();
+      assignedDirectMatch ||
+      (Boolean(memberAssigneeInfo?.assigneeName && assigneeName) &&
+        assigneeName.toLowerCase() === memberAssigneeInfo!.assigneeName!.toLowerCase());
     if (!ownAssigned) {
       const canAccessUrl = await isSchoolAccessibleToMember(
         db,
@@ -297,24 +334,48 @@ export async function PATCH(
     : eq(schema.rfpChanges.id, changeId);
 
   const db = getDb();
-  const [existing] = await db
-    .select({
-      id: schema.rfpChanges.id,
-      schoolId: schema.rfpChanges.schoolId,
-      agencyName: schema.rfpChanges.agencyName,
-      changeType: schema.rfpChanges.changeType,
-      dedupeSignature: schema.rfpChanges.dedupeSignature,
-      changeKey: schema.rfpChanges.changeKey,
-      rawDiff: schema.rfpChanges.rawDiff,
-      rfpTitle: schema.rfpChanges.rfpTitle,
-      rfpId: schema.rfpChanges.rfpId,
-      dueDate: schema.rfpChanges.dueDate,
-      summary: schema.rfpChanges.summary,
-      needsReview: schema.rfpChanges.needsReview,
-    })
+  const patchSelectFields = {
+    id: schema.rfpChanges.id,
+    schoolId: schema.rfpChanges.schoolId,
+    rfpRowId: schema.rfpChanges.rfpRowId,
+    agencyName: schema.rfpChanges.agencyName,
+    changeType: schema.rfpChanges.changeType,
+    dedupeSignature: schema.rfpChanges.dedupeSignature,
+    changeKey: schema.rfpChanges.changeKey,
+    rawDiff: schema.rfpChanges.rawDiff,
+    rfpTitle: schema.rfpChanges.rfpTitle,
+    rfpId: schema.rfpChanges.rfpId,
+    dueDate: schema.rfpChanges.dueDate,
+    summary: schema.rfpChanges.summary,
+    needsReview: schema.rfpChanges.needsReview,
+  };
+  let [existing] = await db
+    .select(patchSelectFields)
     .from(schema.rfpChanges)
     .where(whereCond)
     .limit(1);
+
+  let effectivePatchWhere = whereCond;
+  const isPatchMember = authCheck.effectiveRole === "member" || authCheck.user.role === "member";
+  if (!existing && scopeCond && isPatchMember) {
+    const [unscopedExisting] = await db
+      .select(patchSelectFields)
+      .from(schema.rfpChanges)
+      .where(eq(schema.rfpChanges.id, changeId))
+      .limit(1);
+    if (
+      unscopedExisting &&
+      (await isChangeAssignedToUser({
+        changeId,
+        rfpRowId: unscopedExisting.rfpRowId,
+        userId: authCheck.user.userId,
+        email: authCheck.user.email,
+      }))
+    ) {
+      existing = unscopedExisting;
+      effectivePatchWhere = eq(schema.rfpChanges.id, changeId);
+    }
+  }
 
   if (!existing) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -431,11 +492,33 @@ export async function PATCH(
   const [updated] = await db
     .update(schema.rfpChanges)
     .set(updates)
-    .where(whereCond)
+    .where(effectivePatchWhere)
     .returning();
 
   if (!updated) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  if (
+    schema.checkLedger &&
+    (parsed.data.changeType === "new_rfp" || (parsed.data.needsReview === false && existing.needsReview))
+  ) {
+    try {
+      const { sql: rawSql } = await import("drizzle-orm");
+      await Promise.resolve(
+        db
+          .update(schema.checkLedger)
+          .set({ outcomeDetail: "rfp_changes_saved", updatedAt: new Date() })
+          .where(
+            and(
+              eq(schema.checkLedger.outcomeDetail, "needs_review"),
+              rawSql`${schema.checkLedger.linkedChangeIds} @> ${JSON.stringify([existing.id])}::jsonb`
+            )
+          )
+      ).catch(() => {});
+    } catch {
+      // Non-fatal in minimal test mocks without checkLedger
+    }
   }
 
   const resolvedReview =

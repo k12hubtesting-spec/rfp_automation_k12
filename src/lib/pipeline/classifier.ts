@@ -262,6 +262,17 @@ const RFP_SIGNAL_REGEX =
   /\b(rfp|rfq|rfqu|rfb|rfi|rfs|itb|ifb|itn|csp|noi|eus|rfpq|cmar|construction\s+manager\s+at[-\s]?risk|bid|bids|proposal|proposals|solicitation|addendum|addenda|procurement|tender|quotation|qualifications?|bid\s+opportunity|request\s+for|invitation\s+to|invitation\s+for\s+bid|notice\s+of\s+intent|e-rate|form\s*470|sigma\s*vss|due\s*date|closing\s*date|opening\s*date|pre-bid|awarded)\b/i;
 export const RFP_NUMBER_SIGNAL_REGEX =
   /\b((?:RFP|RFQ|RFQU|RFB|RFI|RFS|ITB|IFB|ITN|CSP|NOI|BID|CC|EUS)(?:\/[A-Z]+)?(?:\s*#?\s*|[-–])[A-Z0-9.]{1,8}(?:[-–.][A-Z0-9.]{2,10})+)\b|\b(20\d{2}-(?:ITN|ITB|IFB|RFB|RFQ|RFQU|RFI|RFS|RFP|CSP|NOI)[A-Z0-9-]*|vss\s*id[:\s]*\d+|\d{9,12})\b|#\d{4}-\d{2,4}(?:-\d{2,4})?\b/i;
+
+const SINGLE_SEGMENT_UPPERCASE_RFP_CODE_RE =
+  /\b((?:RFP|RFQ|RFQU|RFB|RFI|RFS|ITB|IFB|ITN|CSP|NOI|BID|EUS)[-#](?:[A-Z]{2,}[A-Z0-9-]*|\d{2,}[A-Z0-9-]*))\b/;
+
+export function extractListingIdFromBlock(text: string): string {
+  const m1 = text.match(RFP_NUMBER_SIGNAL_REGEX);
+  if (m1?.[0]) return m1[0].trim();
+  const m2 = text.match(SINGLE_SEGMENT_UPPERCASE_RFP_CODE_RE);
+  if (m2?.[1]) return m2[1].trim();
+  return "";
+}
 const DESCRIPTIVE_RFP_TITLE_RE =
   /^\s*(?:request\s+for\s+(?:bids?|proposals?|qualifications?|information)|invitation\s+(?:to|for)\s+bids?|construction\s+manager\s+at[-\s]?risk|cmar|rfp|rfq|rfi|itb|ifb|itn|csp|bid|proposal|solicitation)\b[:\s–-]+[A-Za-z0-9&/().,'’-]+(?:\s+[A-Za-z0-9&/().,'’-]+){2,}/i;
 export const NON_RFP_CONTENT_RE =
@@ -293,8 +304,10 @@ export function hasRfpSignals(text: string, options?: { isProcurementPage?: bool
     cleaned = cleaned.replace(bp, " ");
   }
 
-  // Strong signal: an explicit bid/RFP/solicitation number
-  if (RFP_NUMBER_SIGNAL_REGEX.test(cleaned)) return true;
+  // Strong signal: an explicit bid/RFP/solicitation number or code (e.g. "RFP-HDES", "RFP-HDMS-Exterior")
+  if (RFP_NUMBER_SIGNAL_REGEX.test(cleaned) || SINGLE_SEGMENT_UPPERCASE_RFP_CODE_RE.test(cleaned)) {
+    return true;
+  }
 
   // Reject clear non-RFP news, student programme, department nav, or auction listings when no RFP number exists
   if (NON_RFP_CONTENT_RE.test(cleaned)) {
@@ -904,7 +917,8 @@ export function enrichStatusOnlyItemFromContext(
  */
 export function expandMultiListingBlocks(
   diff: NormalizedDiff,
-  items: ClassifiedItem[]
+  items: ClassifiedItem[],
+  options?: { isProcurementPage?: boolean }
 ): ClassifiedItem[] {
   const cleaned = stripUnchangedReorderedBlocks(diff);
   const addedBlocks = groupDiffLinesIntoBlocks(cleaned.added_lines);
@@ -912,20 +926,35 @@ export function expandMultiListingBlocks(
   const result = [...items];
 
   const isCovered = (block: string): boolean => {
-    const normBlkId = normalizeRfpNumber(block);
+    const blkExtractedId = extractListingIdFromBlock(block);
+    const normBlkId = normalizeRfpNumber(blkExtractedId || block);
     return result.some((it) => {
-      if (it.rfp_id.trim().length >= 3) {
-        const nid = normalizeRfpNumber(it.rfp_id);
-        if (nid.length >= 3 && normBlkId.includes(nid)) return true;
+      const itId = it.rfp_id.trim();
+      const nid = normalizeRfpNumber(itId);
+      if (nid.length >= 3 && blkExtractedId) {
+        const normExactBlkId = normalizeRfpNumber(blkExtractedId);
+        if (normExactBlkId === nid || (normExactBlkId.length >= 4 && nid.length >= 4 && (normExactBlkId.includes(nid) || nid.includes(normExactBlkId)))) {
+          return true;
+        }
+        return false;
       }
-      if (it.rfp_title.trim().length >= 5 && isGroundedInText(it.rfp_title, block)) return true;
+      if (nid.length >= 3 && normBlkId.includes(nid)) {
+        return true;
+      }
+      if (
+        it.rfp_title.trim().length >= 5 &&
+        isGroundedInText(it.rfp_title, block) &&
+        isGroundedInText(block.split("|")[0] ?? block, it.rfp_title)
+      ) {
+        return true;
+      }
       return false;
     });
   };
 
   const addUncovered = (blocks: string[], side: "added" | "removed") => {
     for (const blk of blocks) {
-      if (!hasRfpSignals(blk) || isNonRfpOnlyText(blk)) continue;
+      if (!hasRfpSignals(blk, { isProcurementPage: options?.isProcurementPage }) || isNonRfpOnlyText(blk)) continue;
       if (isCovered(blk)) continue;
       const head = blk.split("|")[0]?.replace(/\s+/g, " ").trim() ?? "";
       if (!head || isJunkTitle(head) || isBidInstructionOrDetailParagraph(head) || isBidInstructionOrDetailParagraph(blk)) continue;
@@ -937,8 +966,7 @@ export function expandMultiListingBlocks(
       ) {
         continue;
       }
-      const idMatch = blk.match(RFP_NUMBER_SIGNAL_REGEX);
-      const rfpId = idMatch ? idMatch[0].trim() : "";
+      const rfpId = extractListingIdFromBlock(blk);
       const dueMatch = blk.match(DATE_SIGNAL_REGEX);
       const dueDate = dueMatch ? dueMatch[0].trim() : "";
       const dueIso = parseDueDateToIso(dueDate) ?? "";
@@ -2107,6 +2135,22 @@ export async function classifyDiff(
         baseNormalized.every((item) => !item.is_rfp_change || item.change_type === "not_relevant");
 
       if (allNotRelevant && hasRfpSignals(survivingLines.join("\n"))) {
+        const splitRecallItems = buildSplitReviewItemsForMultiListings(
+          cleanedDiff,
+          "Flagged for human review: contains RFP-like signals despite model classifying as not_relevant.",
+          0.45,
+          "recall_guard",
+          options?.isProcurementPage
+        );
+        if (splitRecallItems.length > 0) {
+          const safetyResult: ClassifyResult = {
+            model,
+            safetyNetTriggered: true,
+            items: splitRecallItems,
+          };
+          diffCache.set(cacheKey, safetyResult.items);
+          return safetyResult;
+        }
         const fallbackTitle = survivingLines[0]?.slice(0, 180) ?? "";
         const fallbackNum = survivingLines.join(" ").match(RFP_NUMBER_SIGNAL_REGEX)?.[0]?.trim() ?? "";
         const structuralType = determineStructuralChangeType(diff, {
@@ -2147,7 +2191,9 @@ export async function classifyDiff(
         return safetyResult;
       }
 
-      const normalizedItems = expandMultiListingBlocks(cleanedDiff, baseNormalized);
+      const normalizedItems = expandMultiListingBlocks(cleanedDiff, baseNormalized, {
+        isProcurementPage: options?.isProcurementPage,
+      });
       diffCache.set(cacheKey, normalizedItems);
       if (!injectedClient) {
         try {
@@ -2177,11 +2223,113 @@ export async function classifyDiff(
   return fallbackNeedsReview(diff, survivingLines, `Classifier failed after retry: ${lastError}`);
 }
 
+function buildSplitReviewItemsForMultiListings(
+  diff: NormalizedDiff,
+  summaryText: string,
+  confidence: number,
+  mode: "recall_guard" | "fallback",
+  isProcurementPage?: boolean
+): ClassifiedItem[] {
+  const cleaned = stripUnchangedReorderedBlocks(diff);
+  const addedBlocks = groupDiffLinesIntoBlocks(cleaned.added_lines);
+  const removedBlocks = groupDiffLinesIntoBlocks(cleaned.removed_lines);
+
+  const candidates: Array<{ block: string; side: "added" | "removed" }> = [];
+  for (const blk of addedBlocks) {
+    if (
+      hasRfpSignals(blk, { isProcurementPage }) &&
+      !isNonRfpOnlyText(blk) &&
+      !isBidInstructionOrDetailParagraph(blk)
+    ) {
+      candidates.push({ block: blk, side: "added" });
+    }
+  }
+  for (const blk of removedBlocks) {
+    if (
+      hasRfpSignals(blk, { isProcurementPage }) &&
+      !isNonRfpOnlyText(blk) &&
+      !isBidInstructionOrDetailParagraph(blk)
+    ) {
+      candidates.push({ block: blk, side: "removed" });
+    }
+  }
+
+  if (candidates.length < 2) {
+    return [];
+  }
+
+  const out: ClassifiedItem[] = [];
+  for (const { block, side } of candidates.slice(0, 10)) {
+    const head = block.split("|")[0]?.replace(/\s+/g, " ").trim() ?? "";
+    const blkId = extractListingIdFromBlock(block);
+    const blkTitle =
+      extractTitleFromDiffBlock(head, blkId) ||
+      head.slice(0, 180) ||
+      block.slice(0, 180);
+    if (!blkTitle || isJunkTitle(blkTitle)) continue;
+
+    const blkDue = block.match(DATE_SIGNAL_REGEX)?.[0]?.trim() ?? "";
+    let changeType: ChangeType = side === "removed" ? "removed" : "other";
+    if (mode === "recall_guard" && side === "added") {
+      const singleDiff: NormalizedDiff = {
+        ...cleaned,
+        added_lines: [block],
+        removed_lines: [],
+        edited_lines: [],
+      };
+      const st = determineStructuralChangeType(singleDiff, {
+        is_rfp_change: true,
+        change_type: "other",
+        rfp_title: blkTitle,
+        rfp_id: blkId,
+        due_date: blkDue,
+        old_value: "",
+        new_value: block.slice(0, 500),
+      });
+      changeType = st === "not_relevant" ? "other" : st;
+    }
+
+    out.push({
+      is_rfp_change: true,
+      change_type: changeType,
+      rfp_title: blkTitle,
+      rfp_id: blkId,
+      due_date: blkDue,
+      old_value: side === "removed" ? block.slice(0, 500) : "",
+      new_value: side === "added" ? block.slice(0, 500) : "",
+      summary: summaryText,
+      confidence,
+      rfp_details: {
+        scope: "",
+        agency: diff.school_name,
+        contact: "",
+        submission_method: "",
+        estimated_value: "",
+        documents: [],
+      },
+    });
+  }
+
+  return out;
+}
+
 function fallbackNeedsReview(
   diff: NormalizedDiff,
   survivingLines: string[],
   reason: string
 ): ClassifyResult {
+  const splitItems = buildSplitReviewItemsForMultiListings(
+    diff,
+    `Needs manual review (${reason}).`,
+    0,
+    "fallback"
+  );
+  if (splitItems.length >= 2) {
+    return {
+      fallbackReason: reason,
+      items: splitItems,
+    };
+  }
   return {
     fallbackReason: reason,
     items: [

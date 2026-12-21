@@ -76,27 +76,52 @@ export async function loadActiveAssigneesCached(): Promise<
   return load;
 }
 
-export function resolveAssigneeNameForUser(
+export function resolveMemberAssigneeDetails(
   assignees: AssigneeCandidate[],
   user: { userId: number; email?: string | null; firstName?: string | null }
-): string | null {
+): { assigneeId: number | null; assigneeName: string | null; tabName: string | null; candidateNames: string[] } {
   const byUserId = assignees.find((a) => a.userId === user.userId);
-  if (byUserId) return byUserId.name;
-
   const emailPrefix = (user.email ?? "").split("@")[0].toLowerCase();
   const firstToken = emailPrefix.split(/[._-]/)[0] ?? "";
   const firstNameNorm = (user.firstName ?? "").trim().toLowerCase();
 
-  const byName = assignees.find((a) => {
-    const nm = a.name.trim().toLowerCase();
-    const tb = (a.tabName ?? "").trim().toLowerCase();
-    return (
-      (firstNameNorm && (nm === firstNameNorm || tb === firstNameNorm)) ||
-      (firstToken && (nm === firstToken || tb === firstToken))
-    );
-  });
+  const matched =
+    byUserId ??
+    assignees.find((a) => {
+      const nm = a.name.trim().toLowerCase();
+      const tb = (a.tabName ?? "").trim().toLowerCase();
+      return (
+        (firstNameNorm && (nm === firstNameNorm || tb === firstNameNorm)) ||
+        (emailPrefix && (nm === emailPrefix || tb === emailPrefix)) ||
+        (firstToken && (nm === firstToken || tb === firstToken))
+      );
+    });
 
-  return byName?.name ?? null;
+  if (!matched) {
+    return { assigneeId: null, assigneeName: null, tabName: null, candidateNames: [] };
+  }
+
+  const candidateNames = Array.from(
+    new Set(
+      [matched.name, matched.tabName ?? ""]
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean)
+    )
+  );
+
+  return {
+    assigneeId: matched.id ?? null,
+    assigneeName: matched.name,
+    tabName: matched.tabName ?? null,
+    candidateNames,
+  };
+}
+
+export function resolveAssigneeNameForUser(
+  assignees: AssigneeCandidate[],
+  user: { userId: number; email?: string | null; firstName?: string | null }
+): string | null {
+  return resolveMemberAssigneeDetails(assignees, user).assigneeName;
 }
 
 export async function lookupUserAssigneeName(user: {
@@ -115,6 +140,66 @@ export async function lookupUserAssigneeName(user: {
   }
 }
 
+export async function isChangeAssignedToUser(params: {
+  changeId: number;
+  rfpRowId?: number | null;
+  userId: number;
+  email?: string | null;
+  firstName?: string | null;
+}): Promise<boolean> {
+  try {
+    const db = getDb();
+    if (!schema.rfpAssignments) return false;
+    const assignees = await loadActiveAssigneesCached();
+    if (assignees.length === 0) return false;
+    const member = resolveMemberAssigneeDetails(assignees, {
+      userId: params.userId,
+      email: params.email,
+      firstName: params.firstName,
+    });
+    if (member.assigneeId == null && member.candidateNames.length === 0) {
+      return false;
+    }
+
+    const matchCond =
+      params.rfpRowId != null
+        ? or(
+            eq(schema.rfpAssignments.rfpChangeId, params.changeId),
+            eq(schema.rfpAssignments.rfpRowId, params.rfpRowId)
+          )
+        : eq(schema.rfpAssignments.rfpChangeId, params.changeId);
+
+    const rows = await Promise.resolve(
+      db
+        .select({
+          assigneeId: schema.rfpAssignments.assigneeId,
+          assigneeName: schema.rfpAssignments.assigneeName,
+          tabName: schema.rfpAssignments.tabName,
+        })
+        .from(schema.rfpAssignments)
+        .where(
+          and(
+            matchCond,
+            notInArray(schema.rfpAssignments.status, ["withdrawn", "reassigned"])
+          )
+        )
+        .limit(10)
+    ).catch(() => []);
+
+    return rows.some((r) => {
+      if (member.assigneeId != null && r.assigneeId === member.assigneeId) return true;
+      const aName = (r.assigneeName ?? "").trim().toLowerCase();
+      const tName = (r.tabName ?? "").trim().toLowerCase();
+      return Boolean(
+        (aName && member.candidateNames.includes(aName)) ||
+          (tName && member.candidateNames.includes(tName))
+      );
+    });
+  } catch {
+    return false;
+  }
+}
+
 export async function lookupAssigneeNameForChange(
   changeId: number,
   rfpRowId: number | null | undefined
@@ -129,8 +214,11 @@ export async function lookupAssigneeNameForChange(
           )
         : eq(schema.rfpAssignments.rfpChangeId, changeId);
 
-    const [row] = await db
-      .select({ assigneeName: schema.rfpAssignments.assigneeName })
+    const rows = await db
+      .select({
+        rfpChangeId: schema.rfpAssignments.rfpChangeId,
+        assigneeName: schema.rfpAssignments.assigneeName,
+      })
       .from(schema.rfpAssignments)
       .where(
         and(
@@ -139,9 +227,10 @@ export async function lookupAssigneeNameForChange(
         )
       )
       .orderBy(desc(schema.rfpAssignments.assignedAt))
-      .limit(1);
+      .limit(10);
 
-    return row?.assigneeName ?? "";
+    const exact = rows.find((r) => r.rfpChangeId === changeId);
+    return (exact ?? rows[0])?.assigneeName ?? "";
   } catch {
     return "";
   }
