@@ -10,7 +10,7 @@ import {
 import { isActionBlocked, stripBlockedFields } from "@/lib/accessPolicy";
 
 import { CHANGE_TYPES, DEFAULT_VISIBLE_CHANGE_TYPES } from "@/config/classifier";
-import { getTodayIstDateString, isDueDatePastIst } from "@/lib/dateUtils";
+import { getTodayIstDateString, isDueDatePastIst, parseDueDateToIso } from "@/lib/dateUtils";
 import { NormalizedDiff } from "@/lib/pagecrawl/types";
 import { trimRfpDetailsText, trimRawDiffContext } from "@/lib/pagecrawl/trimDiffContext";
 import { deriveFilterReason, describeMatchedChangeLocation } from "@/lib/pipeline/filterReason";
@@ -309,6 +309,7 @@ export async function PATCH(
       rfpTitle: schema.rfpChanges.rfpTitle,
       rfpId: schema.rfpChanges.rfpId,
       dueDate: schema.rfpChanges.dueDate,
+      summary: schema.rfpChanges.summary,
       needsReview: schema.rfpChanges.needsReview,
     })
     .from(schema.rfpChanges)
@@ -348,6 +349,85 @@ export async function PATCH(
     }
   }
 
+  let resolvedTitle = (existing.rfpTitle ?? "").trim();
+  let resolvedId = (existing.rfpId ?? "").trim();
+  let resolvedDueDate = (existing.dueDate ?? "").trim();
+  const isPromotingRelevant =
+    parsed.data.changeType !== undefined && parsed.data.changeType !== "not_relevant";
+
+  if (isPromotingRelevant && (!resolvedTitle || !resolvedId || !resolvedDueDate)) {
+    const raw = (existing.rawDiff ?? {}) as {
+      added_lines?: unknown;
+      edited_lines?: unknown;
+      removed_lines?: unknown;
+    };
+    const diffForExtract = {
+      page_id: "",
+      school_name: existing.agencyName ?? "",
+      page_url: "",
+      pagecrawl_link: "",
+      labels: [],
+      detected_at: "",
+      added_lines: Array.isArray(raw.added_lines) ? raw.added_lines.map(String) : [],
+      removed_lines: Array.isArray(raw.removed_lines) ? raw.removed_lines.map(String) : [],
+      edited_lines: Array.isArray(raw.edited_lines)
+        ? (raw.edited_lines as Array<{ old?: unknown; new?: unknown }>).map((e) => ({
+            old: String(e?.old ?? ""),
+            new: String(e?.new ?? ""),
+          }))
+        : [],
+      context: "",
+      full_contents: "",
+      previous_contents: "",
+    };
+    const {
+      extractStructuredListingIfCertain,
+      deriveReviewDisplayTitle,
+      RFP_NUMBER_SIGNAL_REGEX,
+      DATE_SIGNAL_REGEX,
+    } = await import("@/lib/pipeline/classifier");
+    const structured = extractStructuredListingIfCertain(diffForExtract)?.[0];
+    const allDiffText = [
+      ...diffForExtract.added_lines,
+      ...diffForExtract.edited_lines.map((e) => e.new),
+      ...diffForExtract.removed_lines,
+    ].join(" ");
+    if (!resolvedTitle) {
+      resolvedTitle = (
+        structured?.rfp_title ||
+        deriveReviewDisplayTitle(raw, existing.summary ?? "") ||
+        ""
+      ).trim();
+      if (resolvedTitle) {
+        updates.rfpTitle = resolvedTitle;
+      }
+    }
+    if (!resolvedId) {
+      resolvedId = (
+        structured?.rfp_id ||
+        allDiffText.match(RFP_NUMBER_SIGNAL_REGEX)?.[0]?.trim() ||
+        ""
+      ).trim();
+      if (resolvedId) {
+        updates.rfpId = resolvedId;
+      }
+    }
+    if (!resolvedDueDate) {
+      resolvedDueDate = (
+        structured?.due_date ||
+        allDiffText.match(DATE_SIGNAL_REGEX)?.[0]?.trim() ||
+        ""
+      ).trim();
+      if (resolvedDueDate) {
+        updates.dueDate = resolvedDueDate;
+        const parsedIso = parseDueDateToIso(resolvedDueDate);
+        if (parsedIso) {
+          updates.dueDateParsed = parsedIso;
+        }
+      }
+    }
+  }
+
   const [updated] = await db
     .update(schema.rfpChanges)
     .set(updates)
@@ -381,9 +461,9 @@ export async function PATCH(
       diff: (existing.rawDiff ?? {}) as unknown as NormalizedDiff,
       isRfpChange: parsed.data.changeType !== "not_relevant",
       changeType: parsed.data.changeType,
-      rfpTitle: existing.rfpTitle ?? "",
-      rfpNumber: existing.rfpId ?? "",
-      dueDate: existing.dueDate ?? "",
+      rfpTitle: resolvedTitle,
+      rfpNumber: resolvedId,
+      dueDate: resolvedDueDate,
     });
   }
 

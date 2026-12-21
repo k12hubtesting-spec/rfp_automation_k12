@@ -521,16 +521,17 @@ export async function GET(req: NextRequest) {
   const q = sp.get("q")?.trim().toLowerCase() || "";
   const pageNum = Math.max(1, Number(sp.get("page") || "1") || 1);
   const limit = Math.min(25, Math.max(1, Number(sp.get("limit") || "25") || 25));
+  const skipSummary = sp.get("skipSummary") === "1";
 
   const windowStart = getWindowStart(windowKey);
-  const allowedIds = await getAllowedConnectionIds(authCheck.user, null, authCheck.policy);
   const isMemberRestricted =
     authCheck.effectiveRole === "member" || authCheck.user.role === "member";
   const todayIst = getTodayIstDateString();
   const initialDb = getDb();
-  const hasUserSchools = isMemberRestricted
-    ? await detectUserSchoolsTable(initialDb)
-    : false;
+  const [allowedIds, hasUserSchools] = await Promise.all([
+    getAllowedConnectionIds(authCheck.user, null, authCheck.policy),
+    isMemberRestricted ? detectUserSchoolsTable(initialDb) : Promise.resolve(false),
+  ]);
   const memberUserId = isMemberRestricted && hasUserSchools ? authCheck.user.userId : null;
   const canUseRawSql = typeof (initialDb as { execute?: unknown }).execute === "function";
 
@@ -546,7 +547,7 @@ export async function GET(req: NextRequest) {
       pastDueHiddenCount: number;
       nonNewRfpCount: number;
       duplicateCount: number;
-    };
+    } | null;
     undoableDismissCount: number;
     total: number;
     page: number;
@@ -566,6 +567,7 @@ export async function GET(req: NextRequest) {
         q,
         pageNum,
         limit,
+        skipSummary,
         onQueryDone: () => {
           tQueryEnd = Date.now();
         },
@@ -626,6 +628,7 @@ async function executeFilteredReportsSql(
     q: string;
     pageNum: number;
     limit: number;
+    skipSummary?: boolean;
     onQueryDone?: () => void;
   }
 ) {
@@ -638,6 +641,7 @@ async function executeFilteredReportsSql(
     q,
     pageNum,
     limit,
+    skipSummary = false,
     onQueryDone,
   } = params;
   const hasDismissedTable = await detectDismissedRecordsTable(db);
@@ -682,7 +686,7 @@ async function executeFilteredReportsSql(
 
   const memberSchoolUrlScopeSql =
     memberUserId != null
-      ? memberAssociatedSchoolUrlSql(sql`s.id`, sql`s.normalized_url`, memberUserId)
+      ? sql`s.id IN (SELECT id FROM member_allowed_schools)`
       : sql`true`;
   const memberAttemptScopeSql =
     memberUserId != null
@@ -690,8 +694,18 @@ async function executeFilteredReportsSql(
       : sql`true`;
   const memberDupScopeSql =
     memberUserId != null
-      ? sql`(${memberAssociatedSchoolUrlSql(sql`sa.id`, sql`sa.normalized_url`, memberUserId)} OR ${memberAssociatedSchoolUrlSql(sql`sb.id`, sql`sb.normalized_url`, memberUserId)})`
+      ? sql`(sa.id IN (SELECT id FROM member_allowed_schools) OR sb.id IN (SELECT id FROM member_allowed_schools))`
       : sql`true`;
+
+  const memberAllowedCteSql =
+    memberUserId != null
+      ? sql`member_allowed_schools AS MATERIALIZED (
+          SELECT s_m.id
+          FROM schools s_m
+          WHERE s_m.is_test = false
+            AND ${memberAssociatedSchoolUrlSql(sql`s_m.id`, sql`s_m.normalized_url`, memberUserId)}
+        ),`
+      : sql``;
 
   const windowIso = windowStart ? windowStart.toISOString() : null;
   const ledgerWindowSql = windowIso ? sql`cl.updated_at >= ${windowIso}::timestamptz` : sql`true`;
@@ -712,6 +726,7 @@ async function executeFilteredReportsSql(
     includePl: boolean;
     includeDup: boolean;
   }) => sql`
+    ${memberAllowedCteSql}
     rc_base AS (
       SELECT
         rc.id,
@@ -735,14 +750,6 @@ async function executeFilteredReportsSql(
         AND ${rcWindowSql}
         ${rcNotDismissedSql}
     ),
-    pl_latest AS (
-      SELECT DISTINCT ON (pl.webhook_event_id)
-        pl.webhook_event_id,
-        pl.details
-      FROM processing_log pl
-      WHERE pl.webhook_event_id IS NOT NULL
-      ORDER BY pl.webhook_event_id, pl.id DESC
-    ),
     ledger_all AS (
       SELECT
         cl.id,
@@ -761,7 +768,13 @@ async function executeFilteredReportsSql(
         END AS category
       FROM check_ledger cl
       LEFT JOIN schools s ON s.id = cl.school_id
-      LEFT JOIN pl_latest pl_lat ON pl_lat.webhook_event_id = cl.webhook_event_id
+      LEFT JOIN LATERAL (
+        SELECT pl.details
+        FROM processing_log pl
+        WHERE pl.webhook_event_id = cl.webhook_event_id
+        ORDER BY pl.id DESC
+        LIMIT 1
+      ) pl_lat ON cl.webhook_event_id IS NOT NULL
       WHERE (cl.school_id IS NULL OR s.is_test = false)
         AND ${schoolScopeSql}
         AND ${memberSchoolUrlScopeSql}
@@ -876,7 +889,6 @@ async function executeFilteredReportsSql(
         OR ('Hidden from default view (change type: ' || rc.change_type || ')') ILIKE ${qPattern}
         OR rc.old_value ILIKE ${qPattern}
         OR rc.new_value ILIKE ${qPattern}
-        OR rc.raw_diff::text ILIKE ${qPattern}
       )`
     : sql`true`;
   const searchCondAttemptSql = qPattern
@@ -963,7 +975,13 @@ async function executeFilteredReportsSql(
         ${qPattern ? sql`
           INNER JOIN check_ledger cl ON cl.id = lv.id
           LEFT JOIN schools s ON s.id = cl.school_id
-          LEFT JOIN pl_latest pl_lat ON pl_lat.webhook_event_id = cl.webhook_event_id
+          LEFT JOIN LATERAL (
+            SELECT pl.details
+            FROM processing_log pl
+            WHERE pl.webhook_event_id = cl.webhook_event_id
+            ORDER BY pl.id DESC
+            LIMIT 1
+          ) pl_lat ON cl.webhook_event_id IS NOT NULL
           LEFT JOIN webhook_events we ON we.id = cl.webhook_event_id
           LEFT JOIN rfp_changes mt ON (jsonb_typeof(cl.linked_change_ids) = 'array' AND jsonb_array_length(cl.linked_change_ids) > 0 AND (cl.linked_change_ids->>0) ~ '^[0-9]+$' AND mt.id = (cl.linked_change_ids->>0)::int)
           WHERE ${searchCondLedgerSql}
@@ -1045,22 +1063,24 @@ async function executeFilteredReportsSql(
   `;
 
   const [summaryRes, pagedRes] = await Promise.all([
-    db.execute(summaryQuery),
+    skipSummary ? Promise.resolve(null) : db.execute(summaryQuery),
     db.execute(pagedQuery),
   ]);
 
-  const sRow = ((summaryRes as { rows?: PgRow[] }).rows?.[0] ?? {}) as PgRow;
-  const summary = {
-    totalChecked: Number(sRow.total_checked ?? 0),
-    acceptedWebhooks: Number(sRow.accepted_webhooks ?? 0),
-    rejectedWebhooks: Number(sRow.rejected_webhooks ?? 0),
-    savedChecks: Number(sRow.saved_checks ?? 0),
-    filteredOutCount: Number(sRow.filtered_out_count ?? 0),
-    pastDueHiddenCount: Number(sRow.past_due_hidden_count ?? 0),
-    nonNewRfpCount: Number(sRow.non_new_rfp_count ?? 0),
-    duplicateCount: Number(sRow.duplicate_count ?? 0),
-  };
-  const undoableDismissCount = Number(sRow.undoable_dismiss_count ?? 0);
+  const sRow = ((summaryRes as { rows?: PgRow[] } | null)?.rows?.[0] ?? {}) as PgRow;
+  const summary = summaryRes
+    ? {
+        totalChecked: Number(sRow.total_checked ?? 0),
+        acceptedWebhooks: Number(sRow.accepted_webhooks ?? 0),
+        rejectedWebhooks: Number(sRow.rejected_webhooks ?? 0),
+        savedChecks: Number(sRow.saved_checks ?? 0),
+        filteredOutCount: Number(sRow.filtered_out_count ?? 0),
+        pastDueHiddenCount: Number(sRow.past_due_hidden_count ?? 0),
+        nonNewRfpCount: Number(sRow.non_new_rfp_count ?? 0),
+        duplicateCount: Number(sRow.duplicate_count ?? 0),
+      }
+    : null;
+  const undoableDismissCount = summaryRes ? Number(sRow.undoable_dismiss_count ?? 0) : 0;
 
   const keyRows = ((pagedRes as { rows?: PgRow[] }).rows ?? []) as Array<{
     ref_kind: FilteredReportItem["refKind"];

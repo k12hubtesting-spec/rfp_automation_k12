@@ -622,13 +622,33 @@ export function JobsTab({
             </thead>
             <tbody className="divide-y divide-slate-200">
               {jobs.recentWebhooks.map((w) => (
-                <tr key={w.id}>
+                <tr
+                  key={w.id}
+                  className={w.processStatus === "failed" || w.processStatus === "error" ? "bg-red-50/50" : undefined}
+                >
                   <td className="px-4 py-2.5 font-mono text-xs">#{w.id}</td>
                   <td className="px-4 py-2.5 text-xs text-slate-600">
                     {formatIstDate(w.receivedAt)}
                   </td>
                   <td className="px-4 py-2.5 font-mono text-xs max-w-xs truncate">{w.dedupeKey}</td>
-                  <td className="px-4 py-2.5 text-xs">{w.processStatus}</td>
+                  <td className="px-4 py-2.5 text-xs">
+                    <span
+                      className={
+                        w.processStatus === "failed" || w.processStatus === "error"
+                          ? "inline-block px-1.5 py-0.5 rounded bg-red-100 text-red-800 font-semibold"
+                          : w.processStatus === "processed"
+                            ? "text-emerald-700 font-medium"
+                            : "text-amber-700 font-medium"
+                      }
+                    >
+                      {w.processStatus}
+                    </span>
+                    {w.error && (
+                      <div className="text-[11px] text-red-700 mt-0.5 max-w-xs truncate" title={w.error}>
+                        {w.error}
+                      </div>
+                    )}
+                  </td>
                   <td className="px-4 py-2.5">
                     <button
                       disabled={isActionBusy(`replay_${w.id}`)}

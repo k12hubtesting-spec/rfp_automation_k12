@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { signOut } from "next-auth/react";
+import { useAppDispatch } from "@/store/hooks";
+import { clearUser } from "@/store/slices/userSlice";
 import { useToast } from "./Toaster";
 import brandIcon from "@/assets/brand-icon.png";
 import {
@@ -109,6 +110,7 @@ export function Sidebar({
 }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const dispatch = useAppDispatch();
   const toast = useToast();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -130,6 +132,10 @@ export function Sidebar({
     setMobileOpen(false);
   }, [pathname]);
 
+  useEffect(() => {
+    router.prefetch("/login");
+  }, [router]);
+
   function toggleCollapsed() {
     setCollapsed((prev) => {
       const next = !prev;
@@ -147,8 +153,26 @@ export function Sidebar({
     setLoggingOut(true);
     setMenuOpen(false);
     setMobileOpen(false);
+    dispatch(clearUser());
     try {
-      await signOut({ redirect: false, redirectTo: "/login" });
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 1500);
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        keepalive: true,
+        signal: controller.signal,
+      })
+        .catch(() => null)
+        .finally(() => window.clearTimeout(timeoutId));
+      try {
+        if (typeof BroadcastChannel !== "undefined") {
+          const bc = new BroadcastChannel("next-auth");
+          bc.postMessage({ event: "session", data: { trigger: "signout" } });
+          bc.close();
+        }
+      } catch {
+        // Ignore cross-tab broadcast failures
+      }
       toast.info("Signed out.");
       router.replace("/login");
     } catch {

@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { computeCanonicalRfpKey, normalizeAgencyName } from "@/lib/dedupe/normalize";
+import { sameMomentItemsMatch } from "@/lib/dedupe/sameMomentMatch";
 import { parseDueDateToIso } from "@/lib/dateUtils";
 import { hasClosureOrAwardMarker } from "@/lib/pipeline/classifier";
 import { formatAssignmentSheetStatus, isShownUpdateType } from "@/lib/pipeline/updateLabels";
@@ -833,7 +834,7 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
       return { assigned: false, reason: "already_assigned", assignment: existingForChange };
     }
 
-    const [existing] = await tx
+    let [existing] = await tx
       .select()
       .from(schema.rfpAssignments)
       .where(
@@ -843,6 +844,65 @@ export async function assignRfpChangeIfEligible(input: AssignCandidateInput): Pr
         )
       )
       .limit(1);
+
+    // Fallback check for same-(schoolId, detectedAt) observation when an earlier assignment
+    // was created from an empty-title Manual Review row (e.g. "ag:1487:title::due:")
+    if (!existing && change.schoolId && change.detectedAt) {
+      const siblingChanges = await Promise.resolve(
+        tx
+          .select({
+            id: schema.rfpChanges.id,
+            rfpId: schema.rfpChanges.rfpId,
+            rfpTitle: schema.rfpChanges.rfpTitle,
+            rawDiff: schema.rfpChanges.rawDiff,
+          })
+          .from(schema.rfpChanges)
+          .where(
+            and(
+              eq(schema.rfpChanges.schoolId, change.schoolId),
+              eq(schema.rfpChanges.detectedAt, change.detectedAt),
+              ne(schema.rfpChanges.id, change.id)
+            )
+          )
+          .limit(25)
+      ).catch(() => []);
+
+      const matchingSiblingIds = siblingChanges
+        .filter((s) =>
+          sameMomentItemsMatch(
+            {
+              id: s.id,
+              rfpId: s.rfpId ?? "",
+              rfpTitle: s.rfpTitle ?? "",
+              rawDiff: (s.rawDiff as Record<string, unknown> | null) ?? null,
+            },
+            {
+              rfpId: change.rfpId,
+              rfpTitle: change.rfpTitle,
+              rawDiff: (change.rawDiff as Record<string, unknown> | null) ?? null,
+            }
+          )
+        )
+        .map((s) => s.id);
+
+      if (matchingSiblingIds.length > 0) {
+        const [siblingExisting] = await Promise.resolve(
+          tx
+            .select()
+            .from(schema.rfpAssignments)
+            .where(
+              and(
+                inArray(schema.rfpAssignments.rfpChangeId, matchingSiblingIds),
+                ne(schema.rfpAssignments.status, "reassigned")
+              )
+            )
+            .limit(1)
+        ).catch(() => []);
+        if (siblingExisting) {
+          existing = siblingExisting;
+        }
+      }
+    }
 
     if (isManualReview && existing && existing.status !== "withdrawn") {
       if (activeAssignees.length === 0) {

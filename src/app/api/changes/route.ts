@@ -88,7 +88,7 @@ export async function GET(req: NextRequest) {
     getAllowedConnectionIds(user, requestedOwnerId, policy),
     loadActiveAssigneesCached(),
     isManualReviewBackfillNeeded
-      ? ensureManualReviewBacklogAssigned({ limit: 25 })
+      ? ensureManualReviewBacklogAssigned({ limit: 5 })
           .then((n) => {
             assignedInlineCount = n;
             return n;
@@ -275,26 +275,21 @@ export async function GET(req: NextRequest) {
           pendingConds.push(sql`false`);
         }
       }
-      const [rows, countRows] = await Promise.all([
-        activeDb
-          .select({
-            id: schema.webhookEvents.id,
-            receivedAt: schema.webhookEvents.receivedAt,
-            processStatus: schema.webhookEvents.processStatus,
-            schoolName: sql<string>`COALESCE(${schema.webhookEvents.parsedBody}->'page'->>'name', ${schema.webhookEvents.parsedBody}->>'title', '')`,
-          })
-          .from(schema.webhookEvents)
-          .where(and(...pendingConds))
-          .orderBy(desc(schema.webhookEvents.receivedAt))
-          .limit(20),
-        activeDb
-          .select({ count: sql<number>`count(*)::int` })
-          .from(schema.webhookEvents)
-          .where(and(...pendingConds)),
-      ]);
+      const rows = await activeDb
+        .select({
+          id: schema.webhookEvents.id,
+          receivedAt: schema.webhookEvents.receivedAt,
+          processStatus: schema.webhookEvents.processStatus,
+          schoolName: sql<string>`COALESCE(${schema.webhookEvents.parsedBody}->'page'->>'name', ${schema.webhookEvents.parsedBody}->>'title', '')`,
+          totalCount: sql<number>`COUNT(*) OVER()::int`,
+        })
+        .from(schema.webhookEvents)
+        .where(and(...pendingConds))
+        .orderBy(desc(schema.webhookEvents.receivedAt))
+        .limit(20);
       return {
-        rows,
-        totalCount: Number(countRows[0]?.count ?? rows.length),
+        rows: rows.map(({ totalCount: _tc, ...rest }) => rest),
+        totalCount: Number(rows[0]?.totalCount ?? rows.length),
       };
     } catch {
       return { rows: [], totalCount: 0 };
@@ -413,7 +408,7 @@ export async function GET(req: NextRequest) {
 
       const childRows = await withDbRetry((activeDb) => {
         const qStart = Date.now();
-        return activeDb
+        const baseQuery = activeDb
           .select({
             groupKey: groupKeySql,
             dayIst: sql<string>`to_char(${schema.rfpChanges.detectedAt} AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD')`,
@@ -465,12 +460,19 @@ export async function GET(req: NextRequest) {
           })
           .from(schema.rfpChanges)
           .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
-          .leftJoin(schema.rfps, eq(schema.rfpChanges.rfpRowId, schema.rfps.id))
-          .leftJoin(
-            schema.pagecrawlConnections,
-            eq(schema.rfpChanges.connectionId, schema.pagecrawlConnections.id)
-          )
-          .leftJoin(schema.users, eq(schema.pagecrawlConnections.ownerUserId, schema.users.id))
+          .leftJoin(schema.rfps, eq(schema.rfpChanges.rfpRowId, schema.rfps.id));
+
+        const joinedQuery =
+          user.role === "admin"
+            ? baseQuery
+                .leftJoin(
+                  schema.pagecrawlConnections,
+                  eq(schema.rfpChanges.connectionId, schema.pagecrawlConnections.id)
+                )
+                .leftJoin(schema.users, eq(schema.pagecrawlConnections.ownerUserId, schema.users.id))
+            : baseQuery;
+
+        return joinedQuery
           .where(childCond)
           .orderBy(desc(schema.rfpChanges.detectedAt), desc(schema.rfpChanges.id))
           .finally(() => {
@@ -741,7 +743,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const needsMoreManualBackfill = assignedInlineCount >= 25;
+    const needsMoreManualBackfill = assignedInlineCount >= 5;
     if (shouldProcessWebhookInline() || needsMoreManualBackfill) {
       const shouldDrainPending =
         shouldProcessWebhookInline() && pendingTotalCount > 0 && Date.now() - lastChangesAutoDrainAt > 15_000;

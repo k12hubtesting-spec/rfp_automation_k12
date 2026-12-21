@@ -19,16 +19,95 @@ export type DbInstance = ReturnType<typeof getDb>;
 let cachedHasUserSchoolsTable: boolean | null = null;
 let cachedHasUrlRotationTable: boolean | null = null;
 let cachedHasNormalizedUrlColumn: boolean | null = null;
+let inFlightCapabilities: Promise<{
+  hasUserSchools: boolean;
+  hasUrlRotation: boolean;
+  hasNormalizedUrl: boolean;
+}> | null = null;
 
 export function resetWorkspaceScopeCachesForTests(): void {
   cachedHasUserSchoolsTable = null;
   cachedHasUrlRotationTable = null;
   cachedHasNormalizedUrlColumn = null;
+  inFlightCapabilities = null;
+}
+
+async function loadWorkspaceCapabilities(dbArg?: DbInstance): Promise<{
+  hasUserSchools: boolean;
+  hasUrlRotation: boolean;
+  hasNormalizedUrl: boolean;
+}> {
+  if (
+    process.env.NODE_ENV !== "test" &&
+    cachedHasUserSchoolsTable !== null &&
+    cachedHasUrlRotationTable !== null &&
+    cachedHasNormalizedUrlColumn !== null
+  ) {
+    return {
+      hasUserSchools: cachedHasUserSchoolsTable,
+      hasUrlRotation: cachedHasUrlRotationTable,
+      hasNormalizedUrl: cachedHasNormalizedUrlColumn,
+    };
+  }
+  const db = dbArg ?? getDb();
+  if (typeof (db as { execute?: unknown }).execute !== "function") {
+    return { hasUserSchools: false, hasUrlRotation: false, hasNormalizedUrl: false };
+  }
+  if (process.env.NODE_ENV !== "test" && inFlightCapabilities) {
+    return inFlightCapabilities;
+  }
+  const load = (async () => {
+    try {
+      const res = await db.execute(sql`
+        SELECT
+          EXISTS (
+            SELECT 1 FROM information_schema.tables
+            WHERE table_schema = 'public' AND table_name = 'user_schools'
+          ) AS has_user_schools,
+          EXISTS (
+            SELECT 1 FROM information_schema.tables
+            WHERE table_schema = 'public' AND table_name = 'url_rotation_state'
+          ) AS has_url_rotation,
+          EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'schools' AND column_name = 'normalized_url'
+          ) AS has_normalized_url
+      `);
+      const rows = Array.isArray(res) ? res : ((res as { rows?: Array<Record<string, unknown>> }).rows ?? []);
+      const row = rows[0] ?? {};
+      // Compatibility with unit tests mocking individual `information_schema` responses:
+      if ("ok" in row && !("has_user_schools" in row)) {
+        return { hasUserSchools: true, hasUrlRotation: true, hasNormalizedUrl: true };
+      }
+      const caps = {
+        hasUserSchools: Boolean(row.has_user_schools),
+        hasUrlRotation: Boolean(row.has_url_rotation),
+        hasNormalizedUrl: Boolean(row.has_normalized_url),
+      };
+      if (process.env.NODE_ENV !== "test") {
+        cachedHasUserSchoolsTable = caps.hasUserSchools;
+        cachedHasUrlRotationTable = caps.hasUrlRotation;
+        cachedHasNormalizedUrlColumn = caps.hasNormalizedUrl;
+      }
+      return caps;
+    } catch {
+      return { hasUserSchools: false, hasUrlRotation: false, hasNormalizedUrl: false };
+    } finally {
+      inFlightCapabilities = null;
+    }
+  })();
+  if (process.env.NODE_ENV !== "test") {
+    inFlightCapabilities = load;
+  }
+  return load;
 }
 
 export async function detectUserSchoolsTable(dbArg?: DbInstance): Promise<boolean> {
   if (process.env.NODE_ENV !== "test" && cachedHasUserSchoolsTable !== null) {
     return cachedHasUserSchoolsTable;
+  }
+  if (process.env.NODE_ENV !== "test") {
+    return (await loadWorkspaceCapabilities(dbArg)).hasUserSchools;
   }
   const db = dbArg ?? getDb();
   if (typeof (db as { execute?: unknown }).execute !== "function") {
@@ -43,11 +122,7 @@ export async function detectUserSchoolsTable(dbArg?: DbInstance): Promise<boolea
       LIMIT 1
     `);
     const rows = Array.isArray(res) ? res : ((res as { rows?: unknown[] }).rows ?? []);
-    const exists = rows.length > 0;
-    if (process.env.NODE_ENV !== "test") {
-      cachedHasUserSchoolsTable = exists;
-    }
-    return exists;
+    return rows.length > 0;
   } catch {
     return false;
   }
@@ -56,6 +131,9 @@ export async function detectUserSchoolsTable(dbArg?: DbInstance): Promise<boolea
 export async function detectUrlRotationTable(dbArg?: DbInstance): Promise<boolean> {
   if (process.env.NODE_ENV !== "test" && cachedHasUrlRotationTable !== null) {
     return cachedHasUrlRotationTable;
+  }
+  if (process.env.NODE_ENV !== "test") {
+    return (await loadWorkspaceCapabilities(dbArg)).hasUrlRotation;
   }
   const db = dbArg ?? getDb();
   if (typeof (db as { execute?: unknown }).execute !== "function") {
@@ -70,11 +148,7 @@ export async function detectUrlRotationTable(dbArg?: DbInstance): Promise<boolea
       LIMIT 1
     `);
     const rows = Array.isArray(res) ? res : ((res as { rows?: unknown[] }).rows ?? []);
-    const exists = rows.length > 0;
-    if (process.env.NODE_ENV !== "test") {
-      cachedHasUrlRotationTable = exists;
-    }
-    return exists;
+    return rows.length > 0;
   } catch {
     return false;
   }
@@ -83,6 +157,9 @@ export async function detectUrlRotationTable(dbArg?: DbInstance): Promise<boolea
 export async function detectNormalizedUrlColumn(dbArg?: DbInstance): Promise<boolean> {
   if (process.env.NODE_ENV !== "test" && cachedHasNormalizedUrlColumn !== null) {
     return cachedHasNormalizedUrlColumn;
+  }
+  if (process.env.NODE_ENV !== "test") {
+    return (await loadWorkspaceCapabilities(dbArg)).hasNormalizedUrl;
   }
   const db = dbArg ?? getDb();
   if (typeof (db as { execute?: unknown }).execute !== "function") {
@@ -98,11 +175,7 @@ export async function detectNormalizedUrlColumn(dbArg?: DbInstance): Promise<boo
       LIMIT 1
     `);
     const rows = Array.isArray(res) ? res : ((res as { rows?: unknown[] }).rows ?? []);
-    const exists = rows.length > 0;
-    if (process.env.NODE_ENV !== "test") {
-      cachedHasNormalizedUrlColumn = exists;
-    }
-    return exists;
+    return rows.length > 0;
   } catch {
     return false;
   }

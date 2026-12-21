@@ -21,10 +21,12 @@ export const DEFAULT_ACCESS_POLICY: AccessPolicyData = {
 export const PREVIEW_MEMBER_COOKIE = "rfp_preview_member";
 
 let cachedAccessPolicy: { loadedAt: number; value: AccessPolicyData } | null = null;
+let inFlightAccessPolicy: Promise<AccessPolicyData> | null = null;
 const ACCESS_POLICY_TTL_MS = 60_000;
 
 export function invalidateAccessPolicyCache(): void {
   cachedAccessPolicy = null;
+  inFlightAccessPolicy = null;
 }
 
 export async function getAccessPolicy(): Promise<AccessPolicyData> {
@@ -35,29 +37,40 @@ export async function getAccessPolicy(): Promise<AccessPolicyData> {
   ) {
     return cachedAccessPolicy.value;
   }
-  try {
-    const db = getDb();
-    const [row] = await db
-      .select()
-      .from(schema.accessPolicyConfig)
-      .where(eq(schema.accessPolicyConfig.id, 1))
-      .limit(1);
-    const val: AccessPolicyData = !row
-      ? { ...DEFAULT_ACCESS_POLICY }
-      : {
-          teamWideAccess: row.teamWideAccess ?? true,
-          blockedPages: Array.isArray(row.blockedPages) ? row.blockedPages : [],
-          blockedApis: Array.isArray(row.blockedApis) ? row.blockedApis : [],
-          blockedFields: Array.isArray(row.blockedFields) ? row.blockedFields : [],
-          blockedActions: Array.isArray(row.blockedActions) ? row.blockedActions : [],
-        };
-    if (process.env.NODE_ENV !== "test") {
-      cachedAccessPolicy = { loadedAt: Date.now(), value: val };
-    }
-    return val;
-  } catch {
-    return { ...DEFAULT_ACCESS_POLICY };
+  if (process.env.NODE_ENV !== "test" && inFlightAccessPolicy) {
+    return inFlightAccessPolicy;
   }
+  const load = (async (): Promise<AccessPolicyData> => {
+    try {
+      const db = getDb();
+      const [row] = await db
+        .select()
+        .from(schema.accessPolicyConfig)
+        .where(eq(schema.accessPolicyConfig.id, 1))
+        .limit(1);
+      const val: AccessPolicyData = !row
+        ? { ...DEFAULT_ACCESS_POLICY }
+        : {
+            teamWideAccess: row.teamWideAccess ?? true,
+            blockedPages: Array.isArray(row.blockedPages) ? row.blockedPages : [],
+            blockedApis: Array.isArray(row.blockedApis) ? row.blockedApis : [],
+            blockedFields: Array.isArray(row.blockedFields) ? row.blockedFields : [],
+            blockedActions: Array.isArray(row.blockedActions) ? row.blockedActions : [],
+          };
+      if (process.env.NODE_ENV !== "test") {
+        cachedAccessPolicy = { loadedAt: Date.now(), value: val };
+      }
+      return val;
+    } catch {
+      return { ...DEFAULT_ACCESS_POLICY };
+    } finally {
+      inFlightAccessPolicy = null;
+    }
+  })();
+  if (process.env.NODE_ENV !== "test") {
+    inFlightAccessPolicy = load;
+  }
+  return load;
 }
 
 export function isPageBlocked(pathname: string, policy: AccessPolicyData, effectiveRole: "admin" | "member"): boolean {

@@ -141,6 +141,9 @@ export function FilteredReportsClient() {
 
   const reportsAbortRef = useRef<AbortController | null>(null);
 
+  const lastSummaryKeyRef = useRef<string>("");
+  const summaryLoadedRef = useRef<boolean>(false);
+
   const loadReports = useCallback(
     (opts?: { silent?: boolean }) => {
       reportsAbortRef.current?.abort();
@@ -148,6 +151,9 @@ export function FilteredReportsClient() {
       reportsAbortRef.current = controller;
       if (!opts?.silent) setLoading(true);
       setError("");
+      const summaryKey = `${windowKey}`;
+      const canSkipSummary =
+        !opts?.silent && summaryLoadedRef.current && lastSummaryKeyRef.current === summaryKey;
       const params = new URLSearchParams({
         window: windowKey,
         category,
@@ -155,6 +161,7 @@ export function FilteredReportsClient() {
         limit: "25",
       });
       if (debouncedQ) params.set("q", debouncedQ);
+      if (canSkipSummary) params.set("skipSummary", "1");
 
       fetch(`/api/filtered-reports?${params.toString()}`, {
         cache: "no-store",
@@ -166,7 +173,11 @@ export function FilteredReportsClient() {
         })
         .then((data) => {
           setItems(data.items ?? []);
-          setSummary(data.summary ?? null);
+          if (data.summary) {
+            setSummary(data.summary);
+            summaryLoadedRef.current = true;
+            lastSummaryKeyRef.current = summaryKey;
+          }
           setTotal(data.total ?? 0);
           setTotalPages(data.totalPages ?? 1);
         })

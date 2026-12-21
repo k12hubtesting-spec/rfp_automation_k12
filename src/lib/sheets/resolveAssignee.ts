@@ -9,10 +9,12 @@ export interface AssigneeCandidate {
 }
 
 let cachedAssignees: { loadedAt: number; rows: Array<{ id: number; name: string; tabName: string; userId: number | null }> } | null = null;
+let inFlightAssignees: Promise<Array<{ id: number; name: string; tabName: string; userId: number | null }>> | null = null;
 const ASSIGNEES_TTL_MS = 30_000;
 
 export function invalidateAssigneesCache(): void {
   cachedAssignees = null;
+  inFlightAssignees = null;
 }
 
 export async function loadActiveAssigneesCached(): Promise<
@@ -25,42 +27,53 @@ export async function loadActiveAssigneesCached(): Promise<
   ) {
     return cachedAssignees.rows;
   }
-  try {
-    const db = getDb();
-    if (!schema.assignmentAssignees) return [];
-    const rawRows = await db
-      .select({
-        id: schema.assignmentAssignees.id,
-        name: schema.assignmentAssignees.name,
-        tabName: schema.assignmentAssignees.tabName,
-        userId: schema.assignmentAssignees.userId,
-      })
-      .from(schema.assignmentAssignees)
-      .where(eq(schema.assignmentAssignees.isActive, true))
-      .orderBy(asc(schema.assignmentAssignees.sortOrder), asc(schema.assignmentAssignees.id));
-    const userIds = rawRows.map((r) => r.userId).filter((uid): uid is number => uid != null && uid > 0);
-    const disabledUserIds = new Set<number>();
-    if (userIds.length > 0 && "users" in schema && schema.users) {
-      const userRows = await Promise.resolve(
-        db
-          .select({ id: schema.users.id, isActive: schema.users.isActive })
-          .from(schema.users)
-          .where(inArray(schema.users.id, userIds))
-      ).catch(() => []);
-      for (const u of userRows) {
-        if (u && u.isActive === false && u.id != null) {
-          disabledUserIds.add(u.id);
+  if (process.env.NODE_ENV !== "test" && inFlightAssignees) {
+    return inFlightAssignees;
+  }
+  const load = (async () => {
+    try {
+      const db = getDb();
+      if (!schema.assignmentAssignees) return [];
+      const rawRows = await db
+        .select({
+          id: schema.assignmentAssignees.id,
+          name: schema.assignmentAssignees.name,
+          tabName: schema.assignmentAssignees.tabName,
+          userId: schema.assignmentAssignees.userId,
+        })
+        .from(schema.assignmentAssignees)
+        .where(eq(schema.assignmentAssignees.isActive, true))
+        .orderBy(asc(schema.assignmentAssignees.sortOrder), asc(schema.assignmentAssignees.id));
+      const userIds = rawRows.map((r) => r.userId).filter((uid): uid is number => uid != null && uid > 0);
+      const disabledUserIds = new Set<number>();
+      if (userIds.length > 0 && "users" in schema && schema.users) {
+        const userRows = await Promise.resolve(
+          db
+            .select({ id: schema.users.id, isActive: schema.users.isActive })
+            .from(schema.users)
+            .where(inArray(schema.users.id, userIds))
+        ).catch(() => []);
+        for (const u of userRows) {
+          if (u && u.isActive === false && u.id != null) {
+            disabledUserIds.add(u.id);
+          }
         }
       }
+      const rows = rawRows.filter((r) => r.userId == null || !disabledUserIds.has(r.userId));
+      if (process.env.NODE_ENV !== "test") {
+        cachedAssignees = { loadedAt: Date.now(), rows };
+      }
+      return rows;
+    } catch {
+      return [];
+    } finally {
+      inFlightAssignees = null;
     }
-    const rows = rawRows.filter((r) => r.userId == null || !disabledUserIds.has(r.userId));
-    if (process.env.NODE_ENV !== "test") {
-      cachedAssignees = { loadedAt: Date.now(), rows };
-    }
-    return rows;
-  } catch {
-    return [];
+  })();
+  if (process.env.NODE_ENV !== "test") {
+    inFlightAssignees = load;
   }
+  return load;
 }
 
 export function resolveAssigneeNameForUser(

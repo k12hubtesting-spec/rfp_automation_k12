@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db";
+import { isTransientDbError, withDbRetry } from "@/db/retry";
 import {
   ClassifierDailyQuotaError,
   ClassifierRateLimitError,
@@ -13,7 +14,8 @@ import {
   getExplicitEnvPublicBaseUrl,
   runWebhookWatchdog,
 } from "@/lib/pagecrawl/webhookWatchdog";
-import { recoverStuckProcessingEvents } from "@/lib/queue/recovery";
+import * as recoveryMod from "@/lib/queue/recovery";
+const { recoverStuckProcessingEvents } = recoveryMod;
 import { runPollSync } from "@/lib/reconciliation/reconcile";
 import { flushPendingAssignmentsToSheet } from "@/lib/sheets/assign";
 import { runSheetSync } from "@/lib/sheets/sync";
@@ -198,6 +200,32 @@ export async function processPendingWebhookSafe(
       return { status: "rate_limited" };
     }
 
+    if (isTransientDbError(err)) {
+      await withDbRetry(async (freshDb) => {
+        const [ev] = await freshDb
+          .select({
+            processStatus: schema.webhookEvents.processStatus,
+            classificationAttempts: schema.webhookEvents.classificationAttempts,
+          })
+          .from(schema.webhookEvents)
+          .where(eq(schema.webhookEvents.id, webhookEventId))
+          .limit(1);
+        const attempts = ev?.classificationAttempts ?? 0;
+        if (ev && ev.processStatus === "processing" && attempts < 5) {
+          const msg = err instanceof Error ? err.message : String(err);
+          await freshDb
+            .update(schema.webhookEvents)
+            .set({
+              processStatus: "pending",
+              processingStartedAt: null,
+              classificationAttempts: attempts + 1,
+              error: `Transient DB error (pending retry ${attempts + 1}/5): ${msg}`,
+            })
+            .where(eq(schema.webhookEvents.id, webhookEventId));
+        }
+      }).catch(() => {});
+    }
+
     return { status: "failed" };
   }
 }
@@ -325,6 +353,16 @@ export async function drainPendingWebhooks(
 
   try {
     await recoverStuckProcessingEvents(STUCK_PROCESSING_AGE_MINUTES, false).catch(() => null);
+    try {
+      const maybeRecoverFailed = (
+        recoveryMod as { recoverTransientFailedWebhooks?: (h?: number, m?: number) => Promise<unknown> }
+      ).recoverTransientFailedWebhooks;
+      if (typeof maybeRecoverFailed === "function") {
+        await maybeRecoverFailed(72, 5).catch(() => null);
+      }
+    } catch {
+      // Optional in partial mocks of @/lib/queue/recovery
+    }
 
     const db = getDb();
     const rows = await db

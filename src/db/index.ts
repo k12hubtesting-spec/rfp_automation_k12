@@ -21,13 +21,17 @@ function isPoolClosed(pool: Pool | undefined): boolean {
 
 function createPool(): Pool {
   const env = getEnv({ requireAuth: false, requireDb: true });
-  const isServerless = Boolean(process.env.VERCEL);
+  const isServerless = Boolean(
+    process.env.VERCEL ||
+      process.env.AWS_LAMBDA_FUNCTION_NAME ||
+      process.env.AZURE_FUNCTIONS_ENVIRONMENT
+  );
   const pool = new Pool({
     connectionString: env.DATABASE_URL,
-    // Keep serverless pool compact per instance to protect Neon connection limits
-    max: isServerless ? 5 : 15,
-    idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 15_000,
+    // Allow sufficient concurrent query slots per serverless function while keeping Neon/Azure limits safe
+    max: isServerless ? 10 : 20,
+    idleTimeoutMillis: isServerless ? 30_000 : 120_000,
+    connectionTimeoutMillis: 10_000,
     query_timeout: 25_000,
     statement_timeout: 25_000,
     keepAlive: true,

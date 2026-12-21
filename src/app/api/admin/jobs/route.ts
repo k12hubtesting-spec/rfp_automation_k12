@@ -39,8 +39,13 @@ export async function GET(req: NextRequest) {
   try {
     const [
       recentWebhooks,
+      recentFailedWebhooks,
       recentLogs,
       recentJobRuns,
+      latestReconciliationRows,
+      latestSheetSyncRows,
+      latestPollRows,
+      latestCatchupRows,
       [newestLedger],
       webhookAttempts,
       attemptCountRows,
@@ -67,6 +72,25 @@ export async function GET(req: NextRequest) {
           .from(schema.webhookEvents)
           .orderBy(desc(schema.webhookEvents.receivedAt))
           .limit(30),
+        Promise.resolve(
+          db
+            .select({
+              id: schema.webhookEvents.id,
+              receivedAt: schema.webhookEvents.receivedAt,
+              dedupeKey: schema.webhookEvents.dedupeKey,
+              processStatus: schema.webhookEvents.processStatus,
+              error: schema.webhookEvents.error,
+            })
+            .from(schema.webhookEvents)
+            .where(
+              sql`${schema.webhookEvents.receivedAt} >= NOW() - INTERVAL '72 hours' AND ${notInArray(
+                schema.webhookEvents.processStatus,
+                ["pending", "processing", "paused_quota", "processed"]
+              )}`
+            )
+            .orderBy(desc(schema.webhookEvents.receivedAt))
+            .limit(10)
+        ).catch(() => []),
         db
           .select()
           .from(schema.processingLog)
@@ -77,6 +101,38 @@ export async function GET(req: NextRequest) {
           .from(schema.jobRuns)
           .orderBy(desc(schema.jobRuns.startedAt))
           .limit(60),
+        Promise.resolve(
+          db
+            .select()
+            .from(schema.jobRuns)
+            .where(eq(schema.jobRuns.jobType, "reconciliation"))
+            .orderBy(desc(schema.jobRuns.startedAt))
+            .limit(1)
+        ).catch(() => []),
+        Promise.resolve(
+          db
+            .select()
+            .from(schema.jobRuns)
+            .where(eq(schema.jobRuns.jobType, "sheet_sync"))
+            .orderBy(desc(schema.jobRuns.startedAt))
+            .limit(1)
+        ).catch(() => []),
+        Promise.resolve(
+          db
+            .select()
+            .from(schema.jobRuns)
+            .where(eq(schema.jobRuns.jobType, "poll_sync"))
+            .orderBy(desc(schema.jobRuns.startedAt))
+            .limit(1)
+        ).catch(() => []),
+        Promise.resolve(
+          db
+            .select()
+            .from(schema.jobRuns)
+            .where(eq(schema.jobRuns.jobType, "catchup_sync"))
+            .orderBy(desc(schema.jobRuns.startedAt))
+            .limit(1)
+        ).catch(() => []),
         Promise.resolve(
           db
             .select({ receivedAt: schema.checkLedger.receivedAt })
@@ -203,10 +259,19 @@ export async function GET(req: NextRequest) {
       ])
     );
 
-    const lastReconciliation = recentJobRuns.find((r) => r.jobType === "reconciliation");
-    const lastSheetSync = recentJobRuns.find((r) => r.jobType === "sheet_sync");
-    const lastPoll = recentJobRuns.find((r) => r.jobType === "poll_sync");
-    const lastCatchup = recentJobRuns.find((r) => r.jobType === "catchup_sync");
+    const mergedWebhooks = [
+      ...recentFailedWebhooks,
+      ...recentWebhooks.filter((w) => !recentFailedWebhooks.some((f) => f.id === w.id)),
+    ].slice(0, 40);
+
+    const lastReconciliation =
+      latestReconciliationRows[0] ?? recentJobRuns.find((r) => r.jobType === "reconciliation");
+    const lastSheetSync =
+      latestSheetSyncRows[0] ?? recentJobRuns.find((r) => r.jobType === "sheet_sync");
+    const lastPoll =
+      latestPollRows[0] ?? recentJobRuns.find((r) => r.jobType === "poll_sync");
+    const lastCatchup =
+      latestCatchupRows[0] ?? recentJobRuns.find((r) => r.jobType === "catchup_sync");
     const lastSuccessfulSync = recentJobRuns.find(
       (r) =>
         (r.jobType === "catchup_sync" || r.jobType === "poll_sync" || r.jobType === "reconciliation") &&
@@ -308,7 +373,7 @@ export async function GET(req: NextRequest) {
     }
 
     return NextResponse.json({
-      recentWebhooks,
+      recentWebhooks: mergedWebhooks,
       recentLogs,
       lastReconciliation: lastReconciliation ?? null,
       lastSheetSync: lastSheetSync ?? null,

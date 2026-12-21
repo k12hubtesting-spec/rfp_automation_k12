@@ -23,11 +23,16 @@ export async function GET(req: NextRequest) {
   const requestedOwnerId = sp.get("ownerId") ? Number(sp.get("ownerId")) : null;
   const db = getDb();
   const isMemberRestricted = authCheck.effectiveRole === "member" || authCheck.user.role === "member";
-  const hasUserSchools = isMemberRestricted ? await detectUserSchoolsTable(db) : false;
+  const [hasUserSchools, hasNormalizedUrl] = await Promise.all([
+    isMemberRestricted ? detectUserSchoolsTable(db) : Promise.resolve(false),
+    typeof (db as { execute?: unknown }).execute === "function"
+      ? detectNormalizedUrlColumn(db)
+      : Promise.resolve(false),
+  ]);
   const allowedIds =
     isMemberRestricted && hasUserSchools
       ? null
-      : await getAllowedConnectionIds(authCheck.user, requestedOwnerId);
+      : await getAllowedConnectionIds(authCheck.user, requestedOwnerId, authCheck.policy);
   const scopeCond =
     isMemberRestricted && hasUserSchools
       ? memberUserSchoolCondition(schema.schools.id, authCheck.user.userId)
@@ -69,23 +74,13 @@ export async function GET(req: NextRequest) {
         inArray(schema.schools.contentState, ATTENTION_STATES)
       )!;
 
-  const hasNormalizedUrl =
-    typeof (db as { execute?: unknown }).execute === "function"
-      ? await detectNormalizedUrlColumn(db)
-      : false;
-
   let total = 0;
   let statusCounts: Array<{ status: string; count: number }> = [];
   let items: Array<Record<string, unknown>> = [];
 
   if (hasNormalizedUrl) {
     const urlKeyExpr = dedupSchoolUrlKeySql();
-    const [countRes, statusRes, itemsRes] = await Promise.all([
-      db.execute(sql`
-        SELECT COUNT(DISTINCT ${urlKeyExpr})::int AS count
-        FROM schools
-        WHERE ${whereClause}
-      `),
+    const [statusRes, itemsRes] = await Promise.all([
       db.execute(sql`
         SELECT status, COUNT(*)::int AS count
         FROM (
@@ -109,7 +104,8 @@ export async function GET(req: NextRequest) {
           dedup.content_state_reason AS "errorMessage",
           dedup.created_at AS "firstSeen",
           COALESCE(dedup.last_content_seen_at, dedup.updated_at) AS "lastSeen",
-          NULL AS "resolvedAt"
+          NULL AS "resolvedAt",
+          COUNT(*) OVER()::int AS "totalCount"
         FROM (
           SELECT DISTINCT ON (${urlKeyExpr})
             schools.id,
@@ -130,12 +126,21 @@ export async function GET(req: NextRequest) {
         OFFSET ${offset}
       `),
     ]);
-    const cRows = Array.isArray(countRes) ? countRes : ((countRes as { rows?: Array<Record<string, unknown>> }).rows ?? []);
     const sRows = Array.isArray(statusRes) ? statusRes : ((statusRes as { rows?: Array<Record<string, unknown>> }).rows ?? []);
     const iRows = Array.isArray(itemsRes) ? itemsRes : ((itemsRes as { rows?: Array<Record<string, unknown>> }).rows ?? []);
-    total = Number(cRows[0]?.count ?? 0);
+    if (iRows.length > 0) {
+      total = Number(iRows[0]?.totalCount ?? iRows.length);
+    } else if (offset > 0) {
+      const countRes = await db.execute(sql`
+        SELECT COUNT(DISTINCT ${urlKeyExpr})::int AS count
+        FROM schools
+        WHERE ${whereClause}
+      `);
+      const cRows = Array.isArray(countRes) ? countRes : ((countRes as { rows?: Array<Record<string, unknown>> }).rows ?? []);
+      total = Number(cRows[0]?.count ?? 0);
+    }
     statusCounts = sRows as Array<{ status: string; count: number }>;
-    items = iRows;
+    items = iRows.map(({ totalCount: _tc, ...rest }) => rest);
   } else {
     const [[countRow], rawStatusCounts, rawItems] = await Promise.all([
       db

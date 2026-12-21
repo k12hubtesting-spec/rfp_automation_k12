@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { and, desc, eq, gt, ilike, isNull, or, sql, SQL } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
@@ -17,6 +17,9 @@ import {
 } from "@/lib/dismissed/service";
 
 export const dynamic = "force-dynamic";
+
+let lastDismissedExpirySweepAt = 0;
+const DISMISSED_EXPIRY_SWEEP_INTERVAL_MS = 5 * 60_000;
 
 const SOURCE_LABELS: Record<string, string> = {
   new_rfps: "New RFPs",
@@ -49,12 +52,26 @@ export async function GET(req: NextRequest) {
   }
 
   const now = new Date();
-  await softDeleteExpiredDismissedRecords(now, db).catch(() => 0);
-
   const isMemberRestricted =
     authCheck.effectiveRole === "member" || authCheck.user.role === "member";
   const sp = req.nextUrl.searchParams;
   const detailId = Number(sp.get("detailId") || "0");
+
+  // Trigger non-blocking expiry cleanup at most once every 5 minutes on list reads;
+  // reads already enforce `expires_at > now`, so UI results remain strictly fresh.
+  if (
+    !(Number.isInteger(detailId) && detailId > 0) &&
+    Date.now() - lastDismissedExpirySweepAt > DISMISSED_EXPIRY_SWEEP_INTERVAL_MS
+  ) {
+    lastDismissedExpirySweepAt = Date.now();
+    try {
+      after(async () => {
+        await softDeleteExpiredDismissedRecords(new Date()).catch(() => 0);
+      });
+    } catch {
+      // Outside Next.js request scope (unit tests)
+    }
+  }
 
   if (Number.isInteger(detailId) && detailId > 0) {
     const conds: SQL[] = [

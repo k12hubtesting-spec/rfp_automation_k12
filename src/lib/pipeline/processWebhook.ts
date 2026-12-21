@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { and, eq, or } from "drizzle-orm";
 import { getDb, schema } from "@/db";
+import { isTransientDbError, withDbRetry } from "@/db/retry";
 import { CLASSIFIER_CONFIG, CURRENT_PIPELINE_VERSION, SHOWN_UPDATE_CHANGE_TYPES } from "@/config/classifier";
 import { decryptSecret } from "@/lib/crypto";
 import {
@@ -43,8 +44,54 @@ import {
 } from "./classifier";
 import { computeCanonicalRfpKey, resolveOrCreateAgency } from "@/lib/dedupe/service";
 import { normalizeRfpNumber, normalizeTitle } from "@/lib/dedupe/normalize";
+import { sameMomentItemsMatch } from "@/lib/dedupe/sameMomentMatch";
 import { classifyEducationLevel } from "@/lib/sources/educationFilter";
 import { parseDueDateToIso } from "@/lib/dateUtils";
+
+export interface SameMomentChangeCandidate {
+  id: number;
+  changeKey: string;
+  dedupeSignature: string | null;
+  changeType: string;
+  rfpId: string | null;
+  rfpTitle: string | null;
+  reviewStatus: string;
+  notes: string;
+  adminCorrected: boolean;
+  pipelineVersion: string;
+  needsReclassify: boolean;
+  rawDiff: Record<string, unknown> | null;
+}
+
+export function findMatchingSameMomentChange(
+  candidates: SameMomentChangeCandidate[],
+  claimedIds: Set<number>,
+  input: {
+    dedupeSignature: string;
+    itemKey: string;
+    resolvedId: string;
+    resolvedTitle: string;
+    cleanAddedLines: string[];
+    cleanEditedNewLines: string[];
+  }
+): SameMomentChangeCandidate | undefined {
+  const available = candidates.filter((c) => !claimedIds.has(c.id));
+  if (available.length === 0) return undefined;
+
+  const exact = available.find(
+    (c) => c.dedupeSignature === input.dedupeSignature || c.changeKey === input.itemKey
+  );
+  if (exact) return exact;
+
+  return available.find((c) =>
+    sameMomentItemsMatch(c, {
+      rfpId: input.resolvedId,
+      rfpTitle: input.resolvedTitle,
+      addedLines: input.cleanAddedLines,
+      editedNewLines: input.cleanEditedNewLines,
+    })
+  );
+}
 
 export interface ProcessWebhookResult {
   status: "saved" | "filtered_noise" | "baseline" | "needs_review" | "page_error" | "skipped" | "error";
@@ -575,6 +622,32 @@ export async function processWebhookEvent(
       isProcurementPage: isProcPage,
     });
 
+    const detectedAtDate = new Date(parsed.diff.detected_at);
+    const sameMomentChanges: SameMomentChangeCandidate[] = await db
+      .select({
+        id: schema.rfpChanges.id,
+        changeKey: schema.rfpChanges.changeKey,
+        dedupeSignature: schema.rfpChanges.dedupeSignature,
+        changeType: schema.rfpChanges.changeType,
+        rfpId: schema.rfpChanges.rfpId,
+        rfpTitle: schema.rfpChanges.rfpTitle,
+        reviewStatus: schema.rfpChanges.reviewStatus,
+        notes: schema.rfpChanges.notes,
+        adminCorrected: schema.rfpChanges.adminCorrected,
+        pipelineVersion: schema.rfpChanges.pipelineVersion,
+        needsReclassify: schema.rfpChanges.needsReclassify,
+        rawDiff: schema.rfpChanges.rawDiff,
+      })
+      .from(schema.rfpChanges)
+      .where(
+        and(
+          eq(schema.rfpChanges.schoolId, school.id),
+          eq(schema.rfpChanges.detectedAt, detectedAtDate)
+        )
+      )
+      .limit(25);
+    const claimedSameMomentIds = new Set<number>();
+
     const createdChangeIds: number[] = [];
     const matchedExistingIds: number[] = [];
     let anyNeedsReview = false;
@@ -678,7 +751,6 @@ export async function processWebhookEvent(
         item.change_type === "new_rfp"
           ? reviewDecision.needsReview || quality.forceNeedsReview
           : reviewDecision.needsReview;
-      if (needsReview) anyNeedsReview = true;
 
       const itemKey = crypto
         .createHash("sha256")
@@ -739,6 +811,73 @@ export async function processWebhookEvent(
           summary: `${supportDoc.label} without RFP number; parent RFP ambiguous across multiple listings (needs review).`,
         };
       }
+
+      const refPart =
+        normalizeRfpNumber(resolvedId) ||
+        normalizeTitle(resolvedTitle).replace(/^\d+[a-z]?\s+/, "").slice(0, 80) ||
+        String(idx);
+      const dayIst = detectedAtDate.toLocaleDateString("en-CA", {
+        timeZone: "Asia/Kolkata",
+      });
+      const dedupeSignature = `pc:conn:${connectionId ?? 0}:school:${school.id}:type:${item.change_type}:ref:${refPart}:day:${dayIst}`;
+
+      const modelName = classified.model || getActiveClassifierModel();
+      let existingSig: SameMomentChangeCandidate | undefined = findMatchingSameMomentChange(
+        sameMomentChanges,
+        claimedSameMomentIds,
+        {
+          dedupeSignature,
+          itemKey,
+          resolvedId,
+          resolvedTitle,
+          cleanAddedLines: cleanDiff.added_lines,
+          cleanEditedNewLines: cleanDiff.edited_lines.map((e) => e.new),
+        }
+      );
+      if (!existingSig) {
+        const [sigRow] = await db
+          .select({
+            id: schema.rfpChanges.id,
+            changeKey: schema.rfpChanges.changeKey,
+            dedupeSignature: schema.rfpChanges.dedupeSignature,
+            changeType: schema.rfpChanges.changeType,
+            rfpId: schema.rfpChanges.rfpId,
+            rfpTitle: schema.rfpChanges.rfpTitle,
+            reviewStatus: schema.rfpChanges.reviewStatus,
+            notes: schema.rfpChanges.notes,
+            adminCorrected: schema.rfpChanges.adminCorrected,
+            pipelineVersion: schema.rfpChanges.pipelineVersion,
+            needsReclassify: schema.rfpChanges.needsReclassify,
+            rawDiff: schema.rfpChanges.rawDiff,
+          })
+          .from(schema.rfpChanges)
+          .where(eq(schema.rfpChanges.dedupeSignature, dedupeSignature))
+          .limit(1);
+        existingSig = sigRow;
+      }
+
+      if (existingSig) {
+        claimedSameMomentIds.add(existingSig.id);
+        const isPreserved =
+          existingSig.adminCorrected ||
+          existingSig.reviewStatus !== "new" ||
+          existingSig.notes !== "";
+        const shouldReprocessInPlace =
+          !isPreserved &&
+          (existingSig.pipelineVersion !== CURRENT_PIPELINE_VERSION ||
+            existingSig.needsReclassify ||
+            Boolean(options?.replaceChangeId) ||
+            Boolean(options?.forceReclassify));
+        if (isPreserved || !shouldReprocessInPlace) {
+          matchedExistingIds.push(existingSig.id);
+          if (options?.replaceChangeId === existingSig.id) {
+            replacedTargetUsed = true;
+          }
+          continue;
+        }
+      }
+
+      if (effectiveNeedsReview) anyNeedsReview = true;
 
       const incomingDocsForRfp = mergeDocuments(
         diffLinks.documents,
@@ -879,30 +1018,6 @@ export async function processWebhookEvent(
         !rfpRowId &&
         !(linkedCandidate?.cand.linksFound);
 
-      const refPart =
-        normalizeRfpNumber(resolvedId) ||
-        normalizeTitle(resolvedTitle).replace(/^\d+[a-z]?\s+/, "").slice(0, 80) ||
-        String(idx);
-      const dayIst = new Date(parsed.diff.detected_at).toLocaleDateString("en-CA", {
-        timeZone: "Asia/Kolkata",
-      });
-      const dedupeSignature = `pc:conn:${connectionId ?? 0}:school:${school.id}:type:${item.change_type}:ref:${refPart}:day:${dayIst}`;
-
-      const modelName = classified.model || getActiveClassifierModel();
-      const [existingSig] = await db
-        .select({
-          id: schema.rfpChanges.id,
-          changeKey: schema.rfpChanges.changeKey,
-          reviewStatus: schema.rfpChanges.reviewStatus,
-          notes: schema.rfpChanges.notes,
-          adminCorrected: schema.rfpChanges.adminCorrected,
-          pipelineVersion: schema.rfpChanges.pipelineVersion,
-          needsReclassify: schema.rfpChanges.needsReclassify,
-        })
-        .from(schema.rfpChanges)
-        .where(eq(schema.rfpChanges.dedupeSignature, dedupeSignature))
-        .limit(1);
-
       const effectiveDueDate =
         item.change_type === "due_date_changed" && (item.due_date || item.new_value)
           ? item.due_date || item.new_value
@@ -945,35 +1060,25 @@ export async function processWebhookEvent(
 
       if (existingSig) {
         matchedExistingIds.push(existingSig.id);
-        if (existingSig.adminCorrected || existingSig.reviewStatus !== "new" || existingSig.notes !== "") {
-          // Preserve admin review decision, type correction, and notes
-          createdChangeIds.push(existingSig.id);
-        } else if (
-          existingSig.pipelineVersion !== CURRENT_PIPELINE_VERSION ||
-          existingSig.needsReclassify ||
-          options?.replaceChangeId ||
-          options?.forceReclassify
-        ) {
-          const { changeKey: _omitKey, ...updateFields } = newFields;
+        const { changeKey: _omitKey, ...updateFields } = newFields;
+        await db
+          .update(schema.rfpChanges)
+          .set(updateFields)
+          .where(eq(schema.rfpChanges.id, existingSig.id));
+        createdChangeIds.push(existingSig.id);
+        if (options?.replaceChangeId && options.replaceChangeId !== existingSig.id && !replacedTargetUsed) {
           await db
-            .update(schema.rfpChanges)
-            .set(updateFields)
-            .where(eq(schema.rfpChanges.id, existingSig.id));
-          createdChangeIds.push(existingSig.id);
-          if (options?.replaceChangeId && options.replaceChangeId !== existingSig.id && !replacedTargetUsed) {
-            await db
-              .delete(schema.rfpChanges)
-              .where(
-                and(
-                  eq(schema.rfpChanges.id, options.replaceChangeId),
-                  eq(schema.rfpChanges.reviewStatus, "new"),
-                  eq(schema.rfpChanges.notes, "")
-                )
-              );
-            replacedTargetUsed = true;
-          } else if (options?.replaceChangeId === existingSig.id) {
-            replacedTargetUsed = true;
-          }
+            .delete(schema.rfpChanges)
+            .where(
+              and(
+                eq(schema.rfpChanges.id, options.replaceChangeId),
+                eq(schema.rfpChanges.reviewStatus, "new"),
+                eq(schema.rfpChanges.notes, "")
+              )
+            );
+          replacedTargetUsed = true;
+        } else if (options?.replaceChangeId === existingSig.id) {
+          replacedTargetUsed = true;
         }
       } else if (options?.replaceChangeId && !replacedTargetUsed) {
         await db
@@ -1046,7 +1151,7 @@ export async function processWebhookEvent(
         );
     }
 
-    const allLinkedIds = createdChangeIds.length > 0 ? createdChangeIds : matchedExistingIds;
+    const allLinkedIds = Array.from(new Set([...createdChangeIds, ...matchedExistingIds]));
     if (createdChangeIds.length > 0) {
       try {
         const { triggerAssignmentForChanges } = await import("@/lib/sheets/assignTrigger");
@@ -1142,17 +1247,35 @@ export async function processWebhookEvent(
       throw err;
     }
     const message = err instanceof Error ? err.message : String(err);
-    await db
-      .update(schema.webhookEvents)
-      .set({ processStatus: "failed", error: message })
-      .where(eq(schema.webhookEvents.id, webhookEventId));
+    const nextAttempts = (event.classificationAttempts ?? 0) + 1;
+    const transientDbFailure = isTransientDbError(err) && nextAttempts <= 5;
 
-    await db.insert(schema.processingLog).values({
-      webhookEventId,
-      changeKey: event.dedupeKey,
-      outcome: "error",
-      details: message,
-    });
+    try {
+      await withDbRetry(async (freshDb) => {
+        await freshDb
+          .update(schema.webhookEvents)
+          .set({
+            processStatus: transientDbFailure ? "pending" : "failed",
+            processingStartedAt: transientDbFailure ? null : undefined,
+            classificationAttempts: transientDbFailure ? nextAttempts : undefined,
+            error: transientDbFailure
+              ? `Transient DB error (pending retry ${nextAttempts}/5): ${message}`
+              : message,
+          })
+          .where(eq(schema.webhookEvents.id, webhookEventId));
+
+        await freshDb.insert(schema.processingLog).values({
+          webhookEventId,
+          changeKey: event.dedupeKey,
+          outcome: transientDbFailure ? "transient_error_retry" : "error",
+          details: transientDbFailure
+            ? `Transient DB error (attempt ${nextAttempts}/5, queued for retry): ${message}`
+            : message,
+        });
+      });
+    } catch {
+      // Best-effort status persistence if database itself remains unreachable
+    }
 
     throw err;
   }

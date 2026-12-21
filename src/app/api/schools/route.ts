@@ -23,16 +23,20 @@ export async function GET(req: NextRequest) {
   const requestedOwnerId = sp.get("ownerId") ? Number(sp.get("ownerId")) : null;
   const db = getDb();
   const isMemberRestricted = authCheck.effectiveRole === "member" || authCheck.user.role === "member";
-  const hasUserSchools = isMemberRestricted ? await detectUserSchoolsTable(db) : false;
-
-  const [allowedIds, memberScope] = await Promise.all([
-    isMemberRestricted && hasUserSchools
-      ? Promise.resolve(null)
-      : getAllowedConnectionIds(authCheck.user, requestedOwnerId),
+  const [hasUserSchools, hasNormalizedUrl, memberScope] = await Promise.all([
+    isMemberRestricted ? detectUserSchoolsTable(db) : Promise.resolve(false),
+    typeof (db as { execute?: unknown }).execute === "function"
+      ? detectNormalizedUrlColumn(db)
+      : Promise.resolve(false),
     isMemberRestricted
       ? lookupUserAssigneeName(authCheck.user)
       : Promise.resolve({ assigneeName: null, hasAssigneesConfigured: false }),
   ]);
+
+  const allowedIds =
+    isMemberRestricted && hasUserSchools
+      ? null
+      : await getAllowedConnectionIds(authCheck.user, requestedOwnerId, authCheck.policy);
   const scopeCond =
     isMemberRestricted && hasUserSchools
       ? memberUserSchoolCondition(schema.schools.id, authCheck.user.userId)
@@ -58,10 +62,6 @@ export async function GET(req: NextRequest) {
   }
 
   const whereClause = and(...conditions)!;
-  const hasNormalizedUrl =
-    typeof (db as { execute?: unknown }).execute === "function"
-      ? await detectNormalizedUrlColumn(db)
-      : false;
 
   type RawSchoolRow = {
     id: number;
@@ -81,53 +81,56 @@ export async function GET(req: NextRequest) {
 
   if (hasNormalizedUrl) {
     const urlKeyExpr = dedupSchoolUrlKeySql();
-    const [countRes, itemsRes] = await Promise.all([
-      db.execute(sql`
-        SELECT COUNT(DISTINCT ${urlKeyExpr})::int AS count
+    const itemsRes = await db.execute(sql`
+      SELECT
+        dedup.id,
+        dedup.name,
+        dedup.page_url AS "pageUrl",
+        dedup.normalized_url AS "normalizedUrl",
+        dedup.pagecrawl_page_id AS "pagecrawlPageId",
+        dedup.pagecrawl_link AS "pagecrawlLink",
+        dedup.labels,
+        dedup.content_state AS "contentState",
+        dedup.content_state_reason AS "contentStateReason",
+        dedup.last_content_seen_at AS "lastContentSeenAt",
+        COUNT(*) OVER()::int AS "totalCount"
+      FROM (
+        SELECT DISTINCT ON (${urlKeyExpr})
+          schools.id,
+          schools.name,
+          schools.page_url,
+          schools.normalized_url,
+          schools.pagecrawl_page_id,
+          schools.pagecrawl_link,
+          schools.labels,
+          schools.content_state,
+          schools.content_state_reason,
+          schools.last_content_seen_at
         FROM schools
         WHERE ${whereClause}
-      `),
-      db.execute(sql`
-        SELECT
-          dedup.id,
-          dedup.name,
-          dedup.page_url AS "pageUrl",
-          dedup.normalized_url AS "normalizedUrl",
-          dedup.pagecrawl_page_id AS "pagecrawlPageId",
-          dedup.pagecrawl_link AS "pagecrawlLink",
-          dedup.labels,
-          dedup.content_state AS "contentState",
-          dedup.content_state_reason AS "contentStateReason",
-          dedup.last_content_seen_at AS "lastContentSeenAt"
-        FROM (
-          SELECT DISTINCT ON (${urlKeyExpr})
-            schools.id,
-            schools.name,
-            schools.page_url,
-            schools.normalized_url,
-            schools.pagecrawl_page_id,
-            schools.pagecrawl_link,
-            schools.labels,
-            schools.content_state,
-            schools.content_state_reason,
-            schools.last_content_seen_at
-          FROM schools
-          WHERE ${whereClause}
-          ORDER BY (${urlKeyExpr}), schools.last_content_seen_at DESC NULLS LAST, schools.id ASC
-        ) dedup
-        ORDER BY dedup.name ASC, dedup.id ASC
-        LIMIT ${limit}
-        OFFSET ${offset}
-      `),
-    ]);
-    const countRows = Array.isArray(countRes)
-      ? countRes
-      : ((countRes as { rows?: Array<Record<string, unknown>> }).rows ?? []);
-    totalUniqueCount = Number(countRows[0]?.count ?? 0);
+        ORDER BY (${urlKeyExpr}), schools.last_content_seen_at DESC NULLS LAST, schools.id ASC
+      ) dedup
+      ORDER BY dedup.name ASC, dedup.id ASC
+      LIMIT ${limit}
+      OFFSET ${offset}
+    `);
     const itemRows = Array.isArray(itemsRes)
       ? itemsRes
       : ((itemsRes as { rows?: Array<Record<string, unknown>> }).rows ?? []);
-    rawItems = itemRows as unknown as RawSchoolRow[];
+    if (itemRows.length > 0) {
+      totalUniqueCount = Number(itemRows[0]?.totalCount ?? itemRows.length);
+    } else if (offset > 0) {
+      const countRes = await db.execute(sql`
+        SELECT COUNT(DISTINCT ${urlKeyExpr})::int AS count
+        FROM schools
+        WHERE ${whereClause}
+      `);
+      const countRows = Array.isArray(countRes)
+        ? countRes
+        : ((countRes as { rows?: Array<Record<string, unknown>> }).rows ?? []);
+      totalUniqueCount = Number(countRows[0]?.count ?? 0);
+    }
+    rawItems = itemRows.map(({ totalCount: _tc, ...rest }) => rest) as unknown as RawSchoolRow[];
   } else {
     const [[countRow], fetchedItems] = await Promise.all([
       db

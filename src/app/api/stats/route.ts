@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { DEFAULT_VISIBLE_CHANGE_TYPES, SHOWN_UPDATE_CHANGE_TYPES } from "@/config/classifier";
 import {
@@ -37,21 +37,23 @@ export async function GET(req: NextRequest) {
   const hidePastDue = sp.get("hidePastDue") !== "false";
   const includeHidden = (authCheck.policy.teamWideAccess || authCheck.effectiveRole === "admin") && sp.get("includeHidden") === "true";
 
+  const db = getDb();
   const isMemberRestricted = authCheck.effectiveRole === "member" || authCheck.user.role === "member";
-  const [resolvedAssignee, allowedIds] = await Promise.all([
+  const [resolvedAssignee, allowedIds, hasUserSchools, hasNormalizedUrl] = await Promise.all([
     isMemberRestricted ? lookupUserAssigneeName(authCheck.user) : Promise.resolve(null),
     getAllowedConnectionIds(authCheck.user, requestedOwnerId, authCheck.policy),
+    isMemberRestricted && authCheck.user.userId != null
+      ? detectUserSchoolsTable(db)
+      : Promise.resolve(false),
+    typeof (db as { execute?: unknown }).execute === "function"
+      ? detectNormalizedUrlColumn(db)
+      : Promise.resolve(false),
   ]);
   let effectiveAssignee = requestedAssignee && requestedAssignee.toLowerCase() !== "all" ? requestedAssignee : "";
   if (isMemberRestricted && resolvedAssignee) {
     effectiveAssignee =
       resolvedAssignee.assigneeName ?? (resolvedAssignee.hasAssigneesConfigured ? "__unassigned_none__" : "");
   }
-  const db = getDb();
-  const hasUserSchools =
-    isMemberRestricted && authCheck.user.userId != null
-      ? await detectUserSchoolsTable(db)
-      : false;
   const changeScope = connectionOrSharedScopeCondition(schema.rfpChanges.connectionId, allowedIds);
   const schoolScope =
     hasUserSchools && authCheck.user.userId != null
@@ -114,16 +116,22 @@ export async function GET(req: NextRequest) {
   ];
   if (schoolScope) errConds.push(schoolScope);
 
-  const hasNormalizedUrl =
-    typeof (db as { execute?: unknown }).execute === "function"
-      ? await detectNormalizedUrlColumn(db)
-      : false;
   const errCountExpr = hasNormalizedUrl
     ? sql<number>`COUNT(DISTINCT ${dedupSchoolUrlKeySql()})::int`
     : sql<number>`count(*)::int`;
 
   const visibleSql =
     visibleChangeConds.length > 0 ? and(...visibleChangeConds) : sql`true`;
+
+  // Bound rfp_changes scan cleanly to rows that can actually contribute to today/7d/closing-soon metrics
+  const windowBoundCond = or(
+    gte(schema.rfpChanges.detectedAt, sevenDaysAgo),
+    and(
+      gte(schema.rfpChanges.dueDateParsed, todayIso),
+      lte(schema.rfpChanges.dueDateParsed, sevenDaysAheadIso)
+    )
+  );
+  const statsWhereConds = windowBoundCond ? [...baseChangeConds, windowBoundCond] : baseChangeConds;
 
   const [[changeAggRow], [errorsRow]] = await Promise.all([
     db
@@ -136,7 +144,7 @@ export async function GET(req: NextRequest) {
       })
       .from(schema.rfpChanges)
       .leftJoin(schema.schools, eq(schema.rfpChanges.schoolId, schema.schools.id))
-      .where(and(...baseChangeConds)),
+      .where(and(...statsWhereConds)),
     db
       .select({ count: errCountExpr })
       .from(schema.schools)

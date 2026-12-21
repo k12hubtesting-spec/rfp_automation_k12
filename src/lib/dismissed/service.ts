@@ -9,9 +9,11 @@ export const DISMISSED_RETENTION_DAYS = 7;
 type DbLike = ReturnType<typeof getDb>;
 
 let cachedHasDismissedTable: boolean | null = null;
+let inFlightHasDismissedTable: Promise<boolean> | null = null;
 
 export function resetDismissedRecordsCacheForTests(): void {
   cachedHasDismissedTable = null;
+  inFlightHasDismissedTable = null;
 }
 
 export async function detectDismissedRecordsTable(dbArg?: DbLike): Promise<boolean> {
@@ -25,23 +27,34 @@ export async function detectDismissedRecordsTable(dbArg?: DbLike): Promise<boole
   if (typeof (db as { execute?: unknown }).execute !== "function") {
     return false;
   }
-  try {
-    const res = await db.execute(sql`
-      SELECT 1 AS ok
-      FROM information_schema.tables
-      WHERE table_schema = 'public'
-        AND table_name = 'dismissed_records'
-      LIMIT 1
-    `);
-    const rows = Array.isArray(res) ? res : ((res as { rows?: unknown[] }).rows ?? []);
-    const exists = rows.length > 0;
-    if (process.env.NODE_ENV !== "test") {
-      cachedHasDismissedTable = exists;
-    }
-    return exists;
-  } catch {
-    return false;
+  if (process.env.NODE_ENV !== "test" && inFlightHasDismissedTable) {
+    return inFlightHasDismissedTable;
   }
+  const check = (async () => {
+    try {
+      const res = await db.execute(sql`
+        SELECT 1 AS ok
+        FROM information_schema.tables
+        WHERE table_schema = 'public'
+          AND table_name = 'dismissed_records'
+        LIMIT 1
+      `);
+      const rows = Array.isArray(res) ? res : ((res as { rows?: unknown[] }).rows ?? []);
+      const exists = rows.length > 0;
+      if (process.env.NODE_ENV !== "test") {
+        cachedHasDismissedTable = exists;
+      }
+      return exists;
+    } catch {
+      return false;
+    } finally {
+      inFlightHasDismissedTable = null;
+    }
+  })();
+  if (process.env.NODE_ENV !== "test") {
+    inFlightHasDismissedTable = check;
+  }
+  return check;
 }
 
 export function buildDiffPreviewLines(rawDiff: unknown, oldValue = "", newValue = ""): string {
