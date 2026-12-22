@@ -9,6 +9,7 @@ import { FilterBarSkeleton, TableRowsSkeleton } from "@/components/Skeletons";
 import { Pagination } from "@/components/Pagination";
 import { formatIstDate } from "@/lib/formatDate";
 import { useDebouncedSearch } from "@/lib/useDebouncedSearch";
+import { getCachedList, setCachedList } from "@/lib/clientListCache";
 
 interface ErrorRow {
   id: number;
@@ -59,15 +60,29 @@ export default function CrawlErrorsPage() {
   const [error, setError] = useState("");
   const abortRef = useRef<AbortController | null>(null);
 
-  const loadErrors = useCallback(() => {
+  const loadErrors = useCallback((opts?: { force?: boolean }) => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
-    setLoading(true);
     setError("");
     const params = new URLSearchParams({ page: String(page), limit: "25" });
     if (statusFilter) params.set("status", statusFilter);
     if (debouncedQ) params.set("q", debouncedQ);
+
+    const cacheKey = `errors:${params.toString()}`;
+    const cached = !opts?.force
+      ? getCachedList<{ items: ErrorRow[]; statusCounts: StatusCount[]; total: number; totalPages: number }>(cacheKey)
+      : null;
+    if (cached) {
+      setItems(cached.data.items);
+      setStatusCounts(cached.data.statusCounts);
+      setTotal(cached.data.total);
+      setTotalPages(cached.data.totalPages);
+      setHasLoaded(true);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
 
     fetch(`/api/errors?${params.toString()}`, {
       cache: "no-store",
@@ -78,14 +93,26 @@ export default function CrawlErrorsPage() {
         return r.json();
       })
       .then((d) => {
-        setItems(d.items ?? []);
-        setStatusCounts(d.statusCounts ?? []);
-        setTotal(d.total ?? 0);
-        setTotalPages(d.totalPages ?? 1);
+        const nextItems = (d.items ?? []) as ErrorRow[];
+        const nextStatusCounts = (d.statusCounts ?? []) as StatusCount[];
+        const nextTotal = d.total ?? 0;
+        const nextTotalPages = d.totalPages ?? 1;
+        setItems(nextItems);
+        setStatusCounts(nextStatusCounts);
+        setTotal(nextTotal);
+        setTotalPages(nextTotalPages);
+        setCachedList(cacheKey, {
+          items: nextItems,
+          statusCounts: nextStatusCounts,
+          total: nextTotal,
+          totalPages: nextTotalPages,
+        });
       })
       .catch((err) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
-        setError(err instanceof Error ? err.message : "Failed to load");
+        if (!cached) {
+          setError(err instanceof Error ? err.message : "Failed to load");
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) {
@@ -112,7 +139,7 @@ export default function CrawlErrorsPage() {
             <>
               <button
                 type="button"
-                onClick={loadErrors}
+                onClick={() => loadErrors({ force: true })}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-xl shadow-2xs hover:bg-slate-50 text-slate-700 cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin text-sky-600" : ""}`} />

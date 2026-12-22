@@ -12,6 +12,7 @@ import {
   fetchCurrentUser,
   formatUserDisplay,
   setMustChangePassword as setMustChangePasswordAction,
+  shouldAutoFetchCurrentUser,
 } from "@/store/slices/userSlice";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -25,10 +26,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [pwBusy, setPwBusy] = useState(false);
 
   useEffect(() => {
-    if (!user.loaded && !user.loading) {
+    if (shouldAutoFetchCurrentUser(user)) {
       void dispatch(fetchCurrentUser());
     }
-  }, [dispatch, user.loaded, user.loading]);
+  }, [dispatch, user.loaded, user.loading, user.error]);
+
+  useEffect(() => {
+    if (user.errorStatus === 401 && typeof window !== "undefined") {
+      const next = `${window.location.pathname}${window.location.search}`;
+      const loginUrl =
+        next && next !== "/login"
+          ? `/login?callbackUrl=${encodeURIComponent(next)}`
+          : "/login";
+      window.location.replace(loginUrl);
+    }
+  }, [user.errorStatus]);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -51,7 +63,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         initials={initials}
       />
 
-      <MainContent isBlocked={isCurrentPageBlocked}>{children}</MainContent>
+      <MainContent isBlocked={isCurrentPageBlocked}>
+        {!user.loaded && user.error && user.errorStatus !== 401 && (
+          <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800 flex flex-wrap items-center justify-between gap-2">
+            <span>Unable to load your workspace session ({user.error}).</span>
+            <button
+              type="button"
+              onClick={() => void dispatch(fetchCurrentUser({ force: true }))}
+              className="px-3 py-1 rounded-lg bg-white border border-red-200 text-red-700 font-medium hover:bg-red-100 cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        {children}
+      </MainContent>
 
       {user.mustChangePassword && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">

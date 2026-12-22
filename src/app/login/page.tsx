@@ -89,7 +89,10 @@ function LoginForm() {
 
     if (res?.error) {
       setLoading(false);
-      const msg = "Invalid email or password (or rate limit exceeded).";
+      const msg =
+        res.error === "Configuration"
+          ? "Server database connection failed while signing in. Check server configuration and try again."
+          : "Invalid email or password (or rate limit exceeded).";
       setError(msg);
       toast.error(msg);
       return;

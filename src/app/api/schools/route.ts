@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
   const requestedOwnerId = sp.get("ownerId") ? Number(sp.get("ownerId")) : null;
   const db = getDb();
   const isMemberRestricted = authCheck.effectiveRole === "member" || authCheck.user.role === "member";
-  const [hasUserSchools, hasNormalizedUrl, memberScope] = await Promise.all([
+  const [hasUserSchools, hasNormalizedUrl, memberScope, rawAllowedIds] = await Promise.all([
     isMemberRestricted ? detectUserSchoolsTable(db) : Promise.resolve(false),
     typeof (db as { execute?: unknown }).execute === "function"
       ? detectNormalizedUrlColumn(db)
@@ -31,12 +31,10 @@ export async function GET(req: NextRequest) {
     isMemberRestricted
       ? lookupUserAssigneeName(authCheck.user)
       : Promise.resolve({ assigneeName: null, hasAssigneesConfigured: false }),
+    getAllowedConnectionIds(authCheck.user, requestedOwnerId, authCheck.policy),
   ]);
 
-  const allowedIds =
-    isMemberRestricted && hasUserSchools
-      ? null
-      : await getAllowedConnectionIds(authCheck.user, requestedOwnerId, authCheck.policy);
+  const allowedIds = isMemberRestricted && hasUserSchools ? null : rawAllowedIds;
   const scopeCond =
     isMemberRestricted && hasUserSchools
       ? memberUserSchoolCondition(schema.schools.id, authCheck.user.userId)
@@ -74,6 +72,7 @@ export async function GET(req: NextRequest) {
     contentState: string;
     contentStateReason: string;
     lastContentSeenAt: Date | null;
+    siblingIds?: number[];
   };
 
   let totalUniqueCount = 0;
@@ -82,6 +81,38 @@ export async function GET(req: NextRequest) {
   if (hasNormalizedUrl) {
     const urlKeyExpr = dedupSchoolUrlKeySql();
     const itemsRes = await db.execute(sql`
+      WITH scoped_schools AS (
+        SELECT
+          schools.id,
+          schools.name,
+          schools.page_url,
+          schools.normalized_url,
+          schools.pagecrawl_page_id,
+          schools.pagecrawl_link,
+          schools.labels,
+          schools.content_state,
+          schools.content_state_reason,
+          schools.last_content_seen_at,
+          (${urlKeyExpr}) AS url_key
+        FROM schools
+        WHERE ${whereClause}
+      ),
+      dedup AS (
+        SELECT DISTINCT ON (ss.url_key)
+          ss.id,
+          ss.name,
+          ss.page_url,
+          ss.normalized_url,
+          ss.pagecrawl_page_id,
+          ss.pagecrawl_link,
+          ss.labels,
+          ss.content_state,
+          ss.content_state_reason,
+          ss.last_content_seen_at,
+          ss.url_key
+        FROM scoped_schools ss
+        ORDER BY ss.url_key, ss.last_content_seen_at DESC NULLS LAST, ss.id ASC
+      )
       SELECT
         dedup.id,
         dedup.name,
@@ -93,23 +124,16 @@ export async function GET(req: NextRequest) {
         dedup.content_state AS "contentState",
         dedup.content_state_reason AS "contentStateReason",
         dedup.last_content_seen_at AS "lastContentSeenAt",
+        COALESCE(
+          (
+            SELECT ARRAY_AGG(ss2.id)
+            FROM scoped_schools ss2
+            WHERE ss2.url_key = dedup.url_key
+          ),
+          ARRAY[dedup.id]::int[]
+        ) AS "siblingIds",
         COUNT(*) OVER()::int AS "totalCount"
-      FROM (
-        SELECT DISTINCT ON (${urlKeyExpr})
-          schools.id,
-          schools.name,
-          schools.page_url,
-          schools.normalized_url,
-          schools.pagecrawl_page_id,
-          schools.pagecrawl_link,
-          schools.labels,
-          schools.content_state,
-          schools.content_state_reason,
-          schools.last_content_seen_at
-        FROM schools
-        WHERE ${whereClause}
-        ORDER BY (${urlKeyExpr}), schools.last_content_seen_at DESC NULLS LAST, schools.id ASC
-      ) dedup
+      FROM dedup
       ORDER BY dedup.name ASC, dedup.id ASC
       LIMIT ${limit}
       OFFSET ${offset}
@@ -176,7 +200,19 @@ export async function GET(req: NextRequest) {
 
   let siblingSchoolIds = rawItems.map((s) => s.id);
   const siblingToRepId = new Map<number, number>(rawItems.map((s) => [s.id, s.id]));
-  if (hasNormalizedUrl && rawItems.length > 0) {
+  const hasInlineSiblingIds = rawItems.some((r) => Array.isArray(r.siblingIds) && r.siblingIds.length > 0);
+  if (hasInlineSiblingIds) {
+    for (const r of rawItems) {
+      for (const sidRaw of r.siblingIds ?? []) {
+        const sid = Number(sidRaw);
+        if (Number.isInteger(sid) && sid > 0) {
+          siblingToRepId.set(sid, r.id);
+          if (!siblingSchoolIds.includes(sid)) siblingSchoolIds.push(sid);
+        }
+      }
+      delete r.siblingIds;
+    }
+  } else if (hasNormalizedUrl && rawItems.length > 0) {
     try {
       const normUrls = Array.from(
         new Set(rawItems.map((r) => r.normalizedUrl?.trim() ?? "").filter(Boolean))
@@ -223,60 +259,129 @@ export async function GET(req: NextRequest) {
     assignedToBySchool.set(repId, set);
   };
 
-  if (schoolIds.length > 0 && schema.rfpChanges && schema.rfps) {
+  const hasAggDeps = Boolean(schoolIds.length > 0 && schema.rfpChanges && schema.rfps);
+  const hasAssignDeps = Boolean(
+    schoolIds.length > 0 &&
+      schema.pagecrawlConnections &&
+      schema.assignmentAssignees &&
+      schema.rfpAssignments
+  );
+
+  if (hasAggDeps || hasAssignDeps) {
     try {
-      const memberChangeFilter =
-        isMemberRestricted && memberScope.hasAssigneesConfigured
-          ? memberScope.assigneeName
-            ? sql`EXISTS (
-                SELECT 1 FROM rfp_assignments ra
-                WHERE (ra.rfp_change_id = ${schema.rfpChanges.id}
-                  OR (${schema.rfpChanges.rfpRowId} IS NOT NULL AND ra.rfp_row_id = ${schema.rfpChanges.rfpRowId}))
-                  AND ra.status NOT IN ('withdrawn', 'reassigned')
-                  AND lower(ra.assignee_name) = lower(${memberScope.assigneeName})
-              )`
-            : sql`1 = 0`
-          : undefined;
-      const memberRfpFilter =
-        isMemberRestricted && memberScope.hasAssigneesConfigured
-          ? memberScope.assigneeName
-            ? sql`EXISTS (
-                SELECT 1 FROM rfp_assignments ra
-                WHERE ra.rfp_row_id = ${schema.rfps.id}
-                  AND ra.status NOT IN ('withdrawn', 'reassigned')
-                  AND lower(ra.assignee_name) = lower(${memberScope.assigneeName})
-              )`
-            : sql`1 = 0`
-          : undefined;
+      const changeWhereConds: SQL[] = [];
+      const rfpWhereConds: SQL[] = [];
+      if (hasAggDeps) {
+        const memberChangeFilter =
+          isMemberRestricted && memberScope.hasAssigneesConfigured
+            ? memberScope.assigneeName
+              ? sql`EXISTS (
+                  SELECT 1 FROM rfp_assignments ra
+                  WHERE (ra.rfp_change_id = ${schema.rfpChanges.id}
+                    OR (${schema.rfpChanges.rfpRowId} IS NOT NULL AND ra.rfp_row_id = ${schema.rfpChanges.rfpRowId}))
+                    AND ra.status NOT IN ('withdrawn', 'reassigned')
+                    AND lower(ra.assignee_name) = lower(${memberScope.assigneeName})
+                )`
+              : sql`1 = 0`
+            : undefined;
+        const memberRfpFilter =
+          isMemberRestricted && memberScope.hasAssigneesConfigured
+            ? memberScope.assigneeName
+              ? sql`EXISTS (
+                  SELECT 1 FROM rfp_assignments ra
+                  WHERE ra.rfp_row_id = ${schema.rfps.id}
+                    AND ra.status NOT IN ('withdrawn', 'reassigned')
+                    AND lower(ra.assignee_name) = lower(${memberScope.assigneeName})
+                )`
+              : sql`1 = 0`
+            : undefined;
 
-      const changeWhereConds: SQL[] = [
-        inArray(schema.rfpChanges.schoolId, schoolIds),
-        or(eq(schema.rfpChanges.changeType, "new_rfp"), eq(schema.rfpChanges.needsReview, true))!,
-      ];
-      if (memberChangeFilter) changeWhereConds.push(memberChangeFilter);
+        changeWhereConds.push(
+          inArray(schema.rfpChanges.schoolId, schoolIds),
+          or(eq(schema.rfpChanges.changeType, "new_rfp"), eq(schema.rfpChanges.needsReview, true))!
+        );
+        if (memberChangeFilter) changeWhereConds.push(memberChangeFilter);
 
-      const rfpWhereConds: SQL[] = [inArray(schema.rfps.schoolId, schoolIds)];
-      if (memberRfpFilter) rfpWhereConds.push(memberRfpFilter);
+        rfpWhereConds.push(inArray(schema.rfps.schoolId, schoolIds));
+        if (memberRfpFilter) rfpWhereConds.push(memberRfpFilter);
+      }
 
-      const [changeAgg, rfpAgg] = await Promise.all([
-        db
-          .select({
-            schoolId: schema.rfpChanges.schoolId,
-            changeCount: sql<number>`count(*)::int`,
-            latestChangeAt: sql<string | null>`max(${schema.rfpChanges.detectedAt})`,
-          })
-          .from(schema.rfpChanges)
-          .where(and(...changeWhereConds))
-          .groupBy(schema.rfpChanges.schoolId),
-        db
-          .select({
-            schoolId: schema.rfps.schoolId,
-            rfpCount: sql<number>`count(*)::int`,
-          })
-          .from(schema.rfps)
-          .where(and(...rfpWhereConds))
-          .groupBy(schema.rfps.schoolId),
+      const assignWhereConds: SQL[] = [];
+      if (hasAssignDeps) {
+        assignWhereConds.push(
+          inArray(schema.rfpAssignments.schoolId, schoolIds),
+          sql`${schema.rfpAssignments.status} NOT IN ('withdrawn', 'reassigned')`
+        );
+        if (isMemberRestricted && memberScope.hasAssigneesConfigured) {
+          if (memberScope.assigneeName) {
+            assignWhereConds.push(sql`lower(${schema.rfpAssignments.assigneeName}) = lower(${memberScope.assigneeName})`);
+          } else {
+            assignWhereConds.push(sql`1 = 0`);
+          }
+        }
+      }
+
+      const [changeAgg, rfpAgg, ownerRows, activeAssignRows] = await Promise.all([
+        hasAggDeps
+          ? Promise.resolve(
+              db
+                .select({
+                  schoolId: schema.rfpChanges.schoolId,
+                  changeCount: sql<number>`count(*)::int`,
+                  latestChangeAt: sql<string | null>`max(${schema.rfpChanges.detectedAt})`,
+                })
+                .from(schema.rfpChanges)
+                .where(and(...changeWhereConds))
+                .groupBy(schema.rfpChanges.schoolId)
+            ).catch(() => [])
+          : Promise.resolve([]),
+        hasAggDeps
+          ? Promise.resolve(
+              db
+                .select({
+                  schoolId: schema.rfps.schoolId,
+                  rfpCount: sql<number>`count(*)::int`,
+                })
+                .from(schema.rfps)
+                .where(and(...rfpWhereConds))
+                .groupBy(schema.rfps.schoolId)
+            ).catch(() => [])
+          : Promise.resolve([]),
+        hasAssignDeps
+          ? Promise.resolve(
+              db
+                .select({
+                  schoolId: schema.schools.id,
+                  assigneeName: schema.assignmentAssignees.name,
+                })
+                .from(schema.schools)
+                .innerJoin(
+                  schema.pagecrawlConnections,
+                  eq(schema.schools.connectionId, schema.pagecrawlConnections.id)
+                )
+                .innerJoin(
+                  schema.assignmentAssignees,
+                  and(
+                    eq(schema.assignmentAssignees.userId, schema.pagecrawlConnections.ownerUserId),
+                    eq(schema.assignmentAssignees.isActive, true)
+                  )
+                )
+                .where(inArray(schema.schools.id, schoolIds))
+            ).catch(() => [])
+          : Promise.resolve([]),
+        hasAssignDeps
+          ? Promise.resolve(
+              db
+                .select({
+                  schoolId: schema.rfpAssignments.schoolId,
+                  assigneeName: schema.rfpAssignments.assigneeName,
+                })
+                .from(schema.rfpAssignments)
+                .where(and(...assignWhereConds))
+            ).catch(() => [])
+          : Promise.resolve([]),
       ]);
+
       for (const c of changeAgg) {
         if (c.schoolId != null) {
           const repId = siblingToRepId.get(c.schoolId) ?? c.schoolId;
@@ -299,62 +404,6 @@ export async function GET(req: NextRequest) {
           rfpCountBySchool.set(repId, (rfpCountBySchool.get(repId) ?? 0) + (r.rfpCount ?? 0));
         }
       }
-    } catch {
-      // Fallback safely in minimal test mocks
-    }
-  }
-
-  if (
-    schoolIds.length > 0 &&
-    schema.pagecrawlConnections &&
-    schema.assignmentAssignees &&
-    schema.rfpAssignments
-  ) {
-    try {
-      const assignWhereConds: SQL[] = [
-        inArray(schema.rfpAssignments.schoolId, schoolIds),
-        sql`${schema.rfpAssignments.status} NOT IN ('withdrawn', 'reassigned')`,
-      ];
-      if (isMemberRestricted && memberScope.hasAssigneesConfigured) {
-        if (memberScope.assigneeName) {
-          assignWhereConds.push(sql`lower(${schema.rfpAssignments.assigneeName}) = lower(${memberScope.assigneeName})`);
-        } else {
-          assignWhereConds.push(sql`1 = 0`);
-        }
-      }
-
-      const [ownerRows, activeAssignRows] = await Promise.all([
-        Promise.resolve(
-          db
-            .select({
-              schoolId: schema.schools.id,
-              assigneeName: schema.assignmentAssignees.name,
-            })
-            .from(schema.schools)
-            .innerJoin(
-              schema.pagecrawlConnections,
-              eq(schema.schools.connectionId, schema.pagecrawlConnections.id)
-            )
-            .innerJoin(
-              schema.assignmentAssignees,
-              and(
-                eq(schema.assignmentAssignees.userId, schema.pagecrawlConnections.ownerUserId),
-                eq(schema.assignmentAssignees.isActive, true)
-              )
-            )
-            .where(inArray(schema.schools.id, schoolIds))
-        ).catch(() => []),
-        Promise.resolve(
-          db
-            .select({
-              schoolId: schema.rfpAssignments.schoolId,
-              assigneeName: schema.rfpAssignments.assigneeName,
-            })
-            .from(schema.rfpAssignments)
-            .where(and(...assignWhereConds))
-        ).catch(() => []),
-      ]);
-
       for (const row of ownerRows) {
         addAssignedName(row.schoolId, row.assigneeName);
       }

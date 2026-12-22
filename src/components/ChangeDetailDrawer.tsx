@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { X, ExternalLink, ChevronDown, ChevronRight, FileText, AlertTriangle } from "lucide-react";
 import { acquireScrollLock } from "@/lib/scrollLock";
 import { formatIstDate } from "@/lib/formatDate";
+import { invalidateCachedList } from "@/lib/clientListCache";
 import { isDueDatePastIst } from "@/lib/dateUtils";
 import { CHANGE_TYPES } from "@/config/classifier";
 import {
@@ -213,6 +214,8 @@ export function ChangeDetailView({
           : prev
       );
       toast.success(`Status updated to ${nextStatus}.`);
+      invalidateCachedList("changes:");
+      invalidateCachedList("stats:");
       onUpdated?.();
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to update status";
@@ -252,6 +255,10 @@ export function ChangeDetailView({
       } else {
         toast.success(`Change type updated to ${nextType}.`);
       }
+      invalidateCachedList("changes:");
+      invalidateCachedList("stats:");
+      invalidateCachedList("filtered");
+      invalidateCachedList("dismissed:");
       onUpdated?.();
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to update change type";
@@ -269,6 +276,10 @@ export function ChangeDetailView({
     try {
       if (onDecisionOverride) {
         await onDecisionOverride(nextType);
+        invalidateCachedList("changes:");
+        invalidateCachedList("stats:");
+        invalidateCachedList("filtered");
+        invalidateCachedList("dismissed:");
         onUpdated?.();
         onClose?.();
         return;

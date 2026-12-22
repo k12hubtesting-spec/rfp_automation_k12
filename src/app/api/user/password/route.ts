@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
+import { withDbRetry } from "@/db/retry";
 import { requireSessionApi } from "@/lib/api-auth";
 import { getAccessPolicy, PREVIEW_MEMBER_COOKIE } from "@/lib/accessPolicy";
 import { loadActiveAssigneesCached, resolveAssigneeNameForUser } from "@/lib/sheets/resolveAssignee";
@@ -22,50 +23,59 @@ export async function GET(req: NextRequest) {
   const authCheck = await requireSessionApi();
   if (!authCheck.ok) return authCheck.response;
 
-  const db = getDb();
-  const [userRows, assignees, policy] = await Promise.all([
-    db
-      .select({
-        mustChangePassword: schema.users.mustChangePassword,
-        email: schema.users.email,
-        role: schema.users.role,
-        firstName: schema.users.firstName,
-        middleName: schema.users.middleName,
-        lastName: schema.users.lastName,
-        showOtherChanges: schema.users.showOtherChanges,
-      })
-      .from(schema.users)
-      .where(eq(schema.users.id, authCheck.user.userId))
-      .limit(1),
-    loadActiveAssigneesCached(),
-    getAccessPolicy(),
-  ]);
-  const user = userRows[0];
-  const assigneeName = resolveAssigneeNameForUser(assignees, {
-    userId: authCheck.user.userId,
-    email: user?.email ?? authCheck.user.email,
-    firstName: user?.firstName ?? "",
-  });
-  const previewMember = req.cookies.get(PREVIEW_MEMBER_COOKIE)?.value === "1";
-  const baseRole: "admin" | "member" =
-    (user?.role ?? authCheck.user.role) === "admin" ? "admin" : "member";
-  const effectiveRole =
-    baseRole === "member" || previewMember ? "member" : "admin";
+  try {
+    const [userRows, assignees, policy] = await withDbRetry(async (db) =>
+      Promise.all([
+        db
+          .select({
+            mustChangePassword: schema.users.mustChangePassword,
+            email: schema.users.email,
+            role: schema.users.role,
+            firstName: schema.users.firstName,
+            middleName: schema.users.middleName,
+            lastName: schema.users.lastName,
+            showOtherChanges: schema.users.showOtherChanges,
+          })
+          .from(schema.users)
+          .where(eq(schema.users.id, authCheck.user.userId))
+          .limit(1),
+        loadActiveAssigneesCached(),
+        getAccessPolicy(),
+      ])
+    );
+    const user = userRows[0];
+    const assigneeName = resolveAssigneeNameForUser(assignees, {
+      userId: authCheck.user.userId,
+      email: user?.email ?? authCheck.user.email,
+      firstName: user?.firstName ?? "",
+    });
+    const previewMember = req.cookies.get(PREVIEW_MEMBER_COOKIE)?.value === "1";
+    const baseRole: "admin" | "member" =
+      (user?.role ?? authCheck.user.role) === "admin" ? "admin" : "member";
+    const effectiveRole =
+      baseRole === "member" || previewMember ? "member" : "admin";
 
-  return NextResponse.json({
-    userId: authCheck.user.userId,
-    mustChangePassword: Boolean(user?.mustChangePassword),
-    email: user?.email ?? authCheck.user.email,
-    role: baseRole,
-    firstName: user?.firstName ?? "",
-    middleName: user?.middleName ?? "",
-    lastName: user?.lastName ?? "",
-    showOtherChanges: Boolean(user?.showOtherChanges),
-    assigneeName,
-    effectiveRole,
-    blockedPages: effectiveRole === "member" ? policy.blockedPages : [],
-    blockedActions: effectiveRole === "member" ? policy.blockedActions : [],
-  });
+    return NextResponse.json({
+      userId: authCheck.user.userId,
+      mustChangePassword: Boolean(user?.mustChangePassword),
+      email: user?.email ?? authCheck.user.email,
+      role: baseRole,
+      firstName: user?.firstName ?? "",
+      middleName: user?.middleName ?? "",
+      lastName: user?.lastName ?? "",
+      showOtherChanges: Boolean(user?.showOtherChanges),
+      assigneeName,
+      effectiveRole,
+      blockedPages: effectiveRole === "member" ? policy.blockedPages : [],
+      blockedActions: effectiveRole === "member" ? policy.blockedActions : [],
+    });
+  } catch (err) {
+    console.error("[api/user/password] GET failed:", err instanceof Error ? err.message : err);
+    return NextResponse.json(
+      { error: "Unable to load user profile due to a database error." },
+      { status: 500 }
+    );
+  }
 }
 
 export async function POST(req: NextRequest) {

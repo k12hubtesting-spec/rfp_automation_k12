@@ -16,6 +16,7 @@ export interface UserState {
   loaded: boolean;
   loading: boolean;
   error: string | null;
+  errorStatus: number | null;
 }
 
 export const initialUserState: UserState = {
@@ -34,6 +35,7 @@ export const initialUserState: UserState = {
   loaded: false,
   loading: false,
   error: null,
+  errorStatus: null,
 };
 
 export interface UserBootstrapPayload {
@@ -51,24 +53,51 @@ export interface UserBootstrapPayload {
   assigneeName?: string | null;
 }
 
+export interface FetchCurrentUserReject {
+  message: string;
+  status: number | null;
+}
+
+/**
+ * Shared guard for effects that auto-bootstrap the signed-in user once.
+ * Stops automatic retries once `error` is populated so failed `/api/user/password`
+ * calls do not trigger an infinite render/fetch loop; manual recovery still works
+ * via `fetchCurrentUser({ force: true })`.
+ */
+export function shouldAutoFetchCurrentUser(
+  user: Pick<UserState, "loaded" | "loading" | "error">
+): boolean {
+  return !user.loaded && !user.loading && user.error === null;
+}
+
 export const fetchCurrentUser = createAsyncThunk<
   UserBootstrapPayload | null,
   { force?: boolean } | undefined,
-  { state: { user: UserState } }
+  { state: { user: UserState }; rejectValue: FetchCurrentUserReject }
 >(
   "user/fetchCurrentUser",
-  async () => {
-    const res = await fetch("/api/user/password", { cache: "no-store" });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
+  async (_arg, { rejectWithValue }) => {
+    try {
+      const res = await fetch("/api/user/password", { cache: "no-store" });
+      if (!res.ok) {
+        return rejectWithValue({
+          message: `HTTP ${res.status}`,
+          status: res.status,
+        });
+      }
+      return (await res.json()) as UserBootstrapPayload;
+    } catch (err) {
+      return rejectWithValue({
+        message: err instanceof Error ? err.message : "Failed to load user profile",
+        status: null,
+      });
     }
-    return (await res.json()) as UserBootstrapPayload;
   },
   {
     condition: (arg, { getState }) => {
       const { user } = getState();
       if (user.loading) return false;
-      if (!arg?.force && user.loaded) return false;
+      if (!arg?.force && (user.loaded || user.error !== null)) return false;
       return true;
     },
   }
@@ -116,6 +145,8 @@ const userSlice = createSlice({
       state.middleName = action.payload.middleName ?? "";
       state.lastName = action.payload.lastName ?? "";
       state.loaded = true;
+      state.error = null;
+      state.errorStatus = null;
     },
     setMustChangePassword(state, action: PayloadAction<boolean>) {
       state.mustChangePassword = action.payload;
@@ -132,9 +163,12 @@ const userSlice = createSlice({
       .addCase(fetchCurrentUser.pending, (state) => {
         state.loading = true;
         state.error = null;
+        state.errorStatus = null;
       })
       .addCase(fetchCurrentUser.fulfilled, (state, action) => {
         state.loading = false;
+        state.error = null;
+        state.errorStatus = null;
         const d = action.payload;
         if (!d) return;
         state.userId = d.userId ?? state.userId;
@@ -163,7 +197,9 @@ const userSlice = createSlice({
       })
       .addCase(fetchCurrentUser.rejected, (state, action) => {
         state.loading = false;
-        state.error = action.error.message ?? "Failed to load user profile";
+        state.error =
+          action.payload?.message ?? action.error.message ?? "Failed to load user profile";
+        state.errorStatus = action.payload?.status ?? null;
       });
   },
 });

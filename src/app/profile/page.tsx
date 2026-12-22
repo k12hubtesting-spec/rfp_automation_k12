@@ -15,6 +15,7 @@ import {
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import {
   fetchCurrentUser,
+  shouldAutoFetchCurrentUser,
   setMustChangePassword as setMustChangePasswordAction,
   updateUserProfile,
 } from "@/store/slices/userSlice";
@@ -47,10 +48,10 @@ export default function ProfilePage() {
   const [pwErr, setPwErr] = useState("");
 
   useEffect(() => {
-    if (!user.loaded && !user.loading) {
+    if (shouldAutoFetchCurrentUser(user)) {
       void dispatch(fetchCurrentUser());
     }
-  }, [dispatch, user.loaded, user.loading]);
+  }, [dispatch, user.loaded, user.loading, user.error]);
 
   useEffect(() => {
     if (user.loaded) {
@@ -62,7 +63,7 @@ export default function ProfilePage() {
 
   const email = user.email;
   const role = user.role;
-  const loading = !user.loaded;
+  const loading = !user.loaded && !user.error;
 
   const displayName =
     [firstName, middleName, lastName].filter((s) => s.trim().length > 0).join(" ") ||

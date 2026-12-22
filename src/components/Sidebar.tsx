@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useAppDispatch } from "@/store/hooks";
 import { clearUser } from "@/store/slices/userSlice";
+import { clearAllCachedLists } from "@/lib/clientListCache";
 import { useToast } from "./Toaster";
 import brandIcon from "@/assets/brand-icon.png";
 import {
@@ -153,6 +154,7 @@ export function Sidebar({
     setLoggingOut(true);
     setMenuOpen(false);
     setMobileOpen(false);
+    clearAllCachedLists();
     dispatch(clearUser());
     try {
       const controller = new AbortController();

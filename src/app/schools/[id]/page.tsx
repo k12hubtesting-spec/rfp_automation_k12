@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, ExternalLink, Building2, FileText, History, Clock } from "lucide-react";
@@ -8,6 +8,7 @@ import { AppShell } from "@/components/AppShell";
 import { SchoolDetailSkeleton } from "@/components/Skeletons";
 import { Pagination } from "@/components/Pagination";
 import { formatIstDate } from "@/lib/formatDate";
+import { getCachedList, setCachedList } from "@/lib/clientListCache";
 import { getDisplayStatusLabel, isShownUpdateType } from "@/lib/pipeline/updateLabels";
 import { useAppSelector } from "@/store/hooks";
 
@@ -60,20 +61,51 @@ export default function SchoolDetailPage() {
   const [showRawIso, setShowRawIso] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const abortRef = useRef<AbortController | null>(null);
 
-  useEffect(() => {
-    setLoading(true);
+  const loadSchoolDetail = useCallback(() => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setError("");
+    const cacheKey = `school-detail:${params.id}:c${changesPage}:l${listingsPage}`;
+    const cached = getCachedList<SchoolDetailData>(cacheKey);
+    if (cached) {
+      setData(cached.data);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+
     fetch(`/api/schools/${params.id}?changesPage=${changesPage}&listingsPage=${listingsPage}`, {
       cache: "no-store",
+      signal: controller.signal,
     })
       .then(async (r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json();
       })
-      .then(setData)
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load"))
-      .finally(() => setLoading(false));
+      .then((d: SchoolDetailData) => {
+        setData(d);
+        setCachedList(cacheKey, d);
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (!cached) {
+          setError(err instanceof Error ? err.message : "Failed to load");
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      });
   }, [params.id, changesPage, listingsPage]);
+
+  useEffect(() => {
+    loadSchoolDetail();
+    return () => abortRef.current?.abort();
+  }, [loadSchoolDetail]);
 
   const listingsTotal = data?.listingsPagination?.total ?? data?.currentListings?.length ?? 0;
   const changesTotal = data?.changesPagination?.total ?? data?.changes.length ?? 0;

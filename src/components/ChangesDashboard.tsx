@@ -21,6 +21,7 @@ import { FilterBarSkeleton, StatsRowSkeleton, TableRowsSkeleton } from "./Skelet
 import { Pagination } from "./Pagination";
 import { useToast } from "./Toaster";
 import { useDebouncedSearch } from "@/lib/useDebouncedSearch";
+import { getCachedList, invalidateCachedList, setCachedList } from "@/lib/clientListCache";
 
 interface ChangeItemRow {
   id: number;
@@ -152,6 +153,7 @@ export function ChangesDashboard({
       ? ""
       : user.assigneeName || ""
     : assigneeFilter;
+  const queryAssigneeFilter = isAdmin ? assigneeFilter : "";
   const [pendingEvents, setPendingEvents] = useState<
     Array<{ id: number; schoolName: string; receivedAt: string; processStatus: string; statusLabel: string }>
   >([]);
@@ -168,7 +170,7 @@ export function ChangesDashboard({
   const statsAbortRef = useRef<AbortController | null>(null);
   const changesAbortRef = useRef<AbortController | null>(null);
 
-  const loadStats = useCallback(() => {
+  const loadStats = useCallback((opts?: { force?: boolean }) => {
     if (!user.loaded || defaultNeedsReview) return;
     statsAbortRef.current?.abort();
     const controller = new AbortController();
@@ -177,20 +179,35 @@ export function ChangesDashboard({
     params.set("educationOnly", "true");
     if (showOtherChanges) params.set("showOtherChanges", "true");
     params.set("hidePastDue", "true");
-    if (effectiveAssigneeFilter) params.set("assignee", effectiveAssigneeFilter);
+    if (queryAssigneeFilter) params.set("assignee", queryAssigneeFilter);
+    const statsCacheKey = `stats:${params.toString()}`;
+    const cachedStats = !opts?.force ? getCachedList<StatsData>(statsCacheKey) : null;
+    if (cachedStats) {
+      setStats(cachedStats.data);
+    }
     fetch(`/api/stats?${params.toString()}`, { signal: controller.signal })
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => d && setStats(d))
+      .then((d) => {
+        if (d) {
+          setStats(d);
+          setCachedList(statsCacheKey, d);
+        }
+      })
       .catch(() => { });
-  }, [user.loaded, defaultNeedsReview, showOtherChanges, effectiveAssigneeFilter]);
+  }, [user.loaded, defaultNeedsReview, showOtherChanges, queryAssigneeFilter]);
 
   const loadChanges = useCallback(
-    (opts?: { silent?: boolean }) => {
-      if (!user.loaded) return;
+    (opts?: { silent?: boolean; force?: boolean }) => {
+      if (!user.loaded) {
+        if (user.error) {
+          setLoading(false);
+          setHasLoaded(true);
+        }
+        return;
+      }
       changesAbortRef.current?.abort();
       const controller = new AbortController();
       changesAbortRef.current = controller;
-      if (!opts?.silent) setLoading(true);
       setError("");
       const params = new URLSearchParams({
         page: String(page),
@@ -208,14 +225,41 @@ export function ChangesDashboard({
         params.set("needsReview", "false");
       }
       if (sourceFilter) params.set("source", sourceFilter);
-      if (effectiveAssigneeFilter && effectiveAssigneeFilter !== "all") {
-        params.set("assignee", effectiveAssigneeFilter);
+      if (queryAssigneeFilter && queryAssigneeFilter !== "all") {
+        params.set("assignee", queryAssigneeFilter);
       }
       params.set("educationOnly", "true");
       if (!defaultNeedsReview && showOtherChanges) params.set("showOtherChanges", "true");
       params.set("hidePastDue", "true");
       if (from) params.set("from", from);
       if (to) params.set("to", to);
+
+      const cacheKey = `changes:${params.toString()}`;
+      const cached = !opts?.force
+        ? getCachedList<{
+            items: ChangeEntryRow[];
+            total: number;
+            totalPages: number;
+            assignees?: Array<{ id: number; name: string }>;
+            pendingEvents?: Array<{ id: number; schoolName: string; receivedAt: string; processStatus: string; statusLabel: string }>;
+            pendingTotalCount?: number;
+          }>(cacheKey)
+        : null;
+
+      if (cached && !opts?.silent) {
+        setItems(cached.data.items);
+        setTotal(cached.data.total);
+        setTotalPages(cached.data.totalPages);
+        if (cached.data.assignees) setAssigneesList(cached.data.assignees);
+        if (page === 1 && cached.data.pendingEvents) {
+          setPendingEvents(cached.data.pendingEvents);
+          setPendingTotalCount(cached.data.pendingTotalCount ?? cached.data.pendingEvents.length);
+        }
+        setHasLoaded(true);
+        setLoading(false);
+      } else if (!opts?.silent) {
+        setLoading(true);
+      }
 
       fetch(`/api/changes?${params.toString()}`, { signal: controller.signal })
         .then(async (res) => {
@@ -224,6 +268,8 @@ export function ChangesDashboard({
         })
         .then((data) => {
           const nextItems = (data.items ?? []) as typeof items;
+          const nextTotal = data.total ?? 0;
+          const nextTotalPages = data.totalPages ?? 1;
           setItems(nextItems);
           if (page === 1 && Array.isArray(data.pendingEvents)) {
             setPendingEvents(data.pendingEvents);
@@ -233,23 +279,39 @@ export function ChangesDashboard({
                 : data.pendingEvents.length
             );
           }
-          setTotal(data.total ?? 0);
-          setTotalPages(data.totalPages ?? 1);
+          setTotal(nextTotal);
+          setTotalPages(nextTotalPages);
           if (Array.isArray(data.assignees)) setAssigneesList(data.assignees);
+          setCachedList(cacheKey, {
+            items: nextItems,
+            total: nextTotal,
+            totalPages: nextTotalPages,
+            assignees: Array.isArray(data.assignees) ? data.assignees : undefined,
+            pendingEvents: page === 1 && Array.isArray(data.pendingEvents) ? data.pendingEvents : undefined,
+            pendingTotalCount:
+              page === 1 && Array.isArray(data.pendingEvents)
+                ? typeof data.pendingTotalCount === "number"
+                  ? data.pendingTotalCount
+                  : data.pendingEvents.length
+                : undefined,
+          });
         })
         .catch((err) => {
           if (err instanceof DOMException && err.name === "AbortError") return;
-          setError(err instanceof Error ? err.message : "Failed to load changes");
+          if (!cached) {
+            setError(err instanceof Error ? err.message : "Failed to load changes");
+          }
         })
         .finally(() => {
           if (!controller.signal.aborted) {
             setHasLoaded(true);
-            if (!opts?.silent) setLoading(false);
+            setLoading(false);
           }
         });
     },
     [
       user.loaded,
+      user.error,
       page,
       sort,
       debouncedQ,
@@ -257,7 +319,7 @@ export function ChangesDashboard({
       type,
       status,
       sourceFilter,
-      effectiveAssigneeFilter,
+      queryAssigneeFilter,
       defaultNeedsReview,
       showOtherChanges,
       from,
@@ -312,8 +374,12 @@ export function ChangesDashboard({
       setLastDismissedIds(data.ids ?? selectedChangeIds);
       setSelectedChangeIds([]);
       toast.info(`Moved ${count} item(s) to Dismissed Records (auto-deletes in 7 days).`);
-      loadChanges();
-      loadStats();
+      invalidateCachedList("changes:");
+      invalidateCachedList("stats:");
+      invalidateCachedList("dismissed:");
+      invalidateCachedList("filtered");
+      loadChanges({ force: true });
+      loadStats({ force: true });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed bulk dismiss";
       setError(msg);
@@ -335,8 +401,12 @@ export function ChangesDashboard({
       if (!res.ok) throw new Error(`Undo dismiss failed (HTTP ${res.status})`);
       setLastDismissedIds([]);
       toast.success("Restored dismissed item(s) to Needs Review.");
-      loadChanges();
-      loadStats();
+      invalidateCachedList("changes:");
+      invalidateCachedList("stats:");
+      invalidateCachedList("dismissed:");
+      invalidateCachedList("filtered");
+      loadChanges({ force: true });
+      loadStats({ force: true });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed undo dismiss";
       setError(msg);
@@ -366,8 +436,8 @@ export function ChangesDashboard({
             <button
               type="button"
               onClick={() => {
-                loadChanges();
-                loadStats();
+                loadChanges({ force: true });
+                loadStats({ force: true });
                 toast.info("Refreshing list...");
               }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-xl shadow-2xs hover:bg-slate-50 text-slate-700 cursor-pointer transition-colors"
@@ -1010,8 +1080,11 @@ export function ChangesDashboard({
                                             } else {
                                               toast.success("Confirmed as New RFP and saved for AI learning.");
                                             }
-                                            loadChanges();
-                                            loadStats();
+                                            invalidateCachedList("changes:");
+                                            invalidateCachedList("stats:");
+                                            invalidateCachedList("filtered");
+                                            loadChanges({ force: true });
+                                            loadStats({ force: true });
                                           } catch (err) {
                                             toast.error(err instanceof Error ? err.message : "Failed to confirm New RFP");
                                           }
@@ -1032,8 +1105,12 @@ export function ChangesDashboard({
                                             if (!res.ok) throw new Error(`HTTP ${res.status}`);
                                             setLastDismissedIds([child.id]);
                                             toast.info("Marked as Not New RFP — AI updated for future checks.");
-                                            loadChanges();
-                                            loadStats();
+                                            invalidateCachedList("changes:");
+                                            invalidateCachedList("stats:");
+                                            invalidateCachedList("dismissed:");
+                                            invalidateCachedList("filtered");
+                                            loadChanges({ force: true });
+                                            loadStats({ force: true });
                                           } catch (err) {
                                             toast.error(err instanceof Error ? err.message : "Failed to dismiss item");
                                           }
@@ -1100,8 +1177,12 @@ export function ChangesDashboard({
           setSelectedEntry(null);
         }}
         onUpdated={() => {
-          loadChanges();
-          loadStats();
+          invalidateCachedList("changes:");
+          invalidateCachedList("stats:");
+          invalidateCachedList("dismissed:");
+          invalidateCachedList("filtered");
+          loadChanges({ force: true });
+          loadStats({ force: true });
         }}
       />
     </div>

@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db";
+import * as dbNamespace from "@/db";
 import { computeCanonicalRfpKey, normalizeAgencyName } from "@/lib/dedupe/normalize";
 import { sameMomentItemsMatch } from "@/lib/dedupe/sameMomentMatch";
 import { parseDueDateToIso } from "@/lib/dateUtils";
@@ -24,11 +25,13 @@ import {
 const manualClaimAssignmentIds = new Set<number>();
 let lastAutoStaleRewriteHost = "";
 let lastManualReviewBacklogCheckAt = 0;
+let flushSheetInFlight: Promise<void> = Promise.resolve();
 
 export function resetAssignmentRuntimeStateForTests(): void {
   manualClaimAssignmentIds.clear();
   lastAutoStaleRewriteHost = "";
   lastManualReviewBacklogCheckAt = 0;
+  flushSheetInFlight = Promise.resolve();
 }
 
 function extractSqlRows(res: unknown): Array<Record<string, unknown>> {
@@ -1451,30 +1454,70 @@ export interface FlushSheetResult {
 /**
  * Flushes pending_write (and optionally failed) assignment rows to Google Sheets
  * in assignment order, batching rows per tab and reading Column A before each tab write.
- * Uses a PostgreSQL advisory lock when a pool is available so worker and API flushes cannot race.
+ * Serializes within the process and acquires a transaction-pinned PostgreSQL advisory lock
+ * when a pool is available so concurrent workers, webhook drains, and API flushes cannot race.
  */
 export async function flushPendingAssignmentsToSheet(options: {
   adapter?: AssignSheetAdapter;
   includeFailed?: boolean;
   ignoreEnabledFlag?: boolean;
 } = {}): Promise<FlushSheetResult> {
+  const prevInFlight = flushSheetInFlight;
+  let releaseInFlight!: () => void;
+  flushSheetInFlight = new Promise<void>((resolve) => {
+    releaseInFlight = resolve;
+  });
+  await prevInFlight;
+
   let lockClient: import("pg").PoolClient | null = null;
+  let hasTxLock = false;
   try {
-    const dbMod = (await import("@/db")) as { getPool?: () => import("pg").Pool };
-    if (typeof dbMod.getPool === "function") {
-      lockClient = await dbMod.getPool().connect();
-      await lockClient.query("SELECT pg_advisory_lock(918273646)");
+    let getPoolFn: (() => import("pg").Pool) | undefined;
+    try {
+      const dbMod = dbNamespace as { getPool?: () => import("pg").Pool };
+      if (typeof dbMod.getPool === "function") {
+        getPoolFn = dbMod.getPool;
+      }
+    } catch {
+      // Test mocks for "@/db" omit getPool
+      getPoolFn = undefined;
     }
-  } catch {
-    lockClient = null;
-  }
-  try {
-    return await flushPendingAssignmentsToSheetInner(options);
+
+    if (getPoolFn) {
+      try {
+        lockClient = await getPoolFn().connect();
+        await lockClient.query("BEGIN");
+        await lockClient.query("SELECT pg_advisory_xact_lock(918273646)");
+        hasTxLock = true;
+      } catch (err) {
+        if (lockClient) {
+          await lockClient.query("ROLLBACK").catch(() => { });
+          lockClient.release();
+          lockClient = null;
+        }
+        return {
+          skipped: true,
+          reason: `Failed to acquire sheet write lock: ${err instanceof Error ? err.message : String(err)}`,
+          written: 0,
+          failed: 0,
+          positions: [],
+          errors: [],
+        };
+      }
+    }
+
+    try {
+      return await flushPendingAssignmentsToSheetInner(options);
+    } finally {
+      if (lockClient) {
+        if (hasTxLock) {
+          await lockClient.query("COMMIT").catch(() => { });
+        }
+        lockClient.release();
+      }
+    }
   } finally {
-    if (lockClient) {
-      await lockClient.query("SELECT pg_advisory_unlock(918273646)").catch(() => { });
-      lockClient.release();
-    }
+    releaseInFlight();
   }
 }
 
@@ -1568,6 +1611,36 @@ async function flushPendingAssignmentsToSheetInner(options: {
       let currentHeader = state.currentHeader;
       let lastIndex = state.lastIndexInCurrentBlock;
 
+      // Index existing Sheet entries on this tab by rfpChangeId (/rfp/<id>) and Column D URL
+      // so interrupted DB updates, concurrent flushes, or restored assignments never write duplicate rows.
+      const existingByChangeId = new Map<
+        number,
+        { rowNumber: number; index: number | null; portalUrl: string }
+      >();
+      const existingByPortalUrl = new Map<
+        string,
+        { rowNumber: number; index: number | null; portalUrl: string }
+      >();
+      for (let idx0 = 0; idx0 < existingRows.length; idx0++) {
+        const rv = existingRows[idx0] ?? [];
+        const colA = String(rv[0] ?? "").trim();
+        const colD = String(rv[3] ?? "").trim();
+        if (!colD || /^rfp\s*monitor\s*link$/i.test(colD)) continue;
+        const parsedIdx = colA ? parseRowIndexNumber(colA) : null;
+        const info = { rowNumber: idx0 + 1, index: parsedIdx, portalUrl: colD };
+        const m = colD.match(/\/rfp\/(\d+)(?:[/?#].*)?$/i);
+        if (m) {
+          const cid = Number(m[1]);
+          if (Number.isInteger(cid) && cid > 0 && !existingByChangeId.has(cid)) {
+            existingByChangeId.set(cid, info);
+          }
+        }
+        const urlKey = colD.toLowerCase();
+        if (!existingByPortalUrl.has(urlKey)) {
+          existingByPortalUrl.set(urlKey, info);
+        }
+      }
+
       const valueUpdates: Array<{ range: string; values: Array<Array<string | number>> }> = [];
       const headersToFormat: number[] = []; // 0-based row indices
       const planned: Array<{
@@ -1577,6 +1650,21 @@ async function flushPendingAssignmentsToSheetInner(options: {
         dateHeader: string;
         portalUrl: string;
       }> = [];
+      const dedupedMatched: Array<{
+        id: number;
+        rowNumber: number;
+        index: number | null;
+        dateHeader: string;
+        portalUrl: string;
+      }> = [];
+      const plannedByChangeId = new Map<
+        number,
+        { rowNumber: number; index: number; portalUrl: string }
+      >();
+      const plannedByPortalUrl = new Map<
+        string,
+        { rowNumber: number; index: number; portalUrl: string }
+      >();
 
       // Group contiguous writes into blocks
       let batchStartRow = 0;
@@ -1593,7 +1681,31 @@ async function flushPendingAssignmentsToSheetInner(options: {
         }
       };
 
+      const liveBase = getPublicBaseUrl();
       for (const row of rows) {
+        const effectivePortalUrl =
+          row.rfpChangeId &&
+          (!row.portalUrl || !isNonProductionPortalUrl(liveBase))
+            ? buildRfpPortalUrl(row.rfpChangeId, liveBase)
+            : row.portalUrl;
+        const normalizedUrlKey = effectivePortalUrl.trim().toLowerCase();
+        const existingMatch =
+          (row.rfpChangeId != null ? existingByChangeId.get(row.rfpChangeId) : undefined) ??
+          (normalizedUrlKey ? existingByPortalUrl.get(normalizedUrlKey) : undefined) ??
+          (row.rfpChangeId != null ? plannedByChangeId.get(row.rfpChangeId) : undefined) ??
+          (normalizedUrlKey ? plannedByPortalUrl.get(normalizedUrlKey) : undefined);
+
+        if (existingMatch) {
+          dedupedMatched.push({
+            id: row.id,
+            rowNumber: existingMatch.rowNumber,
+            index: existingMatch.index,
+            dateHeader: row.dateHeader,
+            portalUrl: effectivePortalUrl || existingMatch.portalUrl,
+          });
+          continue;
+        }
+
         if (!currentHeader || !headersRepresentSameBlock(currentHeader.text, row.dateHeader)) {
           // If we need a blank separator row before the new header, flush previous batch first
           if (lastUsedRow > 0) {
@@ -1620,38 +1732,44 @@ async function flushPendingAssignmentsToSheetInner(options: {
         const targetRow1 = lastUsedRow + 1;
         const nextIdx = lastIndex + 1;
         if (batchStartRow === 0) batchStartRow = targetRow1;
-        const liveBase = getPublicBaseUrl();
-        const effectivePortalUrl =
-          row.rfpChangeId &&
-              (!row.portalUrl ||
-                !isNonProductionPortalUrl(liveBase))
-              ? buildRfpPortalUrl(row.rfpChangeId, liveBase)
-              : row.portalUrl;
         batchRows.push(
           useStatusColumn
             ? [nextIdx, row.schoolName, row.rfpNumber, effectivePortalUrl, row.rfpTitle, row.sheetStatusText || "New"]
             : [nextIdx, row.schoolName, row.rfpNumber, effectivePortalUrl, row.rfpTitle]
         );
-        planned.push({
+        const plannedEntry = {
           id: row.id,
           rowNumber: targetRow1,
           index: nextIdx,
           dateHeader: row.dateHeader,
           portalUrl: effectivePortalUrl,
-        });
+        };
+        planned.push(plannedEntry);
+        if (row.rfpChangeId != null) {
+          plannedByChangeId.set(row.rfpChangeId, {
+            rowNumber: targetRow1,
+            index: nextIdx,
+            portalUrl: effectivePortalUrl,
+          });
+        }
+        if (normalizedUrlKey) {
+          plannedByPortalUrl.set(normalizedUrlKey, {
+            rowNumber: targetRow1,
+            index: nextIdx,
+            portalUrl: effectivePortalUrl,
+          });
+        }
         lastUsedRow = targetRow1;
         lastIndex = nextIdx;
       }
       flushBatchBuffer();
 
-      await adapter.batchUpdateValues(valueUpdates);
-      const tabSheetId = sheetMap.get(tabName);
-      if (typeof tabSheetId === "number") {
-        for (const rowIdx0 of headersToFormat) {
-          await adapter.formatDateHeaderRow(tabSheetId, rowIdx0);
-        }
+      if (valueUpdates.length > 0) {
+        await adapter.batchUpdateValues(valueUpdates);
       }
 
+      // Persist "written" status immediately after Google Sheets accepts the row values
+      // (before header styling) so styling failures never cause retry duplicates.
       const now = new Date();
       for (const p of planned) {
         await db
@@ -1668,6 +1786,36 @@ async function flushPendingAssignmentsToSheetInner(options: {
           .where(eq(schema.rfpAssignments.id, p.id));
         positions.push({ id: p.id, tabName, rowNumber: p.rowNumber, index: p.index, dateHeader: p.dateHeader });
         written++;
+      }
+
+      for (const m of dedupedMatched) {
+        await db
+          .update(schema.rfpAssignments)
+          .set({
+            status: "written",
+            sheetRowNumber: m.rowNumber,
+            ...(m.index != null ? { sheetIndex: m.index } : {}),
+            portalUrl: m.portalUrl,
+            writtenAt: now,
+            lastError: "",
+          })
+          .where(eq(schema.rfpAssignments.id, m.id));
+      }
+
+      if (headersToFormat.length > 0) {
+        const tabSheetId = sheetMap.get(tabName);
+        if (typeof tabSheetId === "number") {
+          for (const rowIdx0 of headersToFormat) {
+            try {
+              await adapter.formatDateHeaderRow(tabSheetId, rowIdx0);
+            } catch (fmtErr) {
+              console.warn(
+                `[sheets] Non-fatal header format failure on ${tabName} row ${rowIdx0 + 1}:`,
+                fmtErr instanceof Error ? fmtErr.message : fmtErr
+              );
+            }
+          }
+        }
       }
 
       const writtenPlannedIds = new Set(planned.map((p) => p.id));

@@ -19,6 +19,7 @@ import { FilterBarSkeleton, FilteredCardsSkeleton } from "./Skeletons";
 import { useToast } from "./Toaster";
 import { formatIstDate } from "@/lib/formatDate";
 import { useDebouncedSearch } from "@/lib/useDebouncedSearch";
+import { getCachedList, invalidateCachedList, setCachedList } from "@/lib/clientListCache";
 import { useAppSelector } from "@/store/hooks";
 
 interface DismissedItem {
@@ -104,11 +105,10 @@ export function DismissedRecordsClient() {
   const abortRef = useRef<AbortController | null>(null);
 
   const loadDismissed = useCallback(
-    (opts?: { silent?: boolean }) => {
+    (opts?: { silent?: boolean; force?: boolean }) => {
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
-      if (!opts?.silent) setLoading(true);
       setError("");
 
       const params = new URLSearchParams({
@@ -119,6 +119,29 @@ export function DismissedRecordsClient() {
       if (debouncedQ) params.set("q", debouncedQ);
       if (isAdmin && selectedUserId) params.set("userId", selectedUserId);
 
+      const cacheKey = `dismissed:${params.toString()}`;
+      const cached = !opts?.force
+        ? getCachedList<{
+            items: DismissedItem[];
+            total: number;
+            totalPages: number;
+            sourceCounts?: { all: number; new_rfps: number; manual_review: number; filtered_records: number };
+            users?: DismissedUserOption[];
+          }>(cacheKey)
+        : null;
+
+      if (cached && !opts?.silent) {
+        setItems(cached.data.items);
+        setTotal(cached.data.total);
+        setTotalPages(cached.data.totalPages);
+        if (cached.data.sourceCounts) setSourceCounts(cached.data.sourceCounts);
+        if (cached.data.users) setUserOptions(cached.data.users);
+        setHasLoaded(true);
+        setLoading(false);
+      } else if (!opts?.silent) {
+        setLoading(true);
+      }
+
       fetch(`/api/dismissed-records?${params.toString()}`, {
         cache: "no-store",
         signal: controller.signal,
@@ -128,20 +151,32 @@ export function DismissedRecordsClient() {
           return res.json();
         })
         .then((data) => {
-          setItems(data.items ?? []);
-          setTotal(Number(data.total ?? 0));
-          setTotalPages(Number(data.totalPages ?? 1));
+          const nextItems = (data.items ?? []) as DismissedItem[];
+          const nextTotal = Number(data.total ?? 0);
+          const nextTotalPages = Number(data.totalPages ?? 1);
+          setItems(nextItems);
+          setTotal(nextTotal);
+          setTotalPages(nextTotalPages);
           if (data.sourceCounts) setSourceCounts(data.sourceCounts);
           if (Array.isArray(data.users)) setUserOptions(data.users);
+          setCachedList(cacheKey, {
+            items: nextItems,
+            total: nextTotal,
+            totalPages: nextTotalPages,
+            sourceCounts: data.sourceCounts,
+            users: Array.isArray(data.users) ? data.users : undefined,
+          });
         })
         .catch((err) => {
           if (err instanceof DOMException && err.name === "AbortError") return;
-          setError(err instanceof Error ? err.message : "Failed to load dismissed records");
+          if (!cached) {
+            setError(err instanceof Error ? err.message : "Failed to load dismissed records");
+          }
         })
         .finally(() => {
           if (!controller.signal.aborted) {
             setHasLoaded(true);
-            if (!opts?.silent) setLoading(false);
+            setLoading(false);
           }
         });
     },
@@ -205,7 +240,11 @@ export function DismissedRecordsClient() {
         toast.info("Confirmed Not New RFP — soft-deleted from Dismissed Records.");
       }
 
-      loadDismissed({ silent: true });
+      invalidateCachedList("dismissed:");
+      invalidateCachedList("filtered");
+      invalidateCachedList("changes:");
+      invalidateCachedList("stats:");
+      loadDismissed({ silent: true, force: true });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Action failed";
       toast.error(msg);
@@ -229,7 +268,7 @@ export function DismissedRecordsClient() {
         actions={
           <button
             type="button"
-            onClick={() => loadDismissed()}
+            onClick={() => loadDismissed({ force: true })}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-xl shadow-2xs hover:bg-slate-50 text-slate-700 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />

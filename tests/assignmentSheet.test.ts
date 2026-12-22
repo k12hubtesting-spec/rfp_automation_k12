@@ -1692,4 +1692,178 @@ describe("Assignment Sheet Engine & Rules", () => {
       else process.env.PUBLIC_BASE_URL = prevPublicUrl;
     }
   });
+
+  it("skips writing duplicate sheet row when /rfp/<changeId> already exists on tab or in batch", async () => {
+    mem.assignments.push(
+      {
+        id: 201,
+        canonicalIdentity: "ag:99:num:RFQ-2027-4209",
+        rfpChangeId: 2883,
+        rfpRowId: null,
+        schoolId: 10,
+        connectionId: 1,
+        assigneeId: 1,
+        assigneeName: "daksh",
+        tabName: "daksh",
+        assignedDateIst: "2026-12-22",
+        dateHeader: "Tuesday 12/22/2026",
+        schoolName: "Yonkers City School District",
+        rfpNumber: "RFQ 2027-4209",
+        rfpTitle: "Purchase of Water Rescue Equipment for Police ESU",
+        portalUrl: "https://rfpautomationk12.vercel.app/rfp/2883",
+        assignmentKind: "initial",
+        sheetStatusText: "New",
+        status: "pending_write",
+        sheetRowNumber: null,
+        sheetIndex: null,
+        writeAttempts: 0,
+        lastError: "",
+        assignedAt: new Date("2026-12-22T06:00:00Z"),
+        writtenAt: null,
+        reassignedFromId: null,
+        isTest: false,
+      },
+      {
+        id: 202,
+        canonicalIdentity: "ag:99:num:RFQ-2027-4209",
+        rfpChangeId: 2883,
+        rfpRowId: null,
+        schoolId: 10,
+        connectionId: 1,
+        assigneeId: 1,
+        assigneeName: "daksh",
+        tabName: "daksh",
+        assignedDateIst: "2026-12-22",
+        dateHeader: "Tuesday 12/22/2026",
+        schoolName: "Yonkers City School District",
+        rfpNumber: "RFQ 2027-4209",
+        rfpTitle: "Purchase of Water Rescue Equipment for Police ESU",
+        portalUrl: "https://rfpautomationk12.vercel.app/rfp/2883",
+        assignmentKind: "initial",
+        sheetStatusText: "New",
+        status: "pending_write",
+        sheetRowNumber: null,
+        sheetIndex: null,
+        writeAttempts: 0,
+        lastError: "",
+        assignedAt: new Date("2026-12-22T06:01:00Z"),
+        writtenAt: null,
+        reassignedFromId: null,
+        isTest: false,
+      }
+    );
+
+    const mock = createMockSheetAdapter({
+      daksh: [
+        ["SR. NO.", "SCHOOL NAME", "RFP ID", "RFP MONITOR LINK", "RFP TITLE", "RFP STATUS"],
+        ["Tuesday 12/22/2026", "", "", "", "", ""],
+        [
+          "1",
+          "Yonkers City School District",
+          "RFQ 2027-4209",
+          "https://rfpautomationk12.vercel.app/rfp/2883",
+          "Purchase of Water Rescue Equipment for Police ESU",
+          "New",
+        ],
+      ],
+      vansh: [],
+      priyansh: [],
+    });
+
+    const flushRes = await flushPendingAssignmentsToSheet({ adapter: mock.adapter });
+    expect(flushRes.written).toBe(0);
+    expect(flushRes.failed).toBe(0);
+    expect(mock.tabs.daksh).toHaveLength(3);
+    expect(mem.assignments[0]?.status).toBe("written");
+    expect(mem.assignments[0]?.sheetRowNumber).toBe(3);
+    expect(mem.assignments[1]?.status).toBe("written");
+    expect(mem.assignments[1]?.sheetRowNumber).toBe(3);
+  });
+
+  it("marks DB row written even if formatDateHeaderRow throws, deduplicates same-batch duplicates, and serializes concurrent flushes", async () => {
+    mem.assignments.push(
+      {
+        id: 301,
+        canonicalIdentity: "ag:101:num:RFQ-1",
+        rfpChangeId: 2900,
+        rfpRowId: null,
+        schoolId: 10,
+        connectionId: 1,
+        assigneeId: 1,
+        assigneeName: "daksh",
+        tabName: "daksh",
+        assignedDateIst: "2026-12-22",
+        dateHeader: "Tuesday 12/22/2026",
+        schoolName: "Yonkers City School District",
+        rfpNumber: "RFQ 2027-4209",
+        rfpTitle: "Water Rescue Equipment",
+        portalUrl: "https://rfpautomationk12.vercel.app/rfp/2900",
+        assignmentKind: "initial",
+        sheetStatusText: "New",
+        status: "pending_write",
+        sheetRowNumber: null,
+        sheetIndex: null,
+        writeAttempts: 0,
+        lastError: "",
+        assignedAt: new Date("2026-12-22T06:00:00Z"),
+        writtenAt: null,
+        reassignedFromId: null,
+        isTest: false,
+      },
+      {
+        id: 302,
+        canonicalIdentity: "ag:101:num:RFQ-1",
+        rfpChangeId: 2900,
+        rfpRowId: null,
+        schoolId: 10,
+        connectionId: 1,
+        assigneeId: 1,
+        assigneeName: "daksh",
+        tabName: "daksh",
+        assignedDateIst: "2026-12-22",
+        dateHeader: "Tuesday 12/22/2026",
+        schoolName: "Yonkers City School District",
+        rfpNumber: "RFQ 2027-4209",
+        rfpTitle: "Water Rescue Equipment",
+        portalUrl: "https://rfpautomationk12.vercel.app/rfp/2900",
+        assignmentKind: "initial",
+        sheetStatusText: "New",
+        status: "pending_write",
+        sheetRowNumber: null,
+        sheetIndex: null,
+        writeAttempts: 0,
+        lastError: "",
+        assignedAt: new Date("2026-12-22T06:00:01Z"),
+        writtenAt: null,
+        reassignedFromId: null,
+        isTest: false,
+      }
+    );
+
+    const mock = createMockSheetAdapter({
+      daksh: [["SR. NO.", "SCHOOL NAME", "RFP ID", "RFP MONITOR LINK", "RFP TITLE", "RFP STATUS"]],
+      vansh: [],
+      priyansh: [],
+    });
+    const flakyAdapter: AssignSheetAdapter = {
+      ...mock.adapter,
+      async formatDateHeaderRow() {
+        throw new Error("Transient formatting quota error");
+      },
+    };
+
+    const [res1, res2] = await Promise.all([
+      flushPendingAssignmentsToSheet({ adapter: flakyAdapter }),
+      flushPendingAssignmentsToSheet({ adapter: flakyAdapter }),
+    ]);
+
+    expect(res1.written + res2.written).toBe(1);
+    expect(res1.failed).toBe(0);
+    expect(res2.failed).toBe(0);
+    expect(mem.assignments[0]?.status).toBe("written");
+    expect(mem.assignments[1]?.status).toBe("written");
+    expect(mem.assignments[1]?.sheetRowNumber).toBe(3);
+    // Header + Date banner + 1 data row (never 2 duplicate rows!)
+    expect(mock.tabs.daksh).toHaveLength(3);
+  });
 });

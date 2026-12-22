@@ -36,33 +36,48 @@ export async function GET(
 
   const db = getDb();
   const isMemberRestricted = authCheck.effectiveRole === "member" || authCheck.user.role === "member";
-  const [hasUserSchools, hasNormalizedUrl] = await Promise.all([
+  const [hasUserSchools, hasNormalizedUrl, allowedIds, memberScope] = await Promise.all([
     isMemberRestricted ? detectUserSchoolsTable(db) : Promise.resolve(false),
     detectNormalizedUrlColumn(db),
-  ]);
-
-  const [allowedIds, memberScope] = await Promise.all([
-    isMemberRestricted && hasUserSchools
-      ? Promise.resolve(null)
-      : getAllowedConnectionIds(authCheck.user),
+    getAllowedConnectionIds(authCheck.user, null, authCheck.policy),
     isMemberRestricted
       ? lookupUserAssigneeName(authCheck.user)
       : Promise.resolve({ assigneeName: null, hasAssigneesConfigured: false }),
   ]);
+  const effectiveAllowedIds = isMemberRestricted && hasUserSchools ? null : allowedIds;
   const scopeCond =
     isMemberRestricted && hasUserSchools
       ? memberUserSchoolCondition(schema.schools.id, authCheck.user.userId)
-      : connectionScopeCondition(schema.schools.connectionId, allowedIds);
+      : connectionScopeCondition(schema.schools.connectionId, effectiveAllowedIds);
   const whereCond = scopeCond
     ? and(eq(schema.schools.id, schoolId), scopeCond)
     : eq(schema.schools.id, schoolId);
 
-  const [school] = await db
+  const siblingSubqueryCond = scopeCond
+    ? and(
+        eq(schema.schools.isTest, false),
+        sql`s2.normalized_url = ${schema.schools.normalizedUrl}`,
+        isMemberRestricted && hasUserSchools
+          ? sql`EXISTS (SELECT 1 FROM user_schools us WHERE us.school_id = s2.id AND us.user_id = ${authCheck.user.userId})`
+          : effectiveAllowedIds === null
+            ? sql`true`
+            : effectiveAllowedIds.length > 0
+              ? sql`s2.connection_id IN (${sql.join(effectiveAllowedIds.map((cid) => sql`${cid}`), sql`, `)})`
+              : sql`false`
+      )
+    : sql`s2.is_test = false AND s2.normalized_url = ${schema.schools.normalizedUrl}`;
+
+  const [schoolRow] = await db
     .select({
       id: schema.schools.id,
       name: schema.schools.name,
       pageUrl: schema.schools.pageUrl,
-      ...(hasNormalizedUrl ? { normalizedUrl: schema.schools.normalizedUrl } : {}),
+      ...(hasNormalizedUrl
+        ? {
+            normalizedUrl: schema.schools.normalizedUrl,
+            siblingIds: sql<number[]>`CASE WHEN ${schema.schools.normalizedUrl} <> '' THEN COALESCE(ARRAY(SELECT s2.id FROM schools s2 WHERE ${siblingSubqueryCond}), ARRAY[${schema.schools.id}]::int[]) ELSE ARRAY[${schema.schools.id}]::int[] END`,
+          }
+        : {}),
       pagecrawlLink: schema.schools.pagecrawlLink,
       status: schema.schools.status,
       labels: schema.schools.labels,
@@ -71,24 +86,24 @@ export async function GET(
     .where(whereCond)
     .limit(1);
 
-  if (!school) {
+  if (!schoolRow) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  let targetSchoolIds = [schoolId];
-  const normUrl = "normalizedUrl" in school ? String(school.normalizedUrl ?? "").trim() : "";
-  if (hasNormalizedUrl && normUrl) {
-    const siblingWhere = scopeCond
-      ? and(eq(schema.schools.isTest, false), eq(schema.schools.normalizedUrl, normUrl), scopeCond)
-      : and(eq(schema.schools.isTest, false), eq(schema.schools.normalizedUrl, normUrl));
-    const siblings = await db
-      .select({ id: schema.schools.id })
-      .from(schema.schools)
-      .where(siblingWhere);
-    if (siblings.length > 0) {
-      targetSchoolIds = Array.from(new Set([schoolId, ...siblings.map((s) => s.id)]));
-    }
-  }
+  const rawSiblings =
+    "siblingIds" in schoolRow && Array.isArray(schoolRow.siblingIds)
+      ? schoolRow.siblingIds.map(Number).filter((id) => Number.isInteger(id) && id > 0)
+      : [];
+  const targetSchoolIds = Array.from(new Set([schoolId, ...rawSiblings]));
+  const school = {
+    id: schoolRow.id,
+    name: schoolRow.name,
+    pageUrl: schoolRow.pageUrl,
+    ...("normalizedUrl" in schoolRow ? { normalizedUrl: schoolRow.normalizedUrl } : {}),
+    pagecrawlLink: schoolRow.pagecrawlLink,
+    status: schoolRow.status,
+    labels: schoolRow.labels,
+  };
 
   const memberAssigneeCond =
     isMemberRestricted && memberScope.hasAssigneesConfigured

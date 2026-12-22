@@ -23,6 +23,26 @@ export const maxDuration = 60;
 
 let lastChangesAutoDrainAt = 0;
 let lastChangesSourceCheckAt = 0;
+let cachedOwnerUsers: { loadedAt: number; rows: Array<{ id: number; email: string }> } | null = null;
+const OWNER_USERS_TTL_MS = 30_000;
+
+async function loadAdminOwnerEmailsCached(activeDb: AppDb): Promise<Array<{ id: number; email: string }>> {
+  if (
+    process.env.NODE_ENV !== "test" &&
+    cachedOwnerUsers &&
+    Date.now() - cachedOwnerUsers.loadedAt < OWNER_USERS_TTL_MS
+  ) {
+    return cachedOwnerUsers.rows;
+  }
+  const rows = await activeDb
+    .select({ id: schema.users.id, email: schema.users.email })
+    .from(schema.users)
+    .orderBy(asc(schema.users.email));
+  if (process.env.NODE_ENV !== "test") {
+    cachedOwnerUsers = { loadedAt: Date.now(), rows };
+  }
+  return rows;
+}
 
 const RFP_VISIBLE_CHANGE_TYPES = [
   "new_rfp",
@@ -82,19 +102,11 @@ export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const requestedOwnerId = sp.get("ownerId") ? Number(sp.get("ownerId")) : null;
   const needsReview = sp.get("needsReview");
-  const isManualReviewBackfillNeeded = needsReview === "true" && sp.get("page") !== "0" && (!sp.get("page") || sp.get("page") === "1");
-  let assignedInlineCount = 0;
+  const isManualReviewBackfillNeeded =
+    needsReview === "true" && sp.get("page") !== "0" && (!sp.get("page") || sp.get("page") === "1");
   const [allowedIds, assigneesList] = await Promise.all([
     getAllowedConnectionIds(user, requestedOwnerId, policy),
     loadActiveAssigneesCached(),
-    isManualReviewBackfillNeeded
-      ? ensureManualReviewBacklogAssigned({ limit: 5 })
-          .then((n) => {
-            assignedInlineCount = n;
-            return n;
-          })
-          .catch(() => 0)
-      : Promise.resolve(0),
   ]);
   const scopeCond = connectionOrSharedScopeCondition(schema.rfpChanges.connectionId, allowedIds);
   const from = sp.get("from");
@@ -130,13 +142,12 @@ export async function GET(req: NextRequest) {
   const limit = Number.isFinite(rawLimit) ? Math.min(25, Math.max(1, Math.floor(rawLimit))) : 25;
   const offset = (page - 1) * limit;
 
-  const db = getDb();
+  const isMemberRestricted = effectiveRole === "member" || user.role === "member";
 
   const currentUserAssigneeName = resolveAssigneeNameForUser(assigneesList, {
     userId: user.userId,
     email: user.email,
   });
-  const isMemberRestricted = effectiveRole === "member" || user.role === "member";
   const effectiveAssigneeParam = isMemberRestricted
     ? currentUserAssigneeName ?? (assigneesList.length > 0 ? "__unassigned_none__" : "")
     : assignee;
@@ -205,11 +216,15 @@ export async function GET(req: NextRequest) {
   else if (needsReview === "false") conditions.push(eq(schema.rfpChanges.needsReview, false));
   if (hidePastDue) {
     const todayIst = getTodayIstDateString();
-    const notPastDueCond = or(
+    const pastDueChoices = [
       isNull(schema.rfpChanges.dueDateParsed),
       eq(schema.rfpChanges.dueDateParsed, ""),
-      gte(schema.rfpChanges.dueDateParsed, todayIst)
-    );
+      gte(schema.rfpChanges.dueDateParsed, todayIst),
+    ];
+    if ("adminCorrected" in schema.rfpChanges && schema.rfpChanges.adminCorrected) {
+      pastDueChoices.push(eq(schema.rfpChanges.adminCorrected, true));
+    }
+    const notPastDueCond = or(...pastDueChoices);
     if (notPastDueCond) conditions.push(notPastDueCond);
   }
   if (important === "true") conditions.push(eq(schema.rfpChanges.isImportant, true));
@@ -315,10 +330,7 @@ export async function GET(req: NextRequest) {
           .limit(limit)
           .offset(offset),
         page === 1 && user.role === "admin"
-          ? activeDb
-            .select({ id: schema.users.id, email: schema.users.email })
-            .from(schema.users)
-            .orderBy(asc(schema.users.email))
+          ? loadAdminOwnerEmailsCached(activeDb)
           : Promise.resolve([] as Array<{ id: number; email: string }>),
         page === 1
           ? fetchPending(activeDb)
@@ -443,15 +455,15 @@ export async function GET(req: NextRequest) {
             notes: schema.rfpChanges.notes,
             rawAdded:
               needsReview === "true"
-                ? sql<unknown>`${schema.rfpChanges.rawDiff}->'added_lines'`
+                ? sql<unknown>`CASE WHEN ${schema.rfpChanges.rawDiff} ? 'added_lines' THEN jsonb_path_query_array(${schema.rfpChanges.rawDiff}->'added_lines', '$[0 to 4]') ELSE NULL END`
                 : sql<unknown>`NULL`,
             rawEdited:
               needsReview === "true"
-                ? sql<unknown>`${schema.rfpChanges.rawDiff}->'edited_lines'`
+                ? sql<unknown>`CASE WHEN ${schema.rfpChanges.rawDiff} ? 'edited_lines' THEN jsonb_path_query_array(${schema.rfpChanges.rawDiff}->'edited_lines', '$[0 to 4]') ELSE NULL END`
                 : sql<unknown>`NULL`,
             rawRemoved:
               needsReview === "true"
-                ? sql<unknown>`${schema.rfpChanges.rawDiff}->'removed_lines'`
+                ? sql<unknown>`CASE WHEN ${schema.rfpChanges.rawDiff} ? 'removed_lines' THEN jsonb_path_query_array(${schema.rfpChanges.rawDiff}->'removed_lines', '$[0 to 4]') ELSE NULL END`
                 : sql<unknown>`NULL`,
             ownerEmail:
               user.role === "admin"
@@ -743,7 +755,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const needsMoreManualBackfill = assignedInlineCount >= 5;
+    const needsMoreManualBackfill = isManualReviewBackfillNeeded;
     if (shouldProcessWebhookInline() || needsMoreManualBackfill) {
       const shouldDrainPending =
         shouldProcessWebhookInline() && pendingTotalCount > 0 && Date.now() - lastChangesAutoDrainAt > 15_000;
@@ -758,7 +770,7 @@ export async function GET(req: NextRequest) {
           after(async () => {
             try {
               if (needsMoreManualBackfill) {
-                await ensureManualReviewBacklogAssigned({ limit: 200, force: true }).catch(() => 0);
+                await ensureManualReviewBacklogAssigned({ limit: 200 }).catch(() => 0);
               }
               if (shouldDrainPending) {
                 await drainPendingWebhooks({

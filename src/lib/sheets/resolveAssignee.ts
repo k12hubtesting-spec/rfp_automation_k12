@@ -8,13 +8,15 @@ export interface AssigneeCandidate {
   userId?: number | null;
 }
 
-let cachedAssignees: { loadedAt: number; rows: Array<{ id: number; name: string; tabName: string; userId: number | null }> } | null = null;
-let inFlightAssignees: Promise<Array<{ id: number; name: string; tabName: string; userId: number | null }>> | null = null;
+const globalForAssignees = globalThis as unknown as {
+  __cachedAssignees?: { loadedAt: number; rows: Array<{ id: number; name: string; tabName: string; userId: number | null }> } | null;
+  __inFlightAssignees?: Promise<Array<{ id: number; name: string; tabName: string; userId: number | null }>> | null;
+};
 const ASSIGNEES_TTL_MS = 30_000;
 
 export function invalidateAssigneesCache(): void {
-  cachedAssignees = null;
-  inFlightAssignees = null;
+  globalForAssignees.__cachedAssignees = null;
+  globalForAssignees.__inFlightAssignees = null;
 }
 
 export async function loadActiveAssigneesCached(): Promise<
@@ -22,13 +24,13 @@ export async function loadActiveAssigneesCached(): Promise<
 > {
   if (
     process.env.NODE_ENV !== "test" &&
-    cachedAssignees &&
-    Date.now() - cachedAssignees.loadedAt < ASSIGNEES_TTL_MS
+    globalForAssignees.__cachedAssignees &&
+    Date.now() - globalForAssignees.__cachedAssignees.loadedAt < ASSIGNEES_TTL_MS
   ) {
-    return cachedAssignees.rows;
+    return globalForAssignees.__cachedAssignees.rows;
   }
-  if (process.env.NODE_ENV !== "test" && inFlightAssignees) {
-    return inFlightAssignees;
+  if (process.env.NODE_ENV !== "test" && globalForAssignees.__inFlightAssignees) {
+    return globalForAssignees.__inFlightAssignees;
   }
   const load = (async () => {
     try {
@@ -61,17 +63,17 @@ export async function loadActiveAssigneesCached(): Promise<
       }
       const rows = rawRows.filter((r) => r.userId == null || !disabledUserIds.has(r.userId));
       if (process.env.NODE_ENV !== "test") {
-        cachedAssignees = { loadedAt: Date.now(), rows };
+        globalForAssignees.__cachedAssignees = { loadedAt: Date.now(), rows };
       }
       return rows;
     } catch {
       return [];
     } finally {
-      inFlightAssignees = null;
+      globalForAssignees.__inFlightAssignees = null;
     }
   })();
   if (process.env.NODE_ENV !== "test") {
-    inFlightAssignees = load;
+    globalForAssignees.__inFlightAssignees = load;
   }
   return load;
 }

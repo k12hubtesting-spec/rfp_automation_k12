@@ -16,20 +16,22 @@ export {
 
 export type DbInstance = ReturnType<typeof getDb>;
 
-let cachedHasUserSchoolsTable: boolean | null = null;
-let cachedHasUrlRotationTable: boolean | null = null;
-let cachedHasNormalizedUrlColumn: boolean | null = null;
-let inFlightCapabilities: Promise<{
-  hasUserSchools: boolean;
-  hasUrlRotation: boolean;
-  hasNormalizedUrl: boolean;
-}> | null = null;
+const globalForCaps = globalThis as unknown as {
+  __hasUserSchoolsTable?: boolean | null;
+  __hasUrlRotationTable?: boolean | null;
+  __hasNormalizedUrlColumn?: boolean | null;
+  __inFlightWorkspaceCaps?: Promise<{
+    hasUserSchools: boolean;
+    hasUrlRotation: boolean;
+    hasNormalizedUrl: boolean;
+  }> | null;
+};
 
 export function resetWorkspaceScopeCachesForTests(): void {
-  cachedHasUserSchoolsTable = null;
-  cachedHasUrlRotationTable = null;
-  cachedHasNormalizedUrlColumn = null;
-  inFlightCapabilities = null;
+  globalForCaps.__hasUserSchoolsTable = null;
+  globalForCaps.__hasUrlRotationTable = null;
+  globalForCaps.__hasNormalizedUrlColumn = null;
+  globalForCaps.__inFlightWorkspaceCaps = null;
 }
 
 async function loadWorkspaceCapabilities(dbArg?: DbInstance): Promise<{
@@ -39,22 +41,22 @@ async function loadWorkspaceCapabilities(dbArg?: DbInstance): Promise<{
 }> {
   if (
     process.env.NODE_ENV !== "test" &&
-    cachedHasUserSchoolsTable !== null &&
-    cachedHasUrlRotationTable !== null &&
-    cachedHasNormalizedUrlColumn !== null
+    globalForCaps.__hasUserSchoolsTable != null &&
+    globalForCaps.__hasUrlRotationTable != null &&
+    globalForCaps.__hasNormalizedUrlColumn != null
   ) {
     return {
-      hasUserSchools: cachedHasUserSchoolsTable,
-      hasUrlRotation: cachedHasUrlRotationTable,
-      hasNormalizedUrl: cachedHasNormalizedUrlColumn,
+      hasUserSchools: globalForCaps.__hasUserSchoolsTable,
+      hasUrlRotation: globalForCaps.__hasUrlRotationTable,
+      hasNormalizedUrl: globalForCaps.__hasNormalizedUrlColumn,
     };
   }
   const db = dbArg ?? getDb();
   if (typeof (db as { execute?: unknown }).execute !== "function") {
     return { hasUserSchools: false, hasUrlRotation: false, hasNormalizedUrl: false };
   }
-  if (process.env.NODE_ENV !== "test" && inFlightCapabilities) {
-    return inFlightCapabilities;
+  if (process.env.NODE_ENV !== "test" && globalForCaps.__inFlightWorkspaceCaps) {
+    return globalForCaps.__inFlightWorkspaceCaps;
   }
   const load = (async () => {
     try {
@@ -85,26 +87,26 @@ async function loadWorkspaceCapabilities(dbArg?: DbInstance): Promise<{
         hasNormalizedUrl: Boolean(row.has_normalized_url),
       };
       if (process.env.NODE_ENV !== "test") {
-        cachedHasUserSchoolsTable = caps.hasUserSchools;
-        cachedHasUrlRotationTable = caps.hasUrlRotation;
-        cachedHasNormalizedUrlColumn = caps.hasNormalizedUrl;
+        globalForCaps.__hasUserSchoolsTable = caps.hasUserSchools;
+        globalForCaps.__hasUrlRotationTable = caps.hasUrlRotation;
+        globalForCaps.__hasNormalizedUrlColumn = caps.hasNormalizedUrl;
       }
       return caps;
     } catch {
       return { hasUserSchools: false, hasUrlRotation: false, hasNormalizedUrl: false };
     } finally {
-      inFlightCapabilities = null;
+      globalForCaps.__inFlightWorkspaceCaps = null;
     }
   })();
   if (process.env.NODE_ENV !== "test") {
-    inFlightCapabilities = load;
+    globalForCaps.__inFlightWorkspaceCaps = load;
   }
   return load;
 }
 
 export async function detectUserSchoolsTable(dbArg?: DbInstance): Promise<boolean> {
-  if (process.env.NODE_ENV !== "test" && cachedHasUserSchoolsTable !== null) {
-    return cachedHasUserSchoolsTable;
+  if (process.env.NODE_ENV !== "test" && globalForCaps.__hasUserSchoolsTable != null) {
+    return globalForCaps.__hasUserSchoolsTable;
   }
   if (process.env.NODE_ENV !== "test") {
     return (await loadWorkspaceCapabilities(dbArg)).hasUserSchools;
@@ -129,8 +131,8 @@ export async function detectUserSchoolsTable(dbArg?: DbInstance): Promise<boolea
 }
 
 export async function detectUrlRotationTable(dbArg?: DbInstance): Promise<boolean> {
-  if (process.env.NODE_ENV !== "test" && cachedHasUrlRotationTable !== null) {
-    return cachedHasUrlRotationTable;
+  if (process.env.NODE_ENV !== "test" && globalForCaps.__hasUrlRotationTable != null) {
+    return globalForCaps.__hasUrlRotationTable;
   }
   if (process.env.NODE_ENV !== "test") {
     return (await loadWorkspaceCapabilities(dbArg)).hasUrlRotation;
@@ -155,8 +157,8 @@ export async function detectUrlRotationTable(dbArg?: DbInstance): Promise<boolea
 }
 
 export async function detectNormalizedUrlColumn(dbArg?: DbInstance): Promise<boolean> {
-  if (process.env.NODE_ENV !== "test" && cachedHasNormalizedUrlColumn !== null) {
-    return cachedHasNormalizedUrlColumn;
+  if (process.env.NODE_ENV !== "test" && globalForCaps.__hasNormalizedUrlColumn != null) {
+    return globalForCaps.__hasNormalizedUrlColumn;
   }
   if (process.env.NODE_ENV !== "test") {
     return (await loadWorkspaceCapabilities(dbArg)).hasNormalizedUrl;

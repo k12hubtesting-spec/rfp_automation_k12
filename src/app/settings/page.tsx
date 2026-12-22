@@ -270,7 +270,7 @@ export default function SettingsAndJobsPage() {
         { id: "jobs", label: "Jobs & Sync" },
       ];
 
-  const isLoadingView = !user.loaded || tabLoading;
+  const isLoadingView = (!user.loaded && !user.error) || tabLoading;
 
   return (
     <AppShell>

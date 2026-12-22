@@ -24,6 +24,7 @@ import { Pagination } from "./Pagination";
 import { useToast } from "./Toaster";
 import { readApiJson } from "./admin/types";
 import { useDebouncedSearch } from "@/lib/useDebouncedSearch";
+import { getCachedList, invalidateCachedList, setCachedList } from "@/lib/clientListCache";
 
 interface DuplicateMatchInfo {
   pairId: number;
@@ -145,15 +146,19 @@ export function FilteredReportsClient() {
   const summaryLoadedRef = useRef<boolean>(false);
 
   const loadReports = useCallback(
-    (opts?: { silent?: boolean }) => {
+    (opts?: { silent?: boolean; force?: boolean }) => {
       reportsAbortRef.current?.abort();
       const controller = new AbortController();
       reportsAbortRef.current = controller;
-      if (!opts?.silent) setLoading(true);
       setError("");
-      const summaryKey = `${windowKey}`;
+      const summaryKey = `filtered-summary:${windowKey}`;
+      const cachedSummary = !opts?.force ? getCachedList<ReportSummary>(summaryKey) : null;
       const canSkipSummary =
-        !opts?.silent && summaryLoadedRef.current && lastSummaryKeyRef.current === summaryKey;
+        !opts?.silent &&
+        !opts?.force &&
+        summaryLoadedRef.current &&
+        lastSummaryKeyRef.current === windowKey;
+
       const params = new URLSearchParams({
         window: windowKey,
         category,
@@ -162,6 +167,25 @@ export function FilteredReportsClient() {
       });
       if (debouncedQ) params.set("q", debouncedQ);
       if (canSkipSummary) params.set("skipSummary", "1");
+
+      const cacheKey = `filtered:${windowKey}:${category}:${page}:${debouncedQ}`;
+      const cachedPage = !opts?.force
+        ? getCachedList<{ items: FilteredReportItem[]; total: number; totalPages: number }>(cacheKey)
+        : null;
+      if (cachedSummary && !summary) {
+        setSummary(cachedSummary.data);
+        summaryLoadedRef.current = true;
+        lastSummaryKeyRef.current = windowKey;
+      }
+      if (cachedPage && !opts?.silent) {
+        setItems(cachedPage.data.items);
+        setTotal(cachedPage.data.total);
+        setTotalPages(cachedPage.data.totalPages);
+        setHasLoaded(true);
+        setLoading(false);
+      } else if (!opts?.silent) {
+        setLoading(true);
+      }
 
       fetch(`/api/filtered-reports?${params.toString()}`, {
         cache: "no-store",
@@ -172,23 +196,30 @@ export function FilteredReportsClient() {
           return res.json();
         })
         .then((data) => {
-          setItems(data.items ?? []);
+          const nextItems = (data.items ?? []) as FilteredReportItem[];
+          const nextTotal = data.total ?? 0;
+          const nextTotalPages = data.totalPages ?? 1;
+          setItems(nextItems);
           if (data.summary) {
             setSummary(data.summary);
+            setCachedList(summaryKey, data.summary);
             summaryLoadedRef.current = true;
-            lastSummaryKeyRef.current = summaryKey;
+            lastSummaryKeyRef.current = windowKey;
           }
-          setTotal(data.total ?? 0);
-          setTotalPages(data.totalPages ?? 1);
+          setTotal(nextTotal);
+          setTotalPages(nextTotalPages);
+          setCachedList(cacheKey, { items: nextItems, total: nextTotal, totalPages: nextTotalPages });
         })
         .catch((err) => {
           if (err instanceof DOMException && err.name === "AbortError") return;
-          setError(err instanceof Error ? err.message : "Failed to load filtered records");
+          if (!cachedPage) {
+            setError(err instanceof Error ? err.message : "Failed to load filtered records");
+          }
         })
         .finally(() => {
           if (!controller.signal.aborted) {
             setHasLoaded(true);
-            if (!opts?.silent) setLoading(false);
+            setLoading(false);
           }
         });
     },
@@ -289,7 +320,11 @@ export function FilteredReportsClient() {
         toast.info("Moved to Dismissed Records — AI updated and kept for 7-day review.");
       }
 
-      loadReports({ silent: true });
+      invalidateCachedList("filtered");
+      invalidateCachedList("changes:");
+      invalidateCachedList("stats:");
+      invalidateCachedList("dismissed:");
+      loadReports({ silent: true, force: true });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to save decision";
       toast.error(msg);
@@ -319,7 +354,11 @@ export function FilteredReportsClient() {
       } else {
         toast.info("Marked as Not a Duplicate — record kept separate.");
       }
-      loadReports({ silent: true });
+      invalidateCachedList("filtered");
+      invalidateCachedList("changes:");
+      invalidateCachedList("stats:");
+      invalidateCachedList("dismissed:");
+      loadReports({ silent: true, force: true });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to resolve duplicate");
     } finally {
@@ -339,7 +378,7 @@ export function FilteredReportsClient() {
             <button
               type="button"
               onClick={() => {
-                loadReports();
+                loadReports({ force: true });
                 toast.info("Refreshing filtered records...");
               }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-xl shadow-2xs hover:bg-slate-50 text-slate-700 cursor-pointer"

@@ -20,25 +20,27 @@ export const DEFAULT_ACCESS_POLICY: AccessPolicyData = {
 
 export const PREVIEW_MEMBER_COOKIE = "rfp_preview_member";
 
-let cachedAccessPolicy: { loadedAt: number; value: AccessPolicyData } | null = null;
-let inFlightAccessPolicy: Promise<AccessPolicyData> | null = null;
+const globalForPolicy = globalThis as unknown as {
+  __cachedAccessPolicy?: { loadedAt: number; value: AccessPolicyData } | null;
+  __inFlightAccessPolicy?: Promise<AccessPolicyData> | null;
+};
 const ACCESS_POLICY_TTL_MS = 60_000;
 
 export function invalidateAccessPolicyCache(): void {
-  cachedAccessPolicy = null;
-  inFlightAccessPolicy = null;
+  globalForPolicy.__cachedAccessPolicy = null;
+  globalForPolicy.__inFlightAccessPolicy = null;
 }
 
 export async function getAccessPolicy(): Promise<AccessPolicyData> {
   if (
     process.env.NODE_ENV !== "test" &&
-    cachedAccessPolicy &&
-    Date.now() - cachedAccessPolicy.loadedAt < ACCESS_POLICY_TTL_MS
+    globalForPolicy.__cachedAccessPolicy &&
+    Date.now() - globalForPolicy.__cachedAccessPolicy.loadedAt < ACCESS_POLICY_TTL_MS
   ) {
-    return cachedAccessPolicy.value;
+    return globalForPolicy.__cachedAccessPolicy.value;
   }
-  if (process.env.NODE_ENV !== "test" && inFlightAccessPolicy) {
-    return inFlightAccessPolicy;
+  if (process.env.NODE_ENV !== "test" && globalForPolicy.__inFlightAccessPolicy) {
+    return globalForPolicy.__inFlightAccessPolicy;
   }
   const load = (async (): Promise<AccessPolicyData> => {
     try {
@@ -58,17 +60,17 @@ export async function getAccessPolicy(): Promise<AccessPolicyData> {
             blockedActions: Array.isArray(row.blockedActions) ? row.blockedActions : [],
           };
       if (process.env.NODE_ENV !== "test") {
-        cachedAccessPolicy = { loadedAt: Date.now(), value: val };
+        globalForPolicy.__cachedAccessPolicy = { loadedAt: Date.now(), value: val };
       }
       return val;
     } catch {
       return { ...DEFAULT_ACCESS_POLICY };
     } finally {
-      inFlightAccessPolicy = null;
+      globalForPolicy.__inFlightAccessPolicy = null;
     }
   })();
   if (process.env.NODE_ENV !== "test") {
-    inFlightAccessPolicy = load;
+    globalForPolicy.__inFlightAccessPolicy = load;
   }
   return load;
 }
